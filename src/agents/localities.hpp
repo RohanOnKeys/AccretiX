@@ -184,7 +184,8 @@ namespace agents {
 
         // Waits until supervision suspects the given locality of being lost,
         // or it is gone, at most a little longer than supervision takes to
-        // suspect a locality. Returns whether it is suspected or gone; false
+        // fence a locality (2.5 detection times). Returns whether it is
+        // suspected or gone; false
         // also for a locality that wasn't started on locality 0.
         //
         // For a call to the locality that failed: if the locality is about
