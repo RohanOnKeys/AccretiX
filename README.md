@@ -20,14 +20,14 @@ The task is small, but complete: running a tool, judging its result and trying a
 | [4a](PLAN.md#stage-4a) | the tools' kernels on the Tensix cores | works: the rod on every node of the card, the plate on simulated Tensix cores | [5.7](PLAN.md#57-the-tools-kernels-on-the-tensix-cores), [5.8](PLAN.md#58-the-datapar-backend-for-the-tensix-cores) |
 | [4b](PLAN.md#stage-4b) | the model's matrix products on the Tensix cores | in progress: a ggml backend on llama.cpp's branch `ggml-tensix`, so far emulated on the host | [5.6](PLAN.md#56-the-models-matrix-products-on-the-tensix-cores) |
 | [5](PLAN.md#stage-5) | several kinds of agents | in progress: rod, plate, router and coordinator; an N-body agent is missing | [5.1](PLAN.md#51-the-agent-system-hub-agents-coordinator-router), [5.9](PLAN.md#59-simulations-rod-plate-and-the-missing-third-one) |
-| [6](PLAN.md#stage-6) | a long-running AccretiX behind an MCP server, surviving the loss of any locality | in progress: the hub on a locality of its own, the KV store; the conversation store and the MCP server are missing | [5.2](PLAN.md#52-localities-that-come-and-go), [5.3](PLAN.md#53-keeping-state-conversation-store-component-storage-kv-backup), [5.4](PLAN.md#54-the-mcp-server) |
+| [6](PLAN.md#stage-6) | a long-running AccretiX behind an MCP server, surviving the loss of any locality | in progress: the hub on a locality of its own, the KV store; the store's checkpoints, the conversation store and the MCP server are missing | [5.2](PLAN.md#52-localities-that-come-and-go), [5.3](PLAN.md#53-keeping-state-conversation-store-component-storage-kv-backup), [5.4](PLAN.md#54-the-mcp-server) |
 | [7](PLAN.md#stage-7) | more cards in one program | not started | [5.12](PLAN.md#512-more-cards) |
 
 What each stage needs, and where to start, is in [PLAN.md](PLAN.md): a stage number leads to its row in PLAN.md's table, a section to the workstream.
 
 ## How it works
 
-The **hub** runs on the first locality, the host. It reads the questions, creates an agent for each (at most `--agents` at a time), and places the agents on the other localities in turn. It keeps a copy of each agent's conversation, so that it can create a lost agent again.
+The **hub** runs on the first locality, the host (with `--hub-locality`, on a locality of its own, together with the model). It reads the questions, creates an agent for each (at most `--agents` at a time), and places the agents on the other localities in turn. It keeps a copy of each agent's conversation, so that it can create a lost agent again.
 
 An **agent** is an HPX component that can migrate. Its whole state is its conversation: the question and the steps so far. One step asks the model for the next call of a tool, runs the tool, and adds the result. An agent ends when it calls `answer`.
 
@@ -46,7 +46,7 @@ The 30 **questions** in [`questions/heat.txt`](questions/heat.txt) are of three 
 
 ## Results
 
-On a node with 48 cores (Rostam at LSU), one locality, 16 agents:
+On a node with 48 cores (Rostam at LSU), one locality, 16 agents, one run each (2026-12-18, before `GGML_HPX` and sessions; for later times see [docs/model-sessions.md](docs/model-sessions.md)):
 
 | model | read | difference | when | all | time |
 |---|---|---|---|---|---|
@@ -59,6 +59,8 @@ On a node with 48 cores (Rostam at LSU), one locality, 16 agents:
 - **The models write a difference as arithmetic in an argument**, `{"value": 64.47 - 35.52}`, which isn't JSON. The demonstrator evaluates a number with one operator. With the grammar of the chat template the models can't write that, and their first number becomes the answer; so the grammar is off by default.
 - Qwen3-1.7B mostly subtracts the wrong values.
 - With the agents on a second locality, parked after each step, the language model on the host answered 6 of 6 sampled questions right.
+
+With the plate's tools (on a node with 40 threads for the model, 16 agents, 8 places, one run each, 2026-12-21), Qwen3-4B answers the 24 questions of [`questions/plate.txt`](questions/plate.txt) right in 394 s, Qwen3-1.7B 21 of 24. With `--kind=auto`, Qwen3-4B sends none of the 24 questions of [`questions/mixed.txt`](questions/mixed.txt) to the wrong kind of agent.
 
 The answers of the scripted replacement are the same in every run, also with agents that are moved, parked and lost: the tests check this.
 
@@ -75,12 +77,14 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/conversation.hpp`](src/agents/conversation.hpp) | the question and the steps so far |
 | [`src/tools/simulation.hpp`](src/tools/simulation.hpp) | the heated rod: 21 points, 2000 time steps |
 | [`src/tools/plate.hpp`](src/tools/plate.hpp) | the heated plate: up to 128 x 128 points, 10000 time steps |
+| [`src/agents/agent_factory.hpp`](src/agents/agent_factory.hpp) | how a kind of agent becomes an HPX plugin (`ACCRETIX_REGISTER_AGENT`), for adding a kind |
 | [`src/agents/definition.hpp`](src/agents/definition.hpp) | what makes one kind of agent different from another: its instructions and its tools |
 | [`src/agents/router.cpp`](src/agents/router.cpp) | the model decides which kind of agent gets a question |
 | [`src/agents/rod.cpp`](src/agents/rod.cpp), [`src/agents/plate.cpp`](src/agents/plate.cpp) | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
 | [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question about both into questions for the rod and the plate |
 | [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with these kinds |
 | [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools |
+| [`src/tensix/choosing_executor.hpp`](src/tensix/choosing_executor.hpp), [`src/tensix/setup.cpp`](src/tensix/setup.cpp) | the choice of the side for each call, and the pools of Tensix cores with their options |
 | [`src/tensix/run_simulation.hpp`](src/tensix/run_simulation.hpp) | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
 | [`src/model/model.cpp`](src/model/model.cpp) | the model as a component with a limited number of places: a scripted replacement, or a language model |
 | [`src/model/language_model.cpp`](src/model/language_model.cpp) | a language model in the HPX engine of llama.cpp: the conversation as a chat with the tools, and the reply as a call of a tool |
@@ -88,16 +92,17 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/agent.cpp`](src/agents/agent.cpp) | an agent: a component that can migrate. One step asks the model, runs the tool, and remembers where it ran |
 | [`src/agents/hub.cpp`](src/agents/hub.cpp) | creates the agents, places them on the other localities, and can move, park or lose them for tests |
 | [`src/agents/localities.cpp`](src/agents/localities.cpp) | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
-| [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right |
+| [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right, every kind the model chose is right, and what the tests ask for happened (`--expect-tensix`, a replaced hub) |
 | [`questions/heat.txt`](questions/heat.txt) | 30 questions with their right answers |
 | [`questions/plate.txt`](questions/plate.txt) | 24 questions about the plate |
 | [`questions/mixed.txt`](questions/mixed.txt) | 24 questions about both, each with the right kind of agent |
-| [`questions/both.txt`](questions/both.txt) | questions for the coordinator |
+| [`questions/both.txt`](questions/both.txt) | 12 questions for the coordinator |
 | [`tests/CMakeLists.txt`](tests/CMakeLists.txt) | the runs of the demonstrator as tests |
+| [`docs/`](docs) | designs and measurements: [the KV store](docs/kv-store.md), [the model's sessions](docs/model-sessions.md), [the rod on Tensix cores](docs/tensix-rod.md) |
 
 ## Building
 
-It needs HPX with the distributed runtime, a parcelport (TCP), supervision (`HPX_WITH_SUPERVISION=ON`), and the component storage of [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704), at the version given in [Reproducing](#reproducing). For the Tensix cores, HPX has to be built with the external modules of [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) (`async_tensix` for the Tensix cores; it also has `parcelport_blackhole`, a parcelport over the network of the card's chip): clone it, and configure HPX with `-DHPX_WITH_EXTERNAL_MODULES=<hpx-blackhole-modules> -DHPX_WITH_TENSIX=ON` (see [With Tensix cores](#with-tensix-cores)). Killing localities needs [HPX#8714](https://github.com/TheHPXProject/hpx/pull/8714) and [HPX#8901](https://github.com/TheHPXProject/hpx/pull/8901) (a message to a killed locality reported to its write handlers instead of ending the program), both in HPX master and in the version given in [Reproducing](#reproducing).
+It needs CMake 3.20 or later, and for the tests Python 3 and the `hpxrun.py` of HPX. It needs HPX with the distributed runtime, a parcelport (TCP), supervision (`HPX_WITH_SUPERVISION=ON`), and the component storage of [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704), at the version given in [Reproducing](#reproducing). For the Tensix cores, HPX has to be built with the external modules of [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) (`async_tensix` for the Tensix cores; it also has `parcelport_blackhole`, a parcelport over the network of the card's chip): clone it, and configure HPX with `-DHPX_WITH_EXTERNAL_MODULES=<hpx-blackhole-modules> -DHPX_WITH_TENSIX=ON` (see [With Tensix cores](#with-tensix-cores)). Killing localities needs [HPX#8714](https://github.com/TheHPXProject/hpx/pull/8714) and [HPX#8901](https://github.com/TheHPXProject/hpx/pull/8901) (a message to a killed locality reported to its write handlers instead of ending the program), both in HPX master and in the version given in [Reproducing](#reproducing).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHPX_DIR=<HPX build or install>/lib/cmake/HPX
@@ -107,11 +112,11 @@ ctest --test-dir build --output-on-failure
 
 The kinds of agents are plugins of HPX, loaded when the program starts: the rod, the plate and their coordinator are in the plugin library `accretix_heat`. The build puts the program into `build/bin`, the libraries into `build/lib` and the plugins into `build/lib/hpx`, where HPX looks for plugins next to the program (`../lib/hpx` from its directory). A copy of the program has to keep this layout: `bin/accretix`, `lib/libaccretix_*.so` and `lib/hpx/libhpx_accretix_*.so`.
 
-For the card's nodes, build everything with the vector extension of their X280 cores, `-march=rv64gcv`: HPX with the modules of hpx-blackhole-modules, and AccretiX, in every build type. Put it into the toolchain file for the nodes (`CMAKE_C_FLAGS_INIT`, `CMAKE_CXX_FLAGS_INIT`) or into `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` of each build. `parcelport_blackhole` copies with vector instructions when the compiler uses the extension, and with 8-byte stores otherwise, which makes it much slower (its configuration warns then). Code built with `-march=rv64gcv` doesn't run on riscv64 cores without the vector extension (RVV 1.0); QEMU's user mode (8.2 and later) runs it.
+For the card's nodes, build everything with the vector extension of their X280 cores, `-march=rv64gcv`: HPX with the modules of hpx-blackhole-modules, and AccretiX, in every build type. Put it into the toolchain file for the nodes (`CMAKE_C_FLAGS_INIT`, `CMAKE_CXX_FLAGS_INIT`) or into `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` of each build. `parcelport_blackhole` copies with vector instructions when the compiler uses the extension, and with 8-byte stores otherwise, which makes it much slower (a warning at configure time comes with [hpx-blackhole-modules#41](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/41), still open). AccretiX's own runs use TCP between host and nodes so far (see [PLAN.md, 5.10](PLAN.md#510-communication-the-network-on-chip-parcelport-host-and-card)). Code built with `-march=rv64gcv` doesn't run on riscv64 cores without the vector extension (RVV 1.0); QEMU's user mode (8.2 and later) runs it.
 
 ### With a language model
 
-The language model runs in the HPX engine of llama.cpp, in the branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) of TheHPXProject/llama.cpp (tested at `b0a8e947af`, see [Reproducing](#reproducing)). llama.cpp is then built as a part of the demonstrator:
+The language model runs in the HPX engine of llama.cpp, in the branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) of TheHPXProject/llama.cpp (tested at [`7f326aad4c`](https://github.com/TheHPXProject/llama.cpp/commit/7f326aad4c), see [Reproducing](#reproducing)). llama.cpp is then built as a part of the demonstrator:
 
 ```bash
 git clone -b hpx-engine https://github.com/TheHPXProject/llama.cpp
@@ -122,13 +127,13 @@ curl -LO https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q8_0.gg
 hpxrun.py build/bin/accretix -l 1 -t 40 -- --model-file Qwen3-4B-Q8_0.gguf --places 16 --agents 16 --model-threads 36
 ```
 
-Instead of the sources, an installed llama.cpp with the engine can be used: without `LLAMA_CPP_DIR`, the build finds it with `find_package(llama-hpx-engine)`, for instance with `-DCMAKE_PREFIX_PATH=<llama.cpp install>`. llama.cpp installs the engine when it's built with `-DLLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE=ON -DLLAMA_TOOLS_INSTALL=ON`.
+Instead of the sources, an installed llama.cpp with the engine can be used: without `LLAMA_CPP_DIR`, the build finds it with `find_package(llama-hpx-engine)`, for instance with `-DCMAKE_PREFIX_PATH=<llama.cpp install>`. llama.cpp installs the engine when it's built as in the CI image: `-DHPX_DIR=<...> -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE=ON -DLLAMA_TOOLS_INSTALL=ON -DGGML_HPX=ON -DGGML_OPENMP=OFF`.
 
 One engine decodes the requests of all agents together, `--places` at a time. llama.cpp's compute threads are HPX threads, so HPX needs as many worker threads as the model has compute threads (`-t` of hpxrun.py at least `--model-threads`), and a few more for the agents. The build sets `GGML_HPX=ON` and `GGML_OPENMP=OFF` for llama.cpp; an installed llama.cpp should be built the same way.
 
-The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, [`questions/heat.txt`](questions/heat.txt) takes 239 s instead of 503 s, and [`questions/mixed.txt`](questions/mixed.txt) 442 s instead of 593 s ([measurements](docs/model-sessions.md#sessions)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, [`heat.txt`](questions/heat.txt) then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](docs/model-sessions.md#kept-sequences-more-conversations-than-places)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the request before it and how the engine admitted it.
+The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, [`questions/heat.txt`](questions/heat.txt) takes 239 s instead of 503 s, and [`questions/mixed.txt`](questions/mixed.txt) 442 s instead of 593 s ([measurements](docs/model-sessions.md#sessions)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, [`heat.txt`](questions/heat.txt) then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](docs/model-sessions.md#kept-sequences-more-conversations-than-places)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the previous request of its conversation and how the engine admitted it.
 
-With `--model-kv-store`, the model sends a part of each conversation's cache to the [KV store](docs/kv-store.md), a component on the host, after each step; a model created again, for instance for a hub that replaces a lost one, imports the open conversations from it instead of prefilling them. With `--model-kv-unified`, all conversations share one cache of `--model-kv-cells` cells instead of a stream of 4096 cells each, and each grows as long as there are free cells. When the cache is full, the engine evicts the conversation used least recently among those that aren't decoding; with `--model-kv-store` it goes to the store and is imported at its next turn, without it it is prefilled again. With 8192 cells (1.1 GiB for Qwen3-4B instead of 9 GiB), [`heat.txt`](questions/heat.txt) answers 30 of 30 in 199.50 s against 176.67 s at the default size ([measurements](docs/model-sessions.md#open)).
+With `--model-kv-store`, the model sends a part of each conversation's cache to the [KV store](docs/kv-store.md), a component on the host, after each step; a model created again, for instance for a hub that replaces a lost one, imports the open conversations from it instead of prefilling them. With `--model-kv-unified`, all conversations share one cache of `--model-kv-cells` cells instead of a stream of 4096 cells each, and each grows as long as there are free cells. When the cache is full, the engine evicts the conversation used least recently among those that aren't decoding; with `--model-kv-store` it goes to the store and is imported at its next turn, without it it is prefilled again. With 8192 cells (1.1 GiB for Qwen3-4B instead of 9 GiB), with `--model-kv-store` and 8 places for 16 agents, [`heat.txt`](questions/heat.txt) answers 30 of 30 in 199.50 s against 176.67 s at the default size, single runs ([measurements](docs/model-sessions.md#open); how the store works: [docs/kv-store.md](docs/kv-store.md)).
 
 ### With Tensix cores
 
@@ -145,7 +150,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-The kernels are listed in [`src/tools/simulation.hpp`](src/tools/simulation.hpp) (`HPX_TENSIX_KERNELS`), and the build compiles them into the program `accretix_kernels`, which is built into the demonstrator. With ttsim, the tests run every test of the demonstrator again with simulated Tensix cores (`tensix.*`), and the kernels alone in [`tests/tensix`](tests/tensix).
+The kernels are listed in [`src/tools/simulation.hpp`](src/tools/simulation.hpp) (`HPX_TENSIX_KERNELS`), and the build compiles them into the program `accretix_kernels` of the shared library `accretix_tensix`, which the demonstrator links. With ttsim, the tests run the demonstrator's rod tests again with simulated Tensix cores (`demo.tensix.*`, each with `--expect-tensix`), and add runs with every call on the Tensix side, with the share of another node, with more agents than cores, with the 16 x 16 plates and with routing; the kernels, the plate's tools and the return of a core are tested alone in [`tests/tensix`](tests/tensix) (`tensix.*`). Without ttsim (`HPX_TENSIX_TTSIM_LIBRARY` of HPX's configuration) only `rod_crossover` is built.
 
 sfpi exists only for x86_64, so a build for the card's nodes takes the programs of a build on an x86_64 machine, of the same sources, from its directory `tensix_programs`:
 
@@ -159,9 +164,9 @@ The build fails if the program wasn't compiled from the same sources (its digest
 
 ### Tests
 
-The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced, and with the hub on a locality of its own that is killed and replaced (`hub_locality_killed`). Each passes only if all answers are right. With `ACCRETIX_WITH_LLAMA`, `session_parts_store`, `kv_store` and `kv_store_moved` test the KV store with synthetic parts, also moved to another locality and back. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
+The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced, and with the hub on a locality of its own that is killed and replaced (`demo.hub_locality_killed`). Each passes only if all answers are right. Besides these runs (`demo.*`), `definitions`, `agent_base`, `agent_base_moved`, `hub`, `hub_moved` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)) test the parts alone; the runs include the plate (`demo.plate`, `demo.plate_move_park_lose`), the routing of [`questions/mixed.txt`](questions/mixed.txt) (`demo.routing*`) and the coordinator (`demo.coordinator*`). The tests run one at a time (`RUN_SERIAL`), as their localities use fixed TCP ports. With `ACCRETIX_WITH_LLAMA`, `session_parts_store`, `kv_store` and `kv_store_moved` test the KV store with synthetic parts, also moved to another locality and back. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
 
-The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the demonstrator without and with the language model and runs the tests, in the image `ghcr.io/thehpxproject/llama-hpx-engine` with HPX and the installed engine. The workflow "HPX engine image" of TheHPXProject/llama.cpp builds that image on demand, and every night when HPX or llama.cpp has changed.
+The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the demonstrator and runs its tests in the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, and builds it once more with the language model, without tests (so the KV store's tests don't run in CI). That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed. A second job builds with `ACCRETIX_WITH_TENSIX=ON` in `ghcr.io/thehpxproject/hpx-tensix` and runs all tests, and fails if fewer than 21 tests with Tensix cores exist. [`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers.
 
 ## Running
 
@@ -174,7 +179,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | option | default | meaning |
 |---|---|---|
 | `--questions` | [`questions/heat.txt`](questions/heat.txt) | the file with the questions |
-| `--kind` | `rod` | the kind of all agents, `rod` or `plate`; the questions for `plate` are in [`questions/plate.txt`](questions/plate.txt). With `auto`, the model decides for each question which kind of agent gets it, for instance those of [`questions/mixed.txt`](questions/mixed.txt) |
+| `--kind` | `rod` | the kind of all agents, `rod`, `plate` or `coordinator`; the questions for `plate` are in [`questions/plate.txt`](questions/plate.txt). With `auto`, the model decides for each question which kind of agent gets it, for instance those of [`questions/mixed.txt`](questions/mixed.txt) and [`questions/both.txt`](questions/both.txt) |
 | `--agents` | 16 | agents at a time |
 | `--places` | 4 | requests the model works on at a time |
 | `--think-us` | 1000 | how long the scripted model thinks per request |
@@ -186,7 +191,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--model-kv-store` | 0 | send a part of each conversation's cache to the KV store after each step; a model created again imports the conversations from it; needs `--model-file` and `--model-sessions` |
 | `--model-kv-unified` | 0 | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
 | `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |
-| `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the request before it, and how the engine admitted it |
+| `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the previous request of its conversation, and how the engine admitted it |
 | `--move-every` | 0 | migrate an agent to the next locality after this many steps |
 | `--park-every` | 0 | park an agent in a component storage after this many steps, and re-create it on the next locality |
 | `--lose-every` | 0 | throw an agent away after this many steps; the hub re-creates it from its conversation |
@@ -216,7 +221,7 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 | `--hub-locality` | off | the model and the hub live on a locality of their own, which the host starts, and starts again if it is lost; needs `--hpx:expect-connecting-localities` |
 | `--kill-hub-after` | 0 | with `--hub-locality`: kill its locality once so many questions have an answer, to test that a new hub answers the others |
 
-Every agent is created on the host, which manages its name, and migrates to its locality, also to and from started localities. If the destination of a migration is lost, the agent stays where it was; if the locality an agent lives on is lost, the hub's call fails, and a new agent continues from the agent's last step. A locality that supervision suspects of being lost takes no new agents. A locality that leaves takes no new agents. Its agents are parked in a component storage on the host after their current step, and come back on another locality; once none is left, the locality is asked to leave. A started locality ends by itself, with exit code 69, once its supervision finds the program on the host gone, and if it hasn't managed to leave after 5 s: now and then, HPX's `disconnect` doesn't return. HPX's option `hpx.enable_fault_tolerance` must stay off: with it, messages to a locality that can't be reached stay queued for good, and supervision doesn't notice that it is gone.
+Every agent is created on the locality it is placed on, with its name managed on the host (locality 0), which holds the only reference to it; it migrates between localities from there, also to and from started localities. If the destination of a migration is lost, the agent stays where it was; if the locality an agent lives on is lost, the hub's call fails, and a new agent continues from the agent's last step. A locality that supervision suspects of being lost takes no new agents. A locality that leaves takes no new agents. Its agents are parked in a component storage on the host after their current step, and come back on another locality; once none is left, the locality is asked to leave. A started locality ends by itself with exit code 69 once its supervision finds the program on the host gone, and with exit code 1 if it hasn't managed to leave 5 s after the hub asked it to: now and then, HPX's `disconnect` doesn't return. HPX's option `hpx.enable_fault_tolerance` must stay off: with it, messages to a locality that can't be reached stay queued for good, and supervision doesn't notice that it is gone.
 
 On the card, the program runs on the host, and starts the localities on the nodes. [blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup) has what the card needs for this: Linux on its four nodes, the host in their network, and HPX built for the nodes. This needs two builds of the same sources against the same version of HPX, one for the host and one for the nodes, and the program for the nodes copied to them, with its libraries and plugins in the same layout as in the build (`bin`, `lib` and `lib/hpx` of the node build, see [Building](#building)). The nodes are reached with ssh through ports of the host, so ssh needs a configuration that names them, for instance for each node:
 
@@ -241,7 +246,7 @@ hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
 
 ### On Tensix cores
 
-Built with `ACCRETIX_WITH_TENSIX`, every locality sets up a pool of Tensix cores from its command line. An agent takes a core with its first call, gives it back when it moves, is parked or ends, and its calls run where they were faster so far (or on the Tensix side always, with `,always`); without a core, they run on the CPUs. At the end, the program prints for each locality how many cores it took, how often, and how many calls ran on each side.
+Built with `ACCRETIX_WITH_TENSIX`, every locality sets up a pool of Tensix cores from its command line. An agent takes a core with its first call, gives it back when it moves, is parked or ends, and its calls run where they were faster so far (or on the Tensix side always, with `,always`); without a core, they run on the CPUs. At the end, the program prints how many kernel calls ran on Tensix cores and how many on the CPUs, and why, and for each locality how many cores its pool took and how often it handed them out.
 
 | option | default | meaning |
 |---|---|---|
@@ -262,7 +267,7 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 
 The localities that the program starts get the same Tensix options. ttsim is much slower than the cores of a card, so with `,always` the runs take longer.
 
-On the card, the program runs on the host and starts the localities on the nodes, as above, with the node build. The host passes its `--tensix` to them, so it has to be given as `--tensix=card` (the pool of the host can't reach a card, so the calls of agents on the host run on its CPUs):
+On the card, the program runs on the host and starts the localities on the nodes, as above, with the node build. The host passes its `--tensix` to them, so it has to be given as `--tensix=card` (the pool of the host can't reach a card, so the calls of agents on the host run on its CPUs). This hasn't been run on the card yet ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)); the localities on the nodes need root for `/dev/mem`, which the ssh login as `debian` above doesn't give:
 
 ```bash
 hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
@@ -313,20 +318,20 @@ What is needed besides this repository, with the versions this branch is built a
 | what | version | for |
 |---|---|---|
 | HPX | master at [`aed2b43571`](https://github.com/TheHPXProject/hpx/commit/aed2b43571) or later ([hpx#8896](https://github.com/TheHPXProject/hpx/pull/8896), `hpx::get_plugin_factory`; [hpx#8904](https://github.com/TheHPXProject/hpx/pull/8904), `hpx::util::default_init_allocator` for `agents::buffer`) | everything |
-| HPX options | `HPX_WITH_DISTRIBUTED_RUNTIME`, `HPX_WITH_NETWORKING`, `HPX_WITH_PARCELPORT_TCP`, `HPX_WITH_SUPERVISION`, `HPX_WITH_FAULT_TOLERANCE`, `HPX_WITH_FORCE_DISCONNECT` on; `HPX_WITH_VERIFY_LOCKS_BACKTRACE` off (it makes connecting localities very slow) | localities that come and go |
+| HPX options | `HPX_WITH_DISTRIBUTED_RUNTIME`, `HPX_WITH_NETWORKING`, `HPX_WITH_PARCELPORT_TCP`, `HPX_WITH_SUPERVISION`, `HPX_WITH_FAULT_TOLERANCE`, `HPX_WITH_FORCE_DISCONNECT` on (the last two are on by default with `HPX_WITH_SUPERVISION`; the run-time option `hpx.enable_fault_tolerance` is a different thing and must stay off, see [Localities that come and go](#localities-that-come-and-go)); `HPX_WITH_VERIFY_LOCKS_BACKTRACE` off (it makes connecting localities very slow) | localities that come and go |
 | GCC | 14.2, on the host and for the nodes (the compiler of the card's Debian 13) | |
 | Boost, hwloc | 1.87.0, 2.12.0 | HPX |
 | [llama.cpp](https://github.com/TheHPXProject/llama.cpp) with the HPX engine, and a model (Qwen3-4B Q8_0) | branch `hpx-engine` at [`7f326aad4c`](https://github.com/TheHPXProject/llama.cpp/commit/7f326aad4c) or later ([llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), the evictions of `--model-kv-unified`): llama.cpp [`3ea58b123c`](https://github.com/ggml-org/llama.cpp/commit/3ea58b123c) (2026-12-18) with the engine on top | the language model |
 | [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) | `33b6242` or later, as external modules of HPX | the Tensix cores |
 | [sfpi](https://github.com/tenstorrent/sfpi/releases/tag/8.6.0) | 8.6.0, x86_64 only | the programs of the Tensix cores |
 | [ttsim](https://github.com/tenstorrent/ttsim/releases/tag/v1.19.0) | 1.19.0 | Tensix cores without a card |
-| a Tenstorrent Blackhole p150a card, set up with [blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup): Tenstorrent's kernel driver on the host, Linux on the four RISC-V nodes (tt-bh-linux with its patches), the host in the nodes' network, HPX for the nodes, sfpi and ttsim, and optionally the kernel module `bh_nodes` on the nodes | tt-kmd 2.12.0, tt-bh-linux `9f9597d` (release v0.11) | runs on the card |
+| a Tenstorrent Blackhole p150a card, set up with [blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup): Tenstorrent's kernel driver on the host, Linux on the four RISC-V nodes (tt-bh-linux with its patches), the host in the nodes' network, HPX for the nodes, sfpi and ttsim (its `setup-tensix.sh` installs sfpi 8.4.0; hpx-blackhole-modules' CI uses 8.6.0), and optionally the kernel module `bh_nodes` on the nodes | tt-kmd 2.12.0, tt-bh-linux `9f9597d` (release v0.11) | runs on the card |
 
 The tests run without a card. The CI image `ghcr.io/thehpxproject/hpx-tensix` has HPX with the modules, sfpi and ttsim; it is built from hpx-blackhole-modules and HPX master.
 
 ## Acknowledgements
 
-The language model runs on [llama.cpp](https://github.com/ggml-org/llama.cpp), by Georgi Gerganov and its many contributors. The HPX continuous-batching engine in it was developed by bitaY ([@byekrang](https://github.com/byekrang)) and Ashk in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp); the branch `hpx-engine` carries it onto the current llama.cpp. The language model's sessions survive the loss of their locality with the session range export and import of [InferX](https://github.com/RohanOnKeys/InferX) by rohan ([@RohanOnKeys](https://github.com/RohanOnKeys)), taken over into the engine ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7)); InferX keeps the KV caches of llama.cpp sessions alive across HPX localities under HPX's supervision, with session export and import in [a branch of llama.cpp](https://github.com/RohanOnKeys/llama.cpp/tree/inferx-session-ranges); it follows [langX](https://github.com/RohanOnKeys/langX) and [RayX](https://github.com/byekrang/RayX). Thank you!
+The language model runs on [llama.cpp](https://github.com/ggml-org/llama.cpp), by Georgi Gerganov and its many contributors. The HPX continuous-batching engine in it was developed by bitaY ([@byekrang](https://github.com/byekrang)) and Ashk in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp); the branch `hpx-engine` carries it onto llama.cpp of 2026-12-18. The language model's sessions survive the loss of their locality with the session range export and import of [InferX](https://github.com/RohanOnKeys/InferX) by rohan ([@RohanOnKeys](https://github.com/RohanOnKeys)), taken over into the engine ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7)); InferX keeps the KV caches of llama.cpp sessions alive across HPX localities under HPX's supervision, with session export and import in [a branch of llama.cpp](https://github.com/RohanOnKeys/llama.cpp/tree/inferx-session-ranges); it follows [langX](https://github.com/RohanOnKeys/langX) and [RayX](https://github.com/byekrang/RayX). Thank you!
 
 ## License
 
