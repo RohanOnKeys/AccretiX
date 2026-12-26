@@ -53,17 +53,25 @@ jobs:
       run: |
         ctest --test-dir build --output-on-failure
 
-    # the language model through the engine installed in the image
+    # the language model through the engine installed in the image; its tests
+    # add those of the KV store (session_parts_store, kv_store, kv_store_moved),
+    # which use synthetic parts and need no model file
     - name: Configure with the language model
       shell: bash
       run: |
         cmake -S . -B build-llama -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DACCRETIX_WITH_LLAMA=ON -DACCRETIX_WITH_TESTS=OFF
+          -DACCRETIX_WITH_LLAMA=ON
 
     - name: Build with the language model
       shell: bash
       run: |
         cmake --build build-llama -j 4
+
+    - name: Test with the language model
+      shell: bash
+      run: |
+        test "$(ctest --test-dir build-llama --show-only | grep -cE 'kv_store|session_parts_store')" -ge 3
+        ctest --test-dir build-llama --output-on-failure
 
   # The demonstrator with the tools' kernels on Tensix cores, simulated: in the
   # image with HPX built with the modules of hpx-blackhole-modules, sfpi and
