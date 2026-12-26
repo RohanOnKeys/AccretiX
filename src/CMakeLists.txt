@@ -54,6 +54,7 @@ add_library(
   model/find_numbers.cpp
   model/model.cpp
   model/plate_script.cpp
+  model/rod_script.cpp
   tools/tools.cpp
 )
 

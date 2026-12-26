@@ -59,16 +59,15 @@ namespace {
     {
         // the last step: the whole simulation runs, rod_steps steps of
         // Points - 2 points each
-        basic_value_at<Points> const k{{100.0f, 0.0f, 0.0f}, Points / 2,
-            rod_steps};
+        basic_value_at<Points> const k{
+            {100.0f, 0.0f, 0.0f}, Points / 2, rod_steps};
 
         std::uint64_t const cycles_before = pool.counts().kernel_cycles;
         double tensix_seconds = 0;
         float on_tensix = 0.0f;
         for (unsigned i = 0; i != calls; ++i)
         {
-            htx::tensix_executor const exec(
-                pool.acquire(accretix_kernels()));
+            htx::tensix_executor const exec(pool.acquire(accretix_kernels()));
             clock::time_point const call = clock::now();
             on_tensix = hpx::async(exec, k).get();
             tensix_seconds += seconds_since(call);
@@ -93,7 +92,8 @@ namespace {
         // the stencil's operations: 4 additions and 2 multiplications a point
         double const points = double(Points - 2) * rod_steps;
         hpx::util::format_to(std::cout,
-            "{:4} points: Tensix core {:10.6f} s ({:9} cycles, {:5.1f} cycles a "
+            "{:4} points: Tensix core {:10.6f} s ({:9} cycles, {:5.1f} cycles "
+            "a "
             "point and step), CPU {:10.6f} s, ratio {:7.2f}\n",
             Points, tensix_seconds, cycles, double(cycles) / points,
             cpu_seconds, tensix_seconds / cpu_seconds)
@@ -120,7 +120,7 @@ namespace {
         }
         options.share = {{vm["x"].as<unsigned>(), vm["y"].as<unsigned>()}};
         auto const pool = std::make_shared<htx::core_pool>(options);
-        unsigned const calls = (std::max)(1u, vm["calls"].as<unsigned>());
+        unsigned const calls = (std::max) (1u, vm["calls"].as<unsigned>());
 
         measure<rod_points>(*pool, calls);
         measure<64>(*pool, calls);
