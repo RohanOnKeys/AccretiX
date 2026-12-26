@@ -37,7 +37,8 @@
 
 namespace agents {
 
-    // The last six are for tests, and show what the design can do.
+    // move_every to leave_every and replace_gone are for tests, and show
+    // what the design can do.
     struct hub_options
     {
         std::size_t agents = 16;        // that work at the same time
@@ -49,8 +50,6 @@ namespace agents {
                                         // started locality is killed
         std::size_t leave_every = 0;    // steps of all agents together, 0: no
                                         // started locality leaves
-        bool replace_gone = false;      // start a new locality for each one
-                                        // that is gone
 
         // Questions numbered by whoever asks them, 1 to numbered (see
         // hub::ask); the hub numbers the others after them. A conversation
@@ -71,6 +70,15 @@ namespace agents {
         // any, on all other localities that HPX knows, for instance those of
         // hpxrun.py.
         started_localities started;
+
+        // The locality of the model, if it lives on a started locality of
+        // its own (see kept_model); invalid: next to the hub. An agent that
+        // is lost while that locality is about to be lost waits for the next
+        // model (hub::replace_model).
+        hpx::id_type model_locality;
+
+        bool replace_gone = false;    // start a new locality for each one
+                                      // that is gone
     };
 
     // What has become of a question
@@ -106,6 +114,40 @@ namespace agents {
     };
 
     namespace detail {
+
+        // The model of a hub as it is at some time, with its locality if it
+        // has one of its own, and how many models the hub had before
+        struct model_in_use
+        {
+            model m;
+            hpx::id_type where;
+            std::uint64_t generation = 0;
+        };
+
+        // The hub's model, which locality 0 replaces once the model's
+        // locality is lost (see kept_model)
+        class current_model
+        {
+        public:
+            current_model() = default;    // only needed by HPX
+            current_model(model const& m, hpx::id_type const& where);
+
+            // The model, waits while there is none: after its locality was
+            // lost, until locality 0 has created the next one
+            model_in_use get();
+
+            // Waits until the hub has a newer model than the given one
+            void wait_after(std::uint64_t generation);
+
+            // The next model; an empty one: the model is lost, the next one
+            // follows
+            void replace(model const& m, hpx::id_type const& where);
+
+        private:
+            hpx::mutex mtx;
+            hpx::condition_variable changed;
+            model_in_use current;
+        };
 
         // What all agents of a hub share while they run
         struct shared_state
@@ -157,9 +199,11 @@ namespace agents {
             hpx::future<outcome> ask(std::string question, agent_kind kind,
                 question_key key, std::uint64_t number);
             void finish();
+            void replace_model(agents::model m, hpx::id_type where);
 
             HPX_DEFINE_COMPONENT_ACTION(hub, ask)
             HPX_DEFINE_COMPONENT_ACTION(hub, finish)
+            HPX_DEFINE_COMPONENT_ACTION(hub, replace_model)
 
         private:
             // Takes no more questions, and waits until the open ones count
@@ -174,7 +218,7 @@ namespace agents {
                 state() = default;    // for hub(), creates no storage
                 state(agents::model const& m, hub_options const& options);
 
-                agents::model const m;
+                detail::current_model model;
                 hub_options const options;
 
                 // Where parked agents are kept. It is created like every
@@ -267,6 +311,16 @@ namespace agents {
         {
             return hpx::async<server::hub::finish_action>(this->get_id());
         }
+
+        // Gives the hub the next model, on the given locality, after the
+        // locality of its model was lost (see kept_model). An empty model:
+        // the model is lost, and the hub waits for the next one.
+        hpx::future<void> replace_model(
+            model const& m, hpx::id_type const& where) const
+        {
+            return hpx::async<server::hub::replace_model_action>(
+                this->get_id(), m, where);
+        }
     };
 
     // Whether the hub has refused a question (hub::ask) because it has no
@@ -294,6 +348,62 @@ namespace agents {
     std::vector<outcome> answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         model const& m, hub_options const& options);
+
+    // A model on a started locality of its own, so that the hub's locality
+    // and the model's are lost independently. Lives on locality 0: creates
+    // the model on a locality it starts, and once that locality is gone
+    // creates a new model on another new one, and gives it to the hub it
+    // serves (hub::replace_model). The new model has the same KV store, if
+    // there is one, so it restores the open conversations from there at
+    // their next turns; without one it prefills them again.
+    class kept_model
+    {
+    public:
+        // \param make     creates the model on the given locality
+        // \param started  the started localities, on locality 0
+        kept_model(std::function<model(hpx::id_type const&)> make,
+            started_localities const& started);
+
+        // Stops watching the model's locality
+        ~kept_model();
+
+        kept_model(kept_model const&) = delete;
+        kept_model& operator=(kept_model const&) = delete;
+
+        // The model and its locality. Waits while its locality is lost,
+        // until the next model is there.
+        detail::model_in_use get() const;
+
+        // The hub that gets the next model; generation: that of the model
+        // the hub was created with (see get), the hub gets a newer one at
+        // once. An empty hub: none.
+        void serve(hub const& h, std::uint64_t generation);
+
+        // For tests: kills the model's locality, see started_localities.
+        // Returns false if that didn't happen.
+        bool kill() const;
+
+        // How many models were created so far
+        std::size_t created() const;
+
+        // What the kept model shares with the thread that watches the
+        // model's locality, see hub.cpp
+        struct shared;
+
+    private:
+        std::shared_ptr<shared> shared_;
+        hpx::future<void> watching_;
+    };
+
+    // The same with a kept model: the hub gets the model of kept, and the
+    // next one once its locality is lost.
+    //
+    // \param kill_model_after  for tests: kills the model's locality once
+    //                          this many answers are there, once. 0: never
+    std::vector<outcome> answer_questions(
+        std::vector<std::string> const& questions, agent_kind const& kind,
+        kept_model& kept, hub_options const& options,
+        std::size_t kill_model_after = 0);
 
     // The names under which locality 0 keeps the references to the agents of
     // a hub: /0/accretix/hub-<id of the hub>/<number of the question>. The
@@ -337,13 +447,22 @@ namespace agents {
     //                       localities
     // \param kill_after     for tests: kills the hub's locality once this
     //                       many answers are there, once. 0: never
+    // \param kept           a model on a locality of its own, which every
+    //                       hub uses instead of a model of its own; then the
+    //                       model outlives a lost hub. nullptr: none
+    // \param kill_model_after  for tests, with kept: kills the model's
+    //                       locality once this many answers are there,
+    //                       once. 0: never
     answers_apart answer_questions_apart(
         std::vector<std::string> const& questions, agent_kind const& kind,
         std::function<model(hpx::id_type const&)> const& make_model,
-        hub_options const& options, std::size_t kill_after = 0);
+        hub_options const& options, std::size_t kill_after = 0,
+        kept_model* kept = nullptr, std::size_t kill_model_after = 0);
 }    // namespace agents
 
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::ask_action, agents_hub_ask_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::finish_action, agents_hub_finish_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::hub::replace_model_action, agents_hub_replace_model_action)

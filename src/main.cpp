@@ -38,6 +38,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -299,7 +300,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     agents::started_localities started;
     std::size_t const start = vm["start-localities"].as<std::size_t>();
     bool const hub_locality = vm["hub-locality"].as<bool>();
-    if (start != 0 || hub_locality)
+    bool const model_locality = vm["model-locality"].as<bool>();
+    if (start != 0 || hub_locality || model_locality)
     {
         started = agents::create_started_localities(locality_options_from(vm));
         hpx::chrono::high_resolution_timer const timer;
@@ -310,9 +312,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
         options.started = started;
     }
 
-    // The model lives next to the hub, with its id managed on locality 0
-    // (see server::model). All agents share it: a language model if a model
-    // file is given, otherwise the scripted replacement.
+    // The model lives next to the hub, or on a locality of its own, with its
+    // id managed on locality 0 (see server::model). All agents share it: a
+    // language model if a model file is given, otherwise the scripted
+    // replacement.
     std::string const model_file = vm["model-file"].as<std::string>();
 
     std::size_t const places = vm["places"].as<std::size_t>();
@@ -347,6 +350,19 @@ int hpx_main(hpx::program_options::variables_map& vm)
     agents::agent_kind const all_kind =
         definition != nullptr ? definition->kind() : agents::agent_kind{};
 
+    // The model on a locality of its own, which locality 0 replaces with a
+    // new one on a new locality if it is lost
+    std::optional<agents::kept_model> kept_apart;
+    if (model_locality)
+    {
+        hpx::chrono::high_resolution_timer const timer;
+        kept_apart.emplace(make_model, started);
+        std::printf(
+            "started the model's locality in %.3f s\n", timer.elapsed());
+    }
+    std::size_t const kill_model_after =
+        vm["kill-model-after"].as<std::size_t>();
+
     // The hub here, or on a locality of its own that is started again if it
     // is lost
     hpx::chrono::high_resolution_timer const timer;
@@ -356,11 +372,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         agents::answers_apart a =
             agents::answer_questions_apart(questions, all_kind, make_model,
-                options, vm["kill-hub-after"].as<std::size_t>());
+                options, vm["kill-hub-after"].as<std::size_t>(),
+                kept_apart ? &*kept_apart : nullptr, kill_model_after);
         outcomes = std::move(a.outcomes);
         requests = a.requests;
         hubs = a.hubs;
         released = a.released;
+    }
+    else if (kept_apart)
+    {
+        outcomes = agents::answer_questions(
+            questions, all_kind, *kept_apart, options, kill_model_after);
+        requests = kept_apart->get().m.get_requests();
     }
     else
     {
@@ -369,6 +392,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
         requests = m.get_requests();
     }
     double const seconds = timer.elapsed();
+
+    // The models there were: more than one if a model's locality was lost.
+    // Stops watching the model's locality before the localities end.
+    std::size_t models = 0;
+    if (kept_apart)
+    {
+        models = kept_apart->created();
+        std::printf("models created: %zu\n", models);
+        kept_apart.reset();
+    }
 
     // Print the questions with the answers, and count.
     std::size_t right = 0, moved = 0, parked = 0, restored = 0, cleared = 0;
@@ -477,16 +510,19 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
 
     // 0 only if all answers are right, the kernels ran where the tests
-    // expect, and a killed hub was replaced: otherwise the test of that
-    // proves nothing
+    // expect, and a killed hub or model was replaced: otherwise the test of
+    // that proves nothing
     hpx::finalize();
     bool const kinds_ok = wrong_kind + no_decision == 0;
     bool const hubs_ok =
         vm["kill-hub-after"].as<std::size_t>() == 0 || hubs > 1;
     if (!hubs_ok)
         std::printf("the hub's locality was to be killed, but wasn't\n");
+    bool const models_ok = kill_model_after == 0 || models > 1;
+    if (!models_ok)
+        std::printf("the model's locality was to be killed, but wasn't\n");
     return right == tasks.size() && kinds_ok && kernels_ok && hubs_ok &&
-            names_left == 0 ?
+            models_ok && names_left == 0 ?
         0 :
         1;
 }
@@ -583,12 +619,23 @@ int main(int argc, char* argv[])
          "the agent up")
         ("hub-locality",
          value<bool>()->default_value(false)->implicit_value(true),
-         "the model and the hub live on a locality of their own, which the "
-         "host starts, and starts again if it is lost; needs "
+         "the hub, and the model unless --model-locality, live on a "
+         "locality of their own, which the host starts, and starts again if "
+         "it is lost; needs "
          "--hpx:expect-connecting-localities")
         ("kill-hub-after", value<std::size_t>()->default_value(0),
          "with --hub-locality: its locality is killed once so many questions "
-         "have an answer, to test that a new hub answers the others");
+         "have an answer, to test that a new hub answers the others")
+        ("model-locality",
+         value<bool>()->default_value(false)->implicit_value(true),
+         "the model lives on a locality of its own, which the host starts, "
+         "and replaces with a new model on a new locality if it is lost; "
+         "with --hub-locality every hub uses it, so that it outlives a lost "
+         "hub; needs --hpx:expect-connecting-localities")
+        ("kill-model-after", value<std::size_t>()->default_value(0),
+         "with --model-locality: its locality is killed once so many "
+         "questions have an answer, to test that a new model answers the "
+         "others");
     // clang-format on
 
 #if defined(ACCRETIX_HAVE_TENSIX)
