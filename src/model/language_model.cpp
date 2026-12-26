@@ -34,6 +34,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -510,6 +511,55 @@ namespace agents {
         }
     }    // namespace
 
+    namespace {
+
+        // The KV store a model writes to, with its owner epoch there. With
+        // --state-locality, locality 0 replaces the store with a new one
+        // when the state locality is lost (language_model::use_store): the
+        // engine's sends, the imports and the erasures read it at each call.
+        class store_in_use
+        {
+        public:
+            struct current
+            {
+                kv_store store;
+                std::uint64_t owner = 0;
+                std::uint64_t generation = 0;
+            };
+
+            // claims the store (see kv_store::claim)
+            explicit store_in_use(hpx::id_type const& id)
+            {
+                current_.store = kv_store(id);
+                current_.owner = current_.store.claim().get();
+            }
+
+            current get() const
+            {
+                std::lock_guard<hpx::mutex> l(mtx_);
+                return current_;
+            }
+
+            // Claims the next store and writes to it from now on. One older
+            // than the current one is left alone: two replacements told in
+            // the wrong order.
+            void replace(hpx::id_type const& id, std::uint64_t const generation)
+            {
+                if (generation <= get().generation)
+                    return;
+                kv_store next(id);
+                std::uint64_t const owner = next.claim().get();
+                std::lock_guard<hpx::mutex> l(mtx_);
+                if (generation > current_.generation)
+                    current_ = {std::move(next), owner, generation};
+            }
+
+        private:
+            mutable hpx::mutex mtx_;
+            current current_;
+        };
+    }    // namespace
+
     struct language_model::impl
     {
         llama_model* model = nullptr;
@@ -548,12 +598,12 @@ namespace agents {
             std::vector<llama_token> const& prompt,
             request_result const& result);
 
-        // With a KV store: the store, this model's owner epoch there, the
-        // conversations this model's engine has seen (asked or imported) and
-        // still holds, each with its import, which a request of it waits for,
-        // how many it imported, and how many the engine evicted
-        std::optional<kv_store> store;
-        std::uint64_t owner = 0;
+        // With a KV store: the store with this model's owner epoch there
+        // (shared with the engine's part sink), the conversations this
+        // model's engine has seen (asked or imported) and still holds, each
+        // with its import, which a request of it waits for, how many it
+        // imported, and how many the engine evicted
+        std::shared_ptr<store_in_use> store;
         hpx::mutex known_mutex;
         std::map<std::string, hpx::shared_future<void>> known;
         std::atomic<std::size_t> imported{0};
@@ -708,12 +758,10 @@ namespace agents {
                 throw std::invalid_argument(
                     "the KV store needs the sessions of the language model");
             }
-            impl_->store.emplace(kv_store_id);
-            impl_->owner = impl_->store->claim().get();
-            options.lib.part_sink = [store = *impl_->store,
-                                        owner = impl_->owner](
-                                        session_part part) {
-                return store.add_part(std::move(part), owner)
+            impl_->store = std::make_shared<store_in_use>(kv_store_id);
+            options.lib.part_sink = [store = impl_->store](session_part part) {
+                store_in_use::current const to = store->get();
+                return to.store.add_part(std::move(part), to.owner)
                     .then([](hpx::future<session_parts_store::added>&& f) {
                         f.get();
                     });
@@ -920,7 +968,8 @@ namespace agents {
             [&imported_here]() { imported_here.set_value(); });
         try
         {
-            std::vector<session_part> parts = store->parts(key).get();
+            std::vector<session_part> parts =
+                store->get().store.parts(key).get();
             if (parts.empty())
                 return;
             std::uint32_t const tokens = parts.back().header.to;
@@ -1092,6 +1141,29 @@ namespace agents {
             std::lock_guard<hpx::mutex> lock(impl_->known_mutex);
             impl_->known.erase(key);
         }
-        impl_->store->erase(key, impl_->owner).get();
+
+        // A store that was replaced meanwhile has gone with its locality,
+        // and the next one has nothing of the conversation
+        store_in_use::current const from = impl_->store->get();
+        try
+        {
+            from.store.erase(key, from.owner).get();
+        }
+        catch (std::exception const&)
+        {
+            if (impl_->store->get().generation == from.generation)
+                throw;
+        }
+    }
+
+    void language_model::use_store(
+        hpx::id_type const& kv_store, std::uint64_t const generation)
+    {
+        if (!impl_->store)
+        {
+            throw std::invalid_argument(
+                "this model was created without a KV store");
+        }
+        impl_->store->replace(kv_store, generation);
     }
 }    // namespace agents

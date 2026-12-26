@@ -395,15 +395,34 @@ namespace agents {
         hpx::future<void> watching_;
     };
 
+    // For tests: kills a locality once so many questions have an answer,
+    // once (the state locality, see kept_kv_store)
+    struct kill_after_answers
+    {
+        std::size_t answers = 0;       // 0: never
+        std::function<bool()> kill;    // returns whether it killed it
+
+        // after each answer, with the number of answers so far
+        void answered(std::size_t const n)
+        {
+            if (!done && answers != 0 && n >= answers)
+                done = kill();
+        }
+
+    private:
+        bool done = false;
+    };
+
     // The same with a kept model: the hub gets the model of kept, and the
     // next one once its locality is lost.
     //
     // \param kill_model_after  for tests: kills the model's locality once
     //                          this many answers are there, once. 0: never
+    // \param kill_state       for tests: kills the state locality
     std::vector<outcome> answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         kept_model& kept, hub_options const& options,
-        std::size_t kill_model_after = 0);
+        std::size_t kill_model_after = 0, kill_after_answers kill_state = {});
 
     // The names under which locality 0 keeps the references to the agents of
     // a hub: /0/accretix/hub-<id of the hub>/<number of the question>. The
@@ -453,11 +472,13 @@ namespace agents {
     // \param kill_model_after  for tests, with kept: kills the model's
     //                       locality once this many answers are there,
     //                       once. 0: never
+    // \param kill_state     for tests: kills the state locality
     answers_apart answer_questions_apart(
         std::vector<std::string> const& questions, agent_kind const& kind,
         std::function<model(hpx::id_type const&)> const& make_model,
         hub_options const& options, std::size_t kill_after = 0,
-        kept_model* kept = nullptr, std::size_t kill_model_after = 0);
+        kept_model* kept = nullptr, std::size_t kill_model_after = 0,
+        kill_after_answers kill_state = {});
 }    // namespace agents
 
 HPX_REGISTER_ACTION_DECLARATION(

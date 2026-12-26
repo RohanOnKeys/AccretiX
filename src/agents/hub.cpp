@@ -835,46 +835,33 @@ namespace agents {
             }
         }
 
-        // Watches the model's locality on locality 0, and creates the next
-        // model once it is gone, until the kept model ends
-        void watch_model(std::shared_ptr<kept_model::shared> const& s)
+        // Creates the next model once the model's locality is gone (see
+        // watch_started_locality), and returns its locality
+        hpx::id_type replace_model(kept_model::shared& s)
         {
-            for (;;)
+            hpx::chrono::high_resolution_timer const timer;
+            hub served;
             {
-                hpx::id_type where;
-                {
-                    std::lock_guard<hpx::mutex> l(s->mtx);
-                    where = s->current.where;
-                }
-                hpx::shared_future<hpx::id_type> const gone =
-                    s->started.when_gone(where);
-                hpx::wait_any(gone, s->stopped);
-                if (s->stopped.is_ready())
-                    return;
-
-                hpx::chrono::high_resolution_timer const timer;
-                hub served;
-                {
-                    std::lock_guard<hpx::mutex> l(s->mtx);
-                    s->current.m = model();
-                    served = s->served;
-                }
-                tell(served, model(), hpx::invalid_id);
-
-                detail::model_in_use next = start_model(s->make, s->started);
-                {
-                    std::lock_guard<hpx::mutex> l(s->mtx);
-                    next.generation = s->current.generation + 1;
-                    s->current = next;
-                    ++s->created;
-                    served = s->served;
-                }
-                s->changed.notify_all();
-                tell(served, next.m, next.where);
-                std::printf("kept model: its locality was lost, the next "
-                            "model is there after %.3f s\n",
-                    timer.elapsed());
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                s.current.m = model();
+                served = s.served;
             }
+            tell(served, model(), hpx::invalid_id);
+
+            detail::model_in_use next = start_model(s.make, s.started);
+            {
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                next.generation = s.current.generation + 1;
+                s.current = next;
+                ++s.created;
+                served = s.served;
+            }
+            s.changed.notify_all();
+            tell(served, next.m, next.where);
+            std::printf("kept model: its locality was lost, the next "
+                        "model is there after %.3f s\n",
+                timer.elapsed());
+            return next.where;
         }
     }    // namespace
 
@@ -893,7 +880,10 @@ namespace agents {
         shared_->started = started;
         shared_->current = start_model(shared_->make, started);
         shared_->created = 1;
-        watching_ = hpx::async([s = shared_]() { watch_model(s); });
+        watching_ = hpx::async([s = shared_]() {
+            watch_started_locality(s->started, s->current.where, s->stopped,
+                [&s]() { return replace_model(*s); });
+        });
     }
 
     kept_model::~kept_model()
@@ -953,7 +943,7 @@ namespace agents {
     std::vector<outcome> answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         kept_model& kept, hub_options const& options,
-        std::size_t const kill_model_after)
+        std::size_t const kill_model_after, kill_after_answers kill_state)
     {
         detail::model_in_use const first = kept.get();
         hub_options with_model = options;
@@ -980,6 +970,7 @@ namespace agents {
             {
                 killed = kept.kill();
             }
+            kill_state.answered(answered);
         }
 
         h.finish().get();
@@ -1025,7 +1016,8 @@ namespace agents {
         std::vector<std::string> const& questions, agent_kind const& kind,
         std::function<model(hpx::id_type const&)> const& make_model,
         hub_options const& options, std::size_t const kill_after,
-        kept_model* const kept, std::size_t const kill_model_after)
+        kept_model* const kept, std::size_t const kill_model_after,
+        kill_after_answers kill_state)
     {
         if (!options.started)
         {
@@ -1097,6 +1089,7 @@ namespace agents {
                 {
                     model_killed = kept->kill();
                 }
+                kill_state.answered(answered);
             }
 
             if (!error)

@@ -234,6 +234,43 @@ set_tests_properties(
                               "    step run_simulation\\([0-9]"
 )
 
+# Tests with a real language model, a small one (ACCRETIX_TEST_MODEL, the CI
+# takes Qwen3-0.6B). Such a model often answers wrongly, so they check what
+# happens around it (--require-right=0): the exit code still says whether the
+# program ended normally and a killed locality was replaced, and a store that
+# got no part fails the test. Three questions one after the other, so that two
+# come after a kill, few steps, one compute thread.
+set(ACCRETIX_TEST_MODEL
+    ""
+    CACHE FILEPATH "A small GGUF model for the tests that need a real one"
+)
+
+if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
+  function(add_model_test name)
+    set(demo_questions "${PROJECT_SOURCE_DIR}/questions/three.txt")
+    set(demo_kind rod)
+    set(demo_prefix model.)
+    set(demo_options --model-file=${ACCRETIX_TEST_MODEL} --model-threads=1
+                     --places=1 --agents=1 --max-steps=6 --require-right=0
+    )
+    add_demo_test(${name} 1 ${ARGN})
+    set_tests_properties(
+      demo.model.${name} PROPERTIES TIMEOUT 900 FAIL_REGULAR_EXPRESSION
+                                    ", 0 parts added"
+    )
+  endfunction()
+
+  # the KV store on locality 0
+  add_model_test(kv_store --model-kv-store=1)
+
+  # The KV store on the state locality, killed after the first answer: locality
+  # 0 creates a new store on a new locality, and the model sends its parts there
+  add_model_test(
+    state_locality_killed ${started_localities} --model-locality
+    --model-kv-store=1 --state-locality --kill-state-after=1
+  )
+endif()
+
 # The agents for the plate
 set(demo_kind plate)
 set(demo_questions "${PROJECT_SOURCE_DIR}/questions/plate.txt")

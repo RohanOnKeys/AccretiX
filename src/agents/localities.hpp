@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -236,6 +237,15 @@ namespace agents {
     // Creates the started localities, with none started yet, on this
     // locality. Call it on locality 0.
     started_localities create_started_localities(locality_options options);
+
+    // Watches what lives on a started locality of its own, without agents
+    // (the model with --model-locality, the KV store with --state-locality):
+    // each time that locality is gone, calls replace, which creates the next
+    // one on a new locality and returns that locality, until stopped is
+    // ready. Runs on locality 0, on an HPX thread of its own.
+    void watch_started_locality(started_localities const& started,
+        hpx::id_type where, hpx::shared_future<void> const& stopped,
+        std::function<hpx::id_type()> const& replace);
 
     // Runs on a locality that the hub has started, as its hpx_main: starts
     // the supervision, which the hub joins, and returns at once with the exit

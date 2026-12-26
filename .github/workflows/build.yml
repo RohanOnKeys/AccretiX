@@ -53,14 +53,35 @@ jobs:
       run: |
         ctest --test-dir build --output-on-failure
 
+    # A small language model for the tests that need a real one: Qwen3-0.6B
+    # (Apache-2.0) from Hugging Face, at a fixed revision, checked against its
+    # SHA-256, and kept in the cache between runs
+    - name: Cache the test model
+      uses: actions/cache@v6
+      with:
+        path: test-model
+        key: test-model-qwen3-0.6b-q8_0-23749fefcc72
+
+    - name: Get the test model
+      shell: bash
+      run: |
+        f=test-model/Qwen3-0.6B-Q8_0.gguf
+        if [ ! -f "$f" ]; then
+          mkdir -p test-model
+          python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+            https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf "$f"
+        fi
+        echo "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031  $f" | sha256sum -c
+
     # the language model through the engine installed in the image; its tests
     # add those of the KV store (session_parts_store, kv_store, kv_store_moved),
-    # which use synthetic parts and need no model file
+    # which use synthetic parts, and those with the test model (demo.model.*)
     - name: Configure with the language model
       shell: bash
       run: |
         cmake -S . -B build-llama -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DACCRETIX_WITH_LLAMA=ON
+          -DACCRETIX_WITH_LLAMA=ON \
+          -DACCRETIX_TEST_MODEL="$PWD/test-model/Qwen3-0.6B-Q8_0.gguf"
 
     - name: Build with the language model
       shell: bash
@@ -71,6 +92,7 @@ jobs:
       shell: bash
       run: |
         test "$(ctest --test-dir build-llama --show-only | grep -cE 'kv_store|session_parts_store')" -ge 3
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 2
         ctest --test-dir build-llama --output-on-failure
 
   # The demonstrator with the tools' kernels on Tensix cores, simulated: in the

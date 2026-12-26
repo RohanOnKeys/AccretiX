@@ -27,6 +27,8 @@ HPX_REGISTER_ACTION(agents::server::model::ask_action, agents_model_ask_action)
 HPX_REGISTER_ACTION(agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
+HPX_REGISTER_ACTION(agents::server::model::use_kv_store_action,
+    agents_model_use_kv_store_action)
 
 namespace agents {
 
@@ -112,6 +114,20 @@ namespace agents {
         std::size_t model::get_requests() const
         {
             return requests_;
+        }
+
+        void model::use_kv_store([[maybe_unused]] hpx::id_type const& kv_store,
+            [[maybe_unused]] std::uint64_t const generation)
+        {
+#if defined(ACCRETIX_HAVE_LLAMA)
+            if (language_model_)
+            {
+                language_model_->use_store(kv_store, generation);
+                return;
+            }
+#endif
+            throw std::runtime_error(
+                "this model has no KV store: it is the scripted one");
         }
     }    // namespace server
 }    // namespace agents

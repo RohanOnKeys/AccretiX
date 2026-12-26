@@ -1175,4 +1175,19 @@ namespace agents {
         // local_new: the options don't have to be serialized
         return hpx::local_new<server::started_localities>(std::move(options));
     }
+
+    void watch_started_locality(started_localities const& started,
+        hpx::id_type where, hpx::shared_future<void> const& stopped,
+        std::function<hpx::id_type()> const& replace)
+    {
+        for (;;)
+        {
+            hpx::shared_future<hpx::id_type> const gone =
+                started.when_gone(where);
+            hpx::wait_any(gone, stopped);
+            if (stopped.is_ready())
+                return;
+            where = replace();
+        }
+    }
 }    // namespace agents

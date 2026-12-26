@@ -34,6 +34,10 @@ Reusing the longest common prefix trims what the engine kept past `matched`, but
 
 The model knows a conversation by its kind, its number and its question. A hub that replaces a lost one is asked the questions without an answer again; each keeps its number (its index), so the new hub's model finds their parts in the store, imports them before their first request, and erases them on their answers ([AccretiX#33](https://github.com/TheHPXProject/AccretiX/pull/33)).
 
+## On the state locality
+
+With `--state-locality` ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20)), the store lives on a locality of its own on the host, the state locality, so that a failure in it can't take down locality 0. Locality 0 starts that locality (one without agents), creates the store there and watches it (`kept_kv_store`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and sends its parts there from then on; it reads the current store at each send, import and erasure. The new store has none of the sessions, so it refuses a part that doesn't start at 0, and the engine sends the session from its beginning with its next part. A conversation the new store can't import yet is prefilled. No answer changes; what is lost is the time of the imports. Until the loss is noticed, the parts of a session wait behind its failed send, without holding up a step; an import or an erasure that was under way waits as long. A model created later gets the current store. `--kill-state-after` kills the state locality for tests, with `--model-locality`.
+
 ## Memory
 
 - With Qwen3-4B a token takes 144 KiB of cache. A conversation of 750 to 1300 tokens is therefore 105 to 183 MiB, and 30 of them are 3.1 to 5.4 GiB.

@@ -101,9 +101,15 @@ namespace agents {
             // how many requests it has answered so far
             std::size_t get_requests() const;
 
+            // The next KV store, once the state locality is lost, with its
+            // generation, see language_model::use_store and kept_kv_store
+            void use_kv_store(
+                hpx::id_type const& kv_store, std::uint64_t generation);
+
             HPX_DEFINE_COMPONENT_ACTION(model, ask)
             HPX_DEFINE_COMPONENT_ACTION(model, end)
             HPX_DEFINE_COMPONENT_ACTION(model, get_requests)
+            HPX_DEFINE_COMPONENT_ACTION(model, use_kv_store)
 
         private:
             hpx::counting_semaphore_var<> places_{1};
@@ -143,6 +149,12 @@ namespace agents {
                 this->get_id())
                 .get();
         }
+        hpx::future<void> use_kv_store(
+            hpx::id_type const& kv_store, std::uint64_t generation) const
+        {
+            return hpx::async<server::model::use_kv_store_action>(
+                this->get_id(), kv_store, generation);
+        }
     };
 }    // namespace agents
 
@@ -152,3 +164,5 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION_DECLARATION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
+HPX_REGISTER_ACTION_DECLARATION(agents::server::model::use_kv_store_action,
+    agents_model_use_kv_store_action)
