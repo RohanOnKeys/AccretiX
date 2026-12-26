@@ -17,7 +17,8 @@
 
 namespace agents {
 
-    // How much the KV store holds
+    // How much the KV store holds. An aggregate, so that HPX can serialize
+    // it without further code, as the types of conversation.hpp.
     struct kv_store_stats
     {
         std::size_t sessions = 0;
@@ -26,12 +27,6 @@ namespace agents {
         std::size_t added = 0;      // parts accepted so far
         std::size_t refused = 0;    // parts refused so far
         std::uint64_t owner = 0;    // the current owner epoch, 0: none yet
-
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned)
-        {
-            ar & sessions & parts & payload_bytes & added & refused & owner;
-        }
     };
 
     // Creates the KV store on the given locality, with its id managed on

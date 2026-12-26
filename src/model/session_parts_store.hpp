@@ -55,7 +55,7 @@ void serialize(Archive& ar, session_part& part, unsigned)
 namespace agents {
 
     // The parts of the model's KV cache for each conversation, from its first
-    // turn: what the KV store (AccretiX-study, chapter 04) keeps on the host.
+    // turn: what the KV store (docs/kv-store.md) keeps on the host.
     //
     // The engine of llama.cpp sends a part after every step of a session
     // (library_options::part_sink): the tokens and the KV cache for positions

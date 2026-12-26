@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace agents {
@@ -216,6 +217,16 @@ namespace agents {
         // once only localities that are there are left. hpx::finalize on
         // locality 0 then ends them together with this one.
         hpx::future<void> finish() const;
+
+    private:
+        // Sends the action to the started localities on locality 0, and
+        // waits for the answer
+        template <typename Action, typename... Ts>
+        auto call(Ts&&... ts) const
+        {
+            return hpx::async<Action>(this->get_id(), std::forward<Ts>(ts)...)
+                .get();
+        }
     };
 
     // Creates the started localities, with none started yet, on this

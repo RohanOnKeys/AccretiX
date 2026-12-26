@@ -92,6 +92,82 @@ namespace {
         hpx::string_util::tokenizer const items(list, separator);
         return {items.begin(), items.end()};
     }
+
+    // Ends the program before it has asked anything: prints why, and gives
+    // the exit code of hpx_main
+    int stop(std::string const& why)
+    {
+        std::printf("%s\n", why.c_str());
+        hpx::finalize();
+        return 1;
+    }
+
+    // The options of the hub from the command line, without the started
+    // localities
+    agents::hub_options hub_options_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        agents::hub_options options;
+        options.agents = vm["agents"].as<std::size_t>();
+        options.move_every = vm["move-every"].as<std::size_t>();
+        options.park_every = vm["park-every"].as<std::size_t>();
+        options.lose_every = vm["lose-every"].as<std::size_t>();
+        options.kill_every = vm["kill-every"].as<std::size_t>();
+        options.leave_every = vm["leave-every"].as<std::size_t>();
+        options.replace_gone = vm["replace-gone"].as<bool>();
+        options.step_timeout =
+            std::chrono::seconds(vm["step-timeout"].as<std::size_t>());
+        return options;
+    }
+
+    // How the host starts localities, from the command line. They run this
+    // program as well.
+    agents::locality_options locality_options_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        agents::locality_options lo;
+        lo.program = vm.count("remote-program") != 0 ?
+            vm["remote-program"].as<std::string>() :
+            hpx::util::get_executable_filename();
+        lo.hosts = split(vm["hosts"].as<std::string>());
+        if (vm.count("ssh-options") != 0)
+        {
+            // one string, split like HPX's own command line options
+            hpx::process::launcher_options const ssh(
+                vm["ssh-options"].as<std::string>());
+            lo.ssh_options = ssh.get();
+        }
+        lo.arguments.push_back("--hpx:threads=" +
+            std::to_string(vm["locality-threads"].as<std::size_t>()));
+        lo.start_timeout =
+            std::chrono::seconds(vm["start-timeout"].as<std::size_t>());
+
+        // the started localities watch the hub as well, with the same time
+        lo.detect =
+            std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>());
+        lo.arguments.push_back(
+            "--detect-ms=" + std::to_string(lo.detect.count()));
+
+#if defined(ACCRETIX_HAVE_TENSIX)
+        // the started localities set up their pools of Tensix cores alike
+        for (std::string& o : agents::tensix::options_to_pass_on(vm))
+            lo.arguments.push_back(std::move(o));
+#endif
+        return lo;
+    }
+
+    // With sessions, every agent's conversation keeps its cache: as many
+    // sequences beyond the places as agents beyond them, unless given.
+    std::size_t model_kept(hpx::program_options::variables_map const& vm)
+    {
+        if (!vm["model-sessions"].as<bool>())
+            return 0;
+        if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
+            return static_cast<std::size_t>(kept);
+        std::size_t const places = vm["places"].as<std::size_t>();
+        std::size_t const agents_count = vm["agents"].as<std::size_t>();
+        return agents_count > places ? agents_count - places : 0;
+    }
 }    // namespace
 
 #if defined(ACCRETIX_HAVE_TENSIX)
@@ -183,33 +259,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     auto const tasks = read_tasks(vm["questions"].as<std::string>());
     if (tasks.empty())
-    {
-        std::printf("no questions\n");
-        hpx::finalize();
-        return 1;
-    }
+        return stop("no questions");
 
     // The kinds of agents are plugins (agents/agent_factory.hpp). Without
     // them, for instance in a copy of the program without lib/hpx, there is
     // nothing to ask.
     if (agents::all_definitions().empty())
     {
-        std::printf("no kinds of agents are loaded: their plugin libraries "
+        return stop("no kinds of agents are loaded: their plugin libraries "
                     "(libhpx_accretix_*.so) belong in ../lib/hpx, seen from "
-                    "the directory of the program\n");
-        hpx::finalize();
-        return 1;
+                    "the directory of the program");
     }
 
     // "auto" is no kind: the model decides for each question
     std::string const kind = vm["kind"].as<std::string>();
     agents::definition const* const definition = agents::find_definition(kind);
     if (definition == nullptr && kind != "auto")
-    {
-        std::printf("there are no agents of the kind '%s'\n", kind.c_str());
-        hpx::finalize();
-        return 1;
-    }
+        return stop("there are no agents of the kind '" + kind + "'");
 
     // The KV store keeps the caches of the language model's conversations,
     // so it needs that model with sessions
@@ -218,31 +284,15 @@ int hpx_main(hpx::program_options::variables_map& vm)
         (vm["model-file"].as<std::string>().empty() ||
             !vm["model-sessions"].as<bool>()))
     {
-        std::printf("--model-kv-store needs --model-file and "
-                    "--model-sessions\n");
-        hpx::finalize();
-        return 1;
+        return stop("--model-kv-store needs --model-file and "
+                    "--model-sessions");
     }
 #if !defined(ACCRETIX_HAVE_LLAMA)
     if (use_kv_store)
-    {
-        std::printf("--model-kv-store needs a build with "
-                    "ACCRETIX_WITH_LLAMA\n");
-        hpx::finalize();
-        return 1;
-    }
+        return stop("--model-kv-store needs a build with ACCRETIX_WITH_LLAMA");
 #endif
 
-    agents::hub_options options;
-    options.agents = vm["agents"].as<std::size_t>();
-    options.move_every = vm["move-every"].as<std::size_t>();
-    options.park_every = vm["park-every"].as<std::size_t>();
-    options.lose_every = vm["lose-every"].as<std::size_t>();
-    options.kill_every = vm["kill-every"].as<std::size_t>();
-    options.leave_every = vm["leave-every"].as<std::size_t>();
-    options.replace_gone = vm["replace-gone"].as<bool>();
-    options.step_timeout =
-        std::chrono::seconds(vm["step-timeout"].as<std::size_t>());
+    agents::hub_options options = hub_options_from(vm);
 
     // The localities the host starts itself, before the agents begin. They
     // run this program as well. The hub's own locality is one of them.
@@ -251,36 +301,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const hub_locality = vm["hub-locality"].as<bool>();
     if (start != 0 || hub_locality)
     {
-        agents::locality_options lo;
-        lo.program = vm.count("remote-program") != 0 ?
-            vm["remote-program"].as<std::string>() :
-            hpx::util::get_executable_filename();
-        lo.hosts = split(vm["hosts"].as<std::string>());
-        if (vm.count("ssh-options") != 0)
-        {
-            // one string, split like HPX's own command line options
-            hpx::process::launcher_options const ssh(
-                vm["ssh-options"].as<std::string>());
-            lo.ssh_options = ssh.get();
-        }
-        lo.arguments.push_back("--hpx:threads=" +
-            std::to_string(vm["locality-threads"].as<std::size_t>()));
-        lo.start_timeout =
-            std::chrono::seconds(vm["start-timeout"].as<std::size_t>());
-
-        // the started localities watch the hub as well, with the same time
-        lo.detect =
-            std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>());
-        lo.arguments.push_back(
-            "--detect-ms=" + std::to_string(lo.detect.count()));
-
-#if defined(ACCRETIX_HAVE_TENSIX)
-        // the started localities set up their pools of Tensix cores alike
-        for (std::string& o : agents::tensix::options_to_pass_on(vm))
-            lo.arguments.push_back(std::move(o));
-#endif
-
-        started = agents::create_started_localities(std::move(lo));
+        started = agents::create_started_localities(locality_options_from(vm));
         hpx::chrono::high_resolution_timer const timer;
         for (std::size_t i = 0; i != start; ++i)
             started.start();
@@ -294,20 +315,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // file is given, otherwise the scripted replacement.
     std::string const model_file = vm["model-file"].as<std::string>();
 
-    // With sessions, every agent's conversation keeps its cache: as many
-    // sequences beyond the places as agents beyond them, unless given.
     std::size_t const places = vm["places"].as<std::size_t>();
-    std::size_t const agents_count = vm["agents"].as<std::size_t>();
-    std::size_t const model_kept = !vm["model-sessions"].as<bool>() ?
-        0 :
-        vm["model-kept"].as<int>() >= 0 ?
-        static_cast<std::size_t>(vm["model-kept"].as<int>()) :
-        agents_count > places ? agents_count - places :
-                                0;
-    // The KV store (AccretiX-study, chapter 04) gets a part of a
-    // conversation's cache after each of its steps. It is created once, here
-    // on locality 0, so that a model created again (with a new hub, or after
-    // its locality was lost) restores the open conversations from it.
+    std::size_t const kept = model_kept(vm);
+
+    // The KV store (docs/kv-store.md) gets a part of a conversation's cache
+    // after each of its steps. It is created once, here on locality 0, so
+    // that a model created again (with a new hub, or after its locality was
+    // lost) restores the open conversations from it.
     hpx::id_type kv_store_id;
 #if defined(ACCRETIX_HAVE_LLAMA)
     if (use_kv_store)
@@ -321,7 +335,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
                 place, places, vm["think-us"].as<std::int64_t>()) :
             hpx::new_<agents::model>(place, model_file, places,
                 vm["model-threads"].as<int>(), vm["model-grammar"].as<bool>(),
-                vm["model-sessions"].as<bool>(), model_kept,
+                vm["model-sessions"].as<bool>(), kept,
                 vm["model-prefix-stats"].as<std::string>(),
                 vm["model-kv-unified"].as<bool>(),
                 vm["model-kv-cells"].as<std::size_t>(), kv_store_id);

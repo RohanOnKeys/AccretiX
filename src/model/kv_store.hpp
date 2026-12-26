@@ -26,7 +26,7 @@ namespace agents {
 
     namespace server {
 
-        // The KV store (AccretiX-study, chapter 04): the parts of the
+        // The KV store (docs/kv-store.md): the parts of the
         // model's KV cache for every conversation, from its first turn, on
         // the host. The model's locality sends it a part after every step of
         // a session; when a session's cache is lost (evicted, or with the
