@@ -196,9 +196,8 @@ function(add_demo_tests)
   )
 
   # The model on a locality of its own, which is killed in the second test:
-  # locality 0 creates a new model on a new locality, which answers the rest.
-  # In the third, the hub's locality is killed instead, and the model
-  # outlives it.
+  # locality 0 creates a new model on a new locality, which answers the rest. In
+  # the third, the hub's locality is killed instead, and the model outlives it.
   add_demo_test(model_locality 1 ${started_localities} --model-locality)
   add_demo_test(
     model_locality_killed 1 ${started_localities} --model-locality
