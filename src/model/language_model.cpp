@@ -1056,8 +1056,24 @@ namespace agents {
 
     void language_model::end(conversation const& c)
     {
-        if (!use_sessions_ || c.kind.name == router_name || !impl_->store)
+        if (!use_sessions_ || c.kind.name == router_name)
             return;
-        impl_->store->erase(conversation_key(c), impl_->owner).get();
+        std::string const key = conversation_key(c);
+
+        // The engine frees the conversation's cache at once, and returns
+        // once its parts on their way are sent: a later eviction doesn't
+        // send its tail to a store that has fenced it.
+        impl_->decoder->end_session(key).get();
+        {
+            std::lock_guard<hpx::mutex> lock(impl_->replies_mutex);
+            impl_->replies.erase(key);
+        }
+        if (!impl_->store)
+            return;
+        {
+            std::lock_guard<hpx::mutex> lock(impl_->known_mutex);
+            impl_->known.erase(key);
+        }
+        impl_->store->erase(key, impl_->owner).get();
     }
 }    // namespace agents
