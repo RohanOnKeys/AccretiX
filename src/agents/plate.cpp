@@ -9,6 +9,7 @@
 
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
+#include "agents/tool_arguments.hpp"
 
 #include "tools/plate.hpp"
 
@@ -20,7 +21,6 @@
 #include "accretix_kernels.hpp"
 #endif
 
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -60,30 +60,15 @@ namespace agents {
         }
 
         // The plates that the agent has simulated, in the order of their
-        // numbers, found in the conversation as the rods are (see rod.cpp)
+        // numbers (see simulated in tool_arguments.hpp)
         std::vector<plate> get_plates(conversation const& c)
         {
-            std::vector<plate> plates;
-            for (step const& s : c.steps)
-            {
-                if (s.call.name == "run_simulation" && s.error.empty())
-                {
-                    // the simulation computes in float, see plate.hpp
-                    auto const& a = s.call.arguments;
-                    plates.push_back(plate{static_cast<float>(a[0]),
-                        static_cast<float>(a[1]), static_cast<float>(a[2]),
-                        static_cast<float>(a[3]), static_cast<float>(a[4]),
-                        static_cast<std::uint32_t>(a[5])});
-                }
-            }
-            return plates;
-        }
-
-        // Models give all arguments as numbers. Is this one a valid index?
-        bool is_index(double const value, std::size_t const size)
-        {
-            return value >= 0 && value < static_cast<double>(size) &&
-                value == std::floor(value);
+            return simulated(c, [](std::vector<double> const& a) {
+                // the simulation computes in float, see plate.hpp
+                return plate{static_cast<float>(a[0]), static_cast<float>(a[1]),
+                    static_cast<float>(a[2]), static_cast<float>(a[3]),
+                    static_cast<float>(a[4]), static_cast<std::uint32_t>(a[5])};
+            });
         }
 
         // What is wrong with the first three arguments of read_value and
@@ -136,16 +121,12 @@ namespace agents {
             s.error = check_point(plates, a);
             if (s.error.empty())
             {
-                found_step const r =
+                set_found_step(s,
                     run(plate_first_step{plates[static_cast<std::size_t>(a[0])],
                             static_cast<std::uint32_t>(a[1]),
                             static_cast<std::uint32_t>(a[2]),
                             static_cast<float>(a[3])},
-                        s);
-                if (r.found)
-                    s.result = static_cast<double>(r.step);
-                else
-                    s.error = "the point doesn't reach this temperature";
+                        s));
             }
         }
     }    // namespace

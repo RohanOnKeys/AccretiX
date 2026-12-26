@@ -9,10 +9,10 @@
 
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
+#include "agents/tool_arguments.hpp"
 
 #include "tools/simulation.hpp"
 
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -21,30 +21,15 @@ namespace agents {
 
     namespace {
 
-        // The rods that the agent has simulated, in the order of their numbers.
-        // They are found in the conversation, so that the agent needs no other
-        // state, and can continue on another locality.
+        // The rods that the agent has simulated, in the order of their numbers
+        // (see simulated in tool_arguments.hpp)
         std::vector<rod> get_rods(conversation const& c)
         {
-            std::vector<rod> rods;
-            for (step const& s : c.steps)
-            {
-                if (s.call.name == "run_simulation" && s.error.empty())
-                {
-                    // the simulation computes in float, see simulation.hpp
-                    auto const& a = s.call.arguments;
-                    rods.push_back(rod{static_cast<float>(a[0]),
-                        static_cast<float>(a[1]), static_cast<float>(a[2])});
-                }
-            }
-            return rods;
-        }
-
-        // Models give all arguments as numbers. Is this one a valid index?
-        bool is_index(double const value, std::size_t const size)
-        {
-            return value >= 0 && value < static_cast<double>(size) &&
-                value == std::floor(value);
+            return simulated(c, [](std::vector<double> const& a) {
+                // the simulation computes in float, see simulation.hpp
+                return rod{static_cast<float>(a[0]), static_cast<float>(a[1]),
+                    static_cast<float>(a[2])};
+            });
         }
 
         // Nothing is calculated yet, the rod only gets a number. The same rod
@@ -89,11 +74,7 @@ namespace agents {
             {
                 first_step const kernel{rods[static_cast<std::size_t>(a[0])],
                     static_cast<std::uint32_t>(a[1]), static_cast<float>(a[2])};
-                found_step const r = available.kernels.run(kernel, s);
-                if (r.found)
-                    s.result = static_cast<double>(r.step);
-                else
-                    s.error = "the point doesn't reach this temperature";
+                set_found_step(s, available.kernels.run(kernel, s));
             }
         }
     }    // namespace
