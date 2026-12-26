@@ -162,6 +162,10 @@ namespace agents {
             HPX_DEFINE_COMPONENT_ACTION(hub, finish)
 
         private:
+            // Takes no more questions, and waits until the open ones count
+            // as answered
+            void close_and_wait();
+
             // What a hub consists of. The threads that answer the questions
             // use it until the question counts as answered, which finish()
             // and the destructor wait for.

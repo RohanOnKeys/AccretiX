@@ -45,6 +45,23 @@ namespace agents {
 
     namespace {
 
+        // A locality that supervision here hasn't joined: calls to it don't
+        // go through supervision (see do_step)
+        hpx::supervision::joined_peer unjoined(hpx::id_type const& locality)
+        {
+            return hpx::supervision::joined_peer{.target = locality,
+                .join_epoch = hpx::supervision::unjoined_epoch};
+        }
+
+        // Removes a name of an agent, which releases the agent if the name
+        // held the last reference to it. A name that isn't there is no
+        // error: the agent was released before.
+        void forget_name(std::string const& name)
+        {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::agas::unregister_name(hpx::launch::sync, name, ec);
+        }
+
         // Where the next agent lives: on the other localities in turn. Without
         // any, all agents stay here.
         //
@@ -70,16 +87,10 @@ namespace agents {
             else
             {
                 for (hpx::id_type const& l : hpx::find_remote_localities())
-                {
-                    places.push_back(hpx::supervision::joined_peer{.target = l,
-                        .join_epoch = hpx::supervision::unjoined_epoch});
-                }
+                    places.push_back(unjoined(l));
             }
             if (places.empty())
-            {
-                return hpx::supervision::joined_peer{.target = hpx::find_here(),
-                    .join_epoch = hpx::supervision::unjoined_epoch};
-            }
+                return unjoined(hpx::find_here());
             // Only a counter: it orders nothing else, so relaxed suffices
             return places[next.fetch_add(1, std::memory_order_relaxed) %
                 places.size()];
@@ -161,8 +172,7 @@ namespace agents {
                 hpx::named_target(place.target, hpx::find_root_locality()), c,
                 m.get_id(), hub));
 
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::agas::unregister_name(hpx::launch::sync, name, ec);
+            forget_name(name);
             hpx::agas::register_name(hpx::launch::sync, name, a.get_id());
 
             // a's reference ends here, the name keeps the agent alive
@@ -222,6 +232,36 @@ namespace agents {
                 p.a.do_step(p.place.join_epoch);
             return hpx::wait_or_handle_timeout(
                 std::move(step), "agents::do_step", options.step_timeout);
+        }
+
+        // The outcome stands, the hub won't ask for this conversation again:
+        // the model forgets it (its KV store), also without an answer. If that
+        // fails, it only costs memory, so the hub waits for it no longer than
+        // for a step, and only reports a failure.
+        void end_conversation(model const& m, conversation const& c,
+            std::uint64_t const number, std::chrono::seconds const timeout)
+        {
+            try
+            {
+                hpx::future<void> ended = m.end(c);
+                if (ended.wait_for(timeout) == hpx::future_status::timeout)
+                {
+                    std::fprintf(stderr,
+                        "hub: the model doesn't end conversation %" PRIu64
+                        " in time\n",
+                        number);
+                }
+                else
+                {
+                    ended.get();
+                }
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr,
+                    "hub: the model keeps conversation %" PRIu64 ": %s\n",
+                    number, e.what());
+            }
         }
 
         using detail::shared_state;
@@ -322,10 +362,8 @@ namespace agents {
             // locality or in the storage.
             std::string const name =
                 agent_names(hub) + "/" + std::to_string(number);
-            auto const release_agent = hpx::experimental::scope_exit([&]() {
-                hpx::error_code ec(hpx::throwmode::lightweight);
-                hpx::agas::unregister_name(hpx::launch::sync, name, ec);
-            });
+            auto const release_agent =
+                hpx::experimental::scope_exit([&]() { forget_name(name); });
 
             // without an agent (p.a is empty) at the start, and after one was
             // lost
@@ -436,32 +474,7 @@ namespace agents {
                 }
             }
 
-            // The outcome stands, the hub won't ask for this conversation
-            // again: the model forgets it (its KV store), also without an
-            // answer. If that fails, it only costs memory, so the hub waits
-            // for it no longer than for a step, and returns the outcome.
-            try
-            {
-                hpx::future<void> ended = m.end(c);
-                if (ended.wait_for(options.step_timeout) ==
-                    hpx::future_status::timeout)
-                {
-                    std::fprintf(stderr,
-                        "hub: the model doesn't end conversation %" PRIu64
-                        " in time\n",
-                        number);
-                }
-                else
-                {
-                    ended.get();
-                }
-            }
-            catch (std::exception const& e)
-            {
-                std::fprintf(stderr,
-                    "hub: the model keeps conversation %" PRIu64 ": %s\n",
-                    number, e.what());
-            }
+            end_conversation(m, c, number, options.step_timeout);
             return o;
         }
     }    // namespace
@@ -492,6 +505,11 @@ namespace agents {
     // The threads of the questions use the hub: wait until they have ended,
     // as finish() does. What runs in the background isn't waited for.
     server::hub::~hub()
+    {
+        close_and_wait();
+    }
+
+    void server::hub::close_and_wait()
     {
         std::unique_lock<hpx::mutex> l(state_.mtx);
         state_.finished = true;
@@ -633,11 +651,7 @@ namespace agents {
 
     void server::hub::finish()
     {
-        {
-            std::unique_lock<hpx::mutex> l(state_.mtx);
-            state_.finished = true;
-            state_.all_answered.wait(l, [&]() { return state_.open == 0; });
-        }
+        close_and_wait();
 
         // The agents are done, so localities that leave have no agents left and
         // can go. No agent adds anything here any more.
@@ -703,10 +717,7 @@ namespace agents {
         auto const names =
             hpx::agas::find_symbols(hpx::launch::sync, agent_names(hub) + "/*");
         for (auto const& entry : names)
-        {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::agas::unregister_name(hpx::launch::sync, entry.first, ec);
-        }
+            forget_name(entry.first);
         return names.size();
     }
 
