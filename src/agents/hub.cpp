@@ -139,13 +139,18 @@ namespace agents {
         // The agent's state is the same as its last step returned it: only
         // the hub calls an agent, and only one step at a time, so nothing of
         // the agent runs or waits while it moves.
+        //
+        // Returns once the agent has arrived: the caller gives up the old
+        // place (its occupancy) only then, so a locality that leaves doesn't
+        // end while the agent is still there. A failed migration throws.
         placed_agent move_to(agent const& a,
             hpx::supervision::joined_peer const& place,
             hub_options const& options)
         {
-            return placed(agent(hpx::components::migrate<server::agent>(
-                              a.get_id(), place.target)),
-                place, options);
+            hpx::id_type const id = hpx::components::migrate<server::agent>(
+                a.get_id(), place.target)
+                                        .get();
+            return placed(agent(id), place, options);
         }
 
         // Moves an agent to the next place in turn (see move_to)
