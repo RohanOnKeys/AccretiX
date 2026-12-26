@@ -6,7 +6,7 @@
 
 # AccretiX: agents that explore a simulation, with HPX on Blackhole cards
 
-Agents answer questions about a heated rod. Each agent asks a language model what to do next, calls a tool, looks at the result, and goes on until it can answer. HPX runs the agents as components that can migrate, on localities that can come and go, on the host and on the RISC-V cores of a Tenstorrent Blackhole card.
+Agents answer questions about a heated rod and a heated plate. Each agent asks a language model what to do next, calls a tool, looks at the result, and goes on until it can answer. HPX runs the agents as components that can migrate, on localities that can come and go, on the host and on the RISC-V cores of a Tenstorrent Blackhole card.
 
 The task is small, but complete: running a tool, judging its result and trying again is what agents do, and steering simulations is close to what HPX is used for. It needs no internet and no other service; only the weights of the model are downloaded once. The right answers can be calculated directly, so a run with a failed locality has to give the same answers as one without. The model runs in [llama.cpp with an HPX engine](https://github.com/TheHPXProject/llama.cpp), which lets many agents share one model, and a scripted replacement for the model tests the rest without it, with the same result each time.
 
@@ -16,8 +16,14 @@ The task is small, but complete: running a tool, judging its result and trying a
 |---|---|---|
 | 1 | hub, agents, tools, and a scripted replacement for the model, on one machine | works |
 | 2 | the HPX engine of llama.cpp with a small model, as a component | works: Qwen3-4B answers 30 of 30 right, Qwen3-1.7B 22 |
-| 3 | localities on the card that start, join, leave and are killed | in progress: works on one machine and on the card; HPX crashes now and then when localities disconnect |
-| 4 | a backend of llama.cpp for the Tensix cores | planned |
+| 3 | localities on the card that start, join, leave and are killed | works: 42 of 42 runs right on the card (host and four nodes) |
+| 4a | the tools' kernels on the Tensix cores | works: the rod on every node of the card, the plate on simulated Tensix cores |
+| 4b | the model's matrix products on the Tensix cores | in progress: a ggml backend on llama.cpp's branch `ggml-tensix`, so far emulated on the host |
+| 5 | several kinds of agents | in progress: rod, plate, router and coordinator; an N-body agent is missing |
+| 6 | a long-running AccretiX behind an MCP server, surviving the loss of any locality | in progress: the hub on a locality of its own, the KV store; the conversation store and the MCP server are missing |
+| 7 | more cards in one program | not started |
+
+What each stage needs, and where to start, is in [PLAN.md](PLAN.md).
 
 ## How it works
 
@@ -63,22 +69,27 @@ The answers of the scripted replacement are the same in every run, also with age
 | [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704) | the component storage failed for components that hold references and futures; rewritten, and a storage became a host of components like a locality, which AGAS hands their deletion to |
 | [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707) | `--hpx:bind=none` still bound the worker threads; threads started from them, like llama.cpp's, inherited that and shared one core |
 
-The engine therefore gave llama.cpp's compute threads a CPU mask of their own: the processing units that HPX's worker threads aren't bound to. Now they are HPX threads instead (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents. Six questions with Qwen3-4B take 85 to 90 s instead of 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool (Qwen3-4B on 40 cores, [measurements](https://github.com/TheHPXProject/hpx-tenstorrent-p150a/tree/main/21-tensix-cores-in-accretix#llamacpps-threads-openmp-its-own-pool-or-hpx-2026-12-21)).
+These two are the first; all HPX pull requests that AccretiX needed or found, open and merged, are listed in [PLAN.md, section 6](PLAN.md#6-hpx-pull-requests-that-accretix-needs-or-uses).
+
+The engine therefore gave llama.cpp's compute threads a CPU mask of their own: the processing units that HPX's worker threads aren't bound to. Now they are HPX threads instead (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents. Six questions with Qwen3-4B take 85 to 90 s instead of 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool: 226 and 44.3 tokens/s against OpenMP's 228 and 43.4 (Qwen3-4B on 40 cores).
 
 ## The parts
 
 | file | what it is |
 |---|---|
 | `src/agents/conversation.hpp` | the question and the steps so far |
-| `src/tools/simulation.cpp` | the heated rod: 21 points, 2000 time steps |
+| `src/tools/simulation.hpp` | the heated rod: 21 points, 2000 time steps |
 | `src/tools/plate.hpp` | the heated plate: up to 128 x 128 points, 10000 time steps |
 | `src/agents/definition.hpp` | what makes one kind of agent different from another: its instructions and its tools |
 | `src/agents/router.cpp` | the model decides which kind of agent gets a question |
 | `src/agents/rod.cpp`, `src/agents/plate.cpp` | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
+| `src/agents/coordinator.cpp` | a coordinator that splits a question about both into questions for the rod and the plate |
+| `src/agents/heat_agents.cpp` | the plugin library `accretix_heat` with these kinds |
 | `src/tools/tools.cpp` | runs the kernels of the rod's tools |
 | `src/tensix/run_simulation.hpp` | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
 | `src/model/model.cpp` | the model as a component with a limited number of places: a scripted replacement, or a language model |
 | `src/model/language_model.cpp` | a language model in the HPX engine of llama.cpp: the conversation as a chat with the tools, and the reply as a call of a tool |
+| `src/model/kv_store.cpp`, `src/model/session_parts_store.cpp` | the KV store: a migratable component on the host that keeps the parts of the model's cache of every conversation (see [docs/kv-store.md](docs/kv-store.md)) |
 | `src/agents/agent.cpp` | an agent: a component that can migrate. One step asks the model, runs the tool, and remembers where it ran |
 | `src/agents/hub.cpp` | creates the agents, places them on the other localities, and can move, park or lose them for tests |
 | `src/agents/localities.cpp` | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
@@ -86,11 +97,12 @@ The engine therefore gave llama.cpp's compute threads a CPU mask of their own: t
 | `questions/heat.txt` | 30 questions with their right answers |
 | `questions/plate.txt` | 24 questions about the plate |
 | `questions/mixed.txt` | 24 questions about both, each with the right kind of agent |
+| `questions/both.txt` | questions for the coordinator |
 | `tests/CMakeLists.txt` | the runs of the demonstrator as tests |
 
 ## Building
 
-It needs HPX with the distributed runtime, a parcelport (TCP), supervision (`HPX_WITH_SUPERVISION=ON`), and the component storage of [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704), at the version given in [Reproducing](#reproducing). For the Tensix cores, HPX has to be built with the external modules of [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) (`async_tensix` for the Tensix cores; it also has `parcelport_blackhole`, a parcelport over the network of the card's chip): clone it, and configure HPX with `-DHPX_WITH_EXTERNAL_MODULES=<hpx-blackhole-modules> -DHPX_WITH_TENSIX=ON` (see [With Tensix cores](#with-tensix-cores)). Killing localities also needs a fix of HPX's default write handler, which isn't in HPX yet: without it, a message to a killed locality can end the program.
+It needs HPX with the distributed runtime, a parcelport (TCP), supervision (`HPX_WITH_SUPERVISION=ON`), and the component storage of [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704), at the version given in [Reproducing](#reproducing). For the Tensix cores, HPX has to be built with the external modules of [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) (`async_tensix` for the Tensix cores; it also has `parcelport_blackhole`, a parcelport over the network of the card's chip): clone it, and configure HPX with `-DHPX_WITH_EXTERNAL_MODULES=<hpx-blackhole-modules> -DHPX_WITH_TENSIX=ON` (see [With Tensix cores](#with-tensix-cores)). Killing localities needs [HPX#8714](https://github.com/TheHPXProject/hpx/pull/8714) and [HPX#8901](https://github.com/TheHPXProject/hpx/pull/8901) (a message to a killed locality reported to its write handlers instead of ending the program), both in HPX master and in the version given in [Reproducing](#reproducing).
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHPX_DIR=<HPX build or install>/lib/cmake/HPX
@@ -119,7 +131,9 @@ Instead of the sources, an installed llama.cpp with the engine can be used: with
 
 One engine decodes the requests of all agents together, `--places` at a time. llama.cpp's compute threads are HPX threads, so HPX needs as many worker threads as the model has compute threads (`-t` of hpxrun.py at least `--model-threads`), and a few more for the agents. The build sets `GGML_HPX=ON` and `GGML_OPENMP=OFF` for llama.cpp; an installed llama.cpp should be built the same way.
 
-The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, `questions/heat.txt` takes 239 s instead of 503 s, and `questions/mixed.txt` 442 s instead of 593 s ([measurements](https://github.com/TheHPXProject/AccretiX-study/tree/main/06-language-model#sessions-of-the-engine-in-accretix-2026-12-23)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, `heat.txt` then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](https://github.com/TheHPXProject/AccretiX-study/tree/main/06-language-model#more-conversations-than-places-kept-sequences-2026-12-23)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the request before it and how the engine admitted it.
+The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, `questions/heat.txt` takes 239 s instead of 503 s, and `questions/mixed.txt` 442 s instead of 593 s ([measurements](docs/model-sessions.md#sessions)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, `heat.txt` then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](docs/model-sessions.md#kept-sequences-more-conversations-than-places)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the request before it and how the engine admitted it.
+
+With `--model-kv-store`, the model sends a part of each conversation's cache to the [KV store](docs/kv-store.md), a component on the host, after each step; a model created again, for instance for a hub that replaces a lost one, imports the open conversations from it instead of prefilling them. With `--model-kv-unified`, all conversations share one cache of `--model-kv-cells` cells instead of a stream of 4096 cells each, and each grows as long as there are free cells. When the cache is full, the engine evicts the conversation used least recently among those that aren't decoding; with `--model-kv-store` it goes to the store and is imported at its next turn, without it it is prefilled again. With 8192 cells (1.1 GiB for Qwen3-4B instead of 9 GiB), `heat.txt` answers 30 of 30 in 199.50 s against 176.67 s at the default size ([measurements](docs/model-sessions.md#open)).
 
 ### With Tensix cores
 
@@ -150,7 +164,7 @@ The build fails if the program wasn't compiled from the same sources (its digest
 
 ### Tests
 
-The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced. Each passes only if all answers are right. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
+The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced, and with the hub on a locality of its own that is killed and replaced (`hub_locality_killed`). Each passes only if all answers are right. With `ACCRETIX_WITH_LLAMA`, `session_parts_store`, `kv_store` and `kv_store_moved` test the KV store with synthetic parts, also moved to another locality and back. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
 
 The CI (`.github/workflows/build.yml`) builds the demonstrator without and with the language model and runs the tests, in the image `ghcr.io/thehpxproject/llama-hpx-engine` with HPX and the installed engine. The workflow "HPX engine image" of TheHPXProject/llama.cpp builds that image on demand, and every night when HPX or llama.cpp has changed.
 
@@ -174,6 +188,9 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--model-grammar` | 0 | let the replies follow the grammar of the chat template, which allows only valid calls; the models then can't write arithmetic into an argument, which they prefer for differences |
 | `--model-sessions` | 1 | keep the cache of each agent's conversation in the engine between its steps |
 | `--model-kept` | -1 | with sessions, the conversations whose caches are kept beyond `--places`, each in a sequence of the engine that doesn't decode; -1: `--agents` minus `--places` |
+| `--model-kv-store` | 0 | send a part of each conversation's cache to the KV store after each step; a model created again imports the conversations from it; needs `--model-file` and `--model-sessions` |
+| `--model-kv-unified` | 0 | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
+| `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |
 | `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the request before it, and how the engine admitted it |
 | `--move-every` | 0 | migrate an agent to the next locality after this many steps |
 | `--park-every` | 0 | park an agent in a component storage after this many steps, and re-create it on the next locality |
@@ -200,6 +217,9 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 | `--kill-every` | 0 | kill a started locality after this many steps of all agents together |
 | `--leave-every` | 0 | let a started locality leave after this many steps of all agents together |
 | `--replace-gone` | off | start a new locality for each started one that is gone |
+| `--step-timeout` | 600 | seconds the hub waits for one step of an agent before it gives the agent up |
+| `--hub-locality` | off | the model and the hub live on a locality of their own, which the host starts, and starts again if it is lost; needs `--hpx:expect-connecting-localities` |
+| `--kill-hub-after` | 0 | with `--hub-locality`: kill its locality once so many questions have an answer, to test that a new hub answers the others |
 
 Every agent is created on the host, which manages its name, and migrates to its locality, also to and from started localities. If the destination of a migration is lost, the agent stays where it was; if the locality an agent lives on is lost, the hub's call fails, and a new agent continues from the agent's last step. A locality that supervision suspects of being lost takes no new agents. A locality that leaves takes no new agents. Its agents are parked in a component storage on the host after their current step, and come back on another locality; once none is left, the locality is asked to leave. A started locality ends by itself, with exit code 69, once its supervision finds the program on the host gone, and if it hasn't managed to leave after 5 s: now and then, HPX's `disconnect` doesn't return. HPX's option `hpx.enable_fault_tolerance` must stay off: with it, messages to a locality that can't be reached stay queued for good, and supervision doesn't notice that it is gone.
 
@@ -301,7 +321,7 @@ What is needed besides this repository, with the versions this branch is built a
 | HPX options | `HPX_WITH_DISTRIBUTED_RUNTIME`, `HPX_WITH_NETWORKING`, `HPX_WITH_PARCELPORT_TCP`, `HPX_WITH_SUPERVISION`, `HPX_WITH_FAULT_TOLERANCE`, `HPX_WITH_FORCE_DISCONNECT` on; `HPX_WITH_VERIFY_LOCKS_BACKTRACE` off (it makes connecting localities very slow) | localities that come and go |
 | GCC | 14.2, on the host and for the nodes (the compiler of the card's Debian 13) | |
 | Boost, hwloc | 1.87.0, 2.12.0 | HPX |
-| [llama.cpp](https://github.com/TheHPXProject/llama.cpp) with the HPX engine, and a model (Qwen3-4B Q8_0) | branch `hpx-engine` at [`b0a8e947af`](https://github.com/TheHPXProject/llama.cpp/commit/b0a8e947af): llama.cpp [`3ea58b123c`](https://github.com/ggml-org/llama.cpp/commit/3ea58b123c) (2026-12-18) with the engine on top | the language model |
+| [llama.cpp](https://github.com/TheHPXProject/llama.cpp) with the HPX engine, and a model (Qwen3-4B Q8_0) | branch `hpx-engine` at [`7f326aad4c`](https://github.com/TheHPXProject/llama.cpp/commit/7f326aad4c) or later ([llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), the evictions of `--model-kv-unified`): llama.cpp [`3ea58b123c`](https://github.com/ggml-org/llama.cpp/commit/3ea58b123c) (2026-12-18) with the engine on top | the language model |
 | [hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) | `33b6242` or later, as external modules of HPX | the Tensix cores |
 | [sfpi](https://github.com/tenstorrent/sfpi/releases/tag/8.6.0) | 8.6.0, x86_64 only | the programs of the Tensix cores |
 | [ttsim](https://github.com/tenstorrent/ttsim/releases/tag/v1.19.0) | 1.19.0 | Tensix cores without a card |
@@ -311,7 +331,7 @@ The tests run without a card. The CI image `ghcr.io/thehpxproject/hpx-tensix` ha
 
 ## Acknowledgements
 
-The language model runs on [llama.cpp](https://github.com/ggml-org/llama.cpp), by Georgi Gerganov and its many contributors. The HPX continuous-batching engine in it was developed by bitaY ([@byekrang](https://github.com/byekrang)) and Ashk in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp); the branch `hpx-engine` carries it onto the current llama.cpp. The language model's sessions are to survive the loss of their locality with [InferX](https://github.com/RohanOnKeys/InferX) by rohan ([@RohanOnKeys](https://github.com/RohanOnKeys)), which keeps the KV caches of llama.cpp sessions alive across HPX localities under HPX's supervision, with session export and import in [a branch of llama.cpp](https://github.com/RohanOnKeys/llama.cpp/tree/inferx-session-ranges); it follows [langX](https://github.com/RohanOnKeys/langX) and [RayX](https://github.com/byekrang/RayX). Thank you!
+The language model runs on [llama.cpp](https://github.com/ggml-org/llama.cpp), by Georgi Gerganov and its many contributors. The HPX continuous-batching engine in it was developed by bitaY ([@byekrang](https://github.com/byekrang)) and Ashk in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp); the branch `hpx-engine` carries it onto the current llama.cpp. The language model's sessions survive the loss of their locality with the session range export and import of [InferX](https://github.com/RohanOnKeys/InferX) by rohan ([@RohanOnKeys](https://github.com/RohanOnKeys)), taken over into the engine ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7)); InferX keeps the KV caches of llama.cpp sessions alive across HPX localities under HPX's supervision, with session export and import in [a branch of llama.cpp](https://github.com/RohanOnKeys/llama.cpp/tree/inferx-session-ranges); it follows [langX](https://github.com/RohanOnKeys/langX) and [RayX](https://github.com/byekrang/RayX). Thank you!
 
 ## License
 
