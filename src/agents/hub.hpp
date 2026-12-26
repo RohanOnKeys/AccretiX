@@ -322,8 +322,9 @@ namespace agents {
     //
     // If that locality is lost, locality 0 starts a new one, with a new model
     // and hub, and asks the questions that have no answer yet again. Their
-    // work starts over: the agents of the lost hub are released (until 21a3,
-    // where the new hub goes on with them). A question's number is its index
+    // work starts over: the agents of the lost hub are released (until the
+    // conversation store, step 21a3 of PLAN.md, with which the new hub goes
+    // on with them). A question's number is its index
     // plus 1 on every hub, so that a new model finds its conversation in the
     // KV store.
     //

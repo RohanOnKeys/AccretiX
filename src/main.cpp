@@ -304,7 +304,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         static_cast<std::size_t>(vm["model-kept"].as<int>()) :
         agents_count > places ? agents_count - places :
                                 0;
-    // The KV store (AccretiX-study, chapter 04) gets a part of a
+    // The KV store (docs/kv-store.md) gets a part of a
     // conversation's cache after each of its steps. It is created once, here
     // on locality 0, so that a model created again (with a new hub, or after
     // its locality was lost) restores the open conversations from it.
