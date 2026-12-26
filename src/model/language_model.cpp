@@ -9,6 +9,7 @@
 #include "model/kv_store.hpp"
 #include "model/language_model.hpp"
 #include "model/session_parts_store.hpp"
+#include "model/untagged_call.hpp"
 
 #include "agents/definition.hpp"
 #include "agents/router.hpp"
@@ -829,10 +830,11 @@ namespace agents {
     namespace {
 
         // the call of a tool in a reply, parsed with the parser that belongs
-        // to the template
+        // to the template, or else taken from its text without the tags
         //
-        // \param calls  the number of calls the parser found in the reply; in
-        //               a reply that it can't read, the number of tools named
+        // \param calls  the number of calls the parser found in the reply, or
+        //               else of those without the tags; in a reply that it
+        //               can't read, the number of tools named
         tool_call parse_reply(definition const& d, common_chat_session& session,
             common_chat_input const& reply, std::size_t& calls)
         {
@@ -866,14 +868,30 @@ namespace agents {
             }
 
             calls = message.tool_calls.size();
-            if (message.tool_calls.empty())
-                return {};
+            std::string name;
+            std::string arguments;
+            if (!message.tool_calls.empty())
+            {
+                name = message.tool_calls.front().name;
+                arguments = message.tool_calls.front().arguments;
+            }
+            else
+            {
+                // Small models often leave out the tags around a call, or
+                // write only its arguments (see untagged_call.hpp). Without
+                // a call that is taken from the text, the reply isn't one.
+                untagged_call untagged = find_untagged_call(message.content, d);
+                calls = untagged.calls;
+                if (untagged.name.empty())
+                    return {};
+                name = std::move(untagged.name);
+                arguments = std::move(untagged.arguments);
+            }
 
-            common_chat_tool_call const& call = message.tool_calls.front();
-            tool const* t = d.find_tool(call.name);
+            tool const* t = d.find_tool(name);
             if (t == nullptr)
-                return {call.name, {}};
-            return from_arguments(*t, call.arguments);
+                return {name, {}};
+            return from_arguments(*t, arguments);
         }
     }    // namespace
 

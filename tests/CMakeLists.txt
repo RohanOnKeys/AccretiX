@@ -131,6 +131,12 @@ if(ACCRETIX_WITH_LLAMA)
   )
 
   add_moved_test(kv_store kv_store)
+
+  # The calls of tools that models write without the tags of their chat template
+  # (model/untagged_call.hpp)
+  add_unit_test(
+    untagged_call untagged_call LIBRARIES accretix_agents llama-hpx-engine
+  )
 endif()
 
 # The hub, with questions of several clients at the same time, and with agents
