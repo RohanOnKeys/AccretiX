@@ -92,9 +92,10 @@ namespace agents {
         // error.
         tool_call next_call(conversation const& c);
 
-        // The conversation has its outcome: the KV store forgets it, and
-        // takes none of its parts that are still on their way (a newer owner
-        // keeps it). Throws if the store refuses.
+        // The conversation has its outcome: the engine frees its cache, and
+        // the KV store forgets it, and takes none of its parts that are
+        // still on their way (a newer owner keeps it). Throws if the store
+        // refuses.
         void end(conversation const& c);
 
     private:
