@@ -139,13 +139,18 @@ namespace agents {
         // The agent's state is the same as its last step returned it: only
         // the hub calls an agent, and only one step at a time, so nothing of
         // the agent runs or waits while it moves.
+        //
+        // Returns once the agent has arrived: the caller gives up the old
+        // place (its occupancy) only then, so a locality that leaves doesn't
+        // end while the agent is still there. A failed migration throws.
         placed_agent move_to(agent const& a,
             hpx::supervision::joined_peer const& place,
             hub_options const& options)
         {
-            return placed(agent(hpx::components::migrate<server::agent>(
-                              a.get_id(), place.target)),
-                place, options);
+            hpx::id_type const id = hpx::components::migrate<server::agent>(
+                a.get_id(), place.target)
+                                        .get();
+            return placed(agent(id), place, options);
         }
 
         // Moves an agent to the next place in turn (see move_to)
@@ -185,8 +190,7 @@ namespace agents {
 
         // Parks an agent: HPX serializes it and keeps the bytes in the storage.
         // The agent itself is gone then, and needs no thread and no locality.
-        // This is for agents that wait for a long time, and to clear a locality
-        // before it leaves.
+        // This is for agents that wait for a long time.
         //
         // The returned id is the agent's name, the only thing that is left of
         // it, and is needed to get it back.
@@ -419,14 +423,17 @@ namespace agents {
                     }
 
                     // A locality that is about to leave waits until its
-                    // agents have gone. They are parked here, with all their
-                    // state, and come back on another locality.
+                    // agents have gone. They move to another locality, with
+                    // all their state (next_place leaves out a locality that
+                    // leaves). The old place is given up only once the agent
+                    // has arrived, so the locality doesn't leave while the
+                    // agent is still there. If the move fails, a new agent
+                    // continues from the last step elsewhere, as for one
+                    // that is lost (see below).
                     if (options.started &&
                         options.started.leaving(p.place.target))
                     {
-                        hpx::id_type const id = park(p, storage);
-                        p = {};    // gives up its place there
-                        p = unpark(id, options);
+                        p = move(p, options);
                         ++o.cleared;
                     }
 
