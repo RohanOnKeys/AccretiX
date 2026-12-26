@@ -12,18 +12,18 @@ The task is small, but complete: running a tool, judging its result and trying a
 
 ## Stages
 
-| | what | state |
-|---|---|---|
-| 1 | hub, agents, tools, and a scripted replacement for the model, on one machine | works |
-| 2 | the HPX engine of llama.cpp with a small model, as a component | works: Qwen3-4B answers 30 of 30 right, Qwen3-1.7B 22 |
-| 3 | localities on the card that start, join, leave and are killed | works: 42 of 42 runs right on the card (host and four nodes) |
-| 4a | the tools' kernels on the Tensix cores | works: the rod on every node of the card, the plate on simulated Tensix cores |
-| 4b | the model's matrix products on the Tensix cores | in progress: a ggml backend on llama.cpp's branch `ggml-tensix`, so far emulated on the host |
-| 5 | several kinds of agents | in progress: rod, plate, router and coordinator; an N-body agent is missing |
-| 6 | a long-running AccretiX behind an MCP server, surviving the loss of any locality | in progress: the hub on a locality of its own, the KV store; the conversation store and the MCP server are missing |
-| 7 | more cards in one program | not started |
+| | what | state | sections of [PLAN.md](PLAN.md) |
+|---|---|---|---|
+| [1](PLAN.md#stage-1) | hub, agents, tools, and a scripted replacement for the model, on one machine | works | [5.1](PLAN.md#51-the-agent-system-hub-agents-coordinator-router) |
+| [2](PLAN.md#stage-2) | the HPX engine of llama.cpp with a small model, as a component | works: Qwen3-4B answers 30 of 30 right, Qwen3-1.7B 22 | [5.5](PLAN.md#55-the-language-model) |
+| [3](PLAN.md#stage-3) | localities on the card that start, join, leave and are killed | works: 42 of 42 runs right on the card (host and four nodes) | [5.2](PLAN.md#52-localities-that-come-and-go), [5.10](PLAN.md#510-communication-the-network-on-chip-parcelport-host-and-card), [5.11](PLAN.md#511-the-card-platform) |
+| [4a](PLAN.md#stage-4a) | the tools' kernels on the Tensix cores | works: the rod on every node of the card, the plate on simulated Tensix cores | [5.7](PLAN.md#57-the-tools-kernels-on-the-tensix-cores), [5.8](PLAN.md#58-the-datapar-backend-for-the-tensix-cores) |
+| [4b](PLAN.md#stage-4b) | the model's matrix products on the Tensix cores | in progress: a ggml backend on llama.cpp's branch `ggml-tensix`, so far emulated on the host | [5.6](PLAN.md#56-the-models-matrix-products-on-the-tensix-cores) |
+| [5](PLAN.md#stage-5) | several kinds of agents | in progress: rod, plate, router and coordinator; an N-body agent is missing | [5.1](PLAN.md#51-the-agent-system-hub-agents-coordinator-router), [5.9](PLAN.md#59-simulations-rod-plate-and-the-missing-third-one) |
+| [6](PLAN.md#stage-6) | a long-running AccretiX behind an MCP server, surviving the loss of any locality | in progress: the hub on a locality of its own, the KV store; the conversation store and the MCP server are missing | [5.2](PLAN.md#52-localities-that-come-and-go), [5.3](PLAN.md#53-keeping-state-conversation-store-component-storage-kv-backup), [5.4](PLAN.md#54-the-mcp-server) |
+| [7](PLAN.md#stage-7) | more cards in one program | not started | [5.12](PLAN.md#512-more-cards) |
 
-What each stage needs, and where to start, is in [PLAN.md](PLAN.md).
+What each stage needs, and where to start, is in [PLAN.md](PLAN.md): a stage number leads to its row in PLAN.md's table, a section to the workstream.
 
 ## How it works
 
