@@ -8,8 +8,10 @@
 
 #include "agents/definition.hpp"
 
-// llama.cpp's JSON (nlohmann::ordered_json)
+// llama.cpp's JSON (nlohmann::ordered_json), and the PEG parser of its chat
+// templates
 #include "json.h"
+#include "peg-parser.h"
 
 #include <cstddef>
 #include <string>
@@ -19,55 +21,53 @@
 
 namespace agents {
 
-    std::vector<std::string_view> find_json_objects(std::string_view const text)
-    {
-        std::vector<std::string_view> objects;
-        std::size_t start = text.find('{');
-        while (start != std::string_view::npos)
-        {
-            // to the brace that closes the one at start
-            std::size_t depth = 0;
-            bool in_string = false;
-            bool escaped = false;
-            std::size_t end = start;
-            for (; end != text.size(); ++end)
-            {
-                char const ch = text[end];
-                if (in_string)
-                {
-                    // a backslash escapes the next character, a quote too
-                    if (escaped)
-                        escaped = false;
-                    else if (ch == '\\')
-                        escaped = true;
-                    else if (ch == '"')
-                        in_string = false;
-                }
-                else if (ch == '"')
-                {
-                    in_string = true;
-                }
-                else if (ch == '{')
-                {
-                    ++depth;
-                }
-                else if (ch == '}' && --depth == 0)
-                {
-                    break;
-                }
-            }
-
-            // not closed: the rest of the text is inside it
-            if (end == text.size())
-                break;
-
-            objects.push_back(text.substr(start, end - start + 1));
-            start = text.find('{', end + 1);
-        }
-        return objects;
-    }
-
     namespace {
+
+        // The JSON objects of a text that are not inside another valid one,
+        // in their order, found by the JSON grammar of llama.cpp's PEG
+        // parser, the one its chat parsers use for tagged calls. At each '{'
+        // it tries an object: a valid one is taken, and the search goes on
+        // after it; one that the text ends in (the parser needs more input)
+        // ends the search, as what follows is inside it; at one that isn't
+        // JSON, such as {"value": 1 - 2}, the search goes on at the next '{',
+        // also inside it.
+        std::vector<common_json> json_objects(std::string_view const text)
+        {
+            // built once: parsing doesn't change it
+            static common_peg_arena const grammar = build_peg_parser(
+                [](common_peg_parser_builder& p) { return p.json_object(); });
+
+            std::string const input(text);
+            std::vector<common_json> objects;
+            for (std::size_t start = text.find('{');
+                start != std::string_view::npos;)
+            {
+                // A context of its own for each try, as it collects what
+                // the parser found. Lenient, as for a reply that is still
+                // being generated: where the text ends inside an object,
+                // the parser needs more input; otherwise it would fail
+                // there, and the search would go on inside the object.
+                common_peg_parse_context context(
+                    input, COMMON_PEG_PARSE_FLAG_LENIENT);
+                common_peg_parse_result const result =
+                    grammar.parse(context, start);
+                if (result.need_more_input())
+                    break;
+                if (result.fail())
+                {
+                    start = text.find('{', start + 1);
+                    continue;
+                }
+
+                // the grammar's JSON is valid for common_json as well
+                common_json object = common_json::parse_no_throw(
+                    std::string(text.substr(start, result.end - start)));
+                if (object.is_object())
+                    objects.push_back(std::move(object));
+                start = text.find('{', result.end);
+            }
+            return objects;
+        }
 
         // the tool whose parameters are exactly the names of the object, if
         // it is the only one: {"value": 152} for the answer
@@ -158,15 +158,7 @@ namespace agents {
     untagged_call find_untagged_call(
         std::string_view const text, definition const& d)
     {
-        // the objects that are valid JSON
-        std::vector<common_json> objects;
-        for (std::string_view const object : find_json_objects(text))
-        {
-            common_json value =
-                common_json::parse_no_throw(std::string(object));
-            if (value.is_object())
-                objects.push_back(std::move(value));
-        }
+        std::vector<common_json> const objects = json_objects(text);
 
         // form 1, the call as the template writes it, takes precedence
         untagged_call result;

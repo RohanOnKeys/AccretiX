@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-using agents::find_json_objects;
 using agents::find_untagged_call;
 
 namespace {
@@ -86,35 +85,40 @@ namespace {
         HPX_TEST_EQ_MSG(call.calls, std::size_t(0), std::string(text));
     }
 
+    // where the JSON objects of a reply are: braces and quotes in strings,
+    // nested objects, several objects, and objects that aren't closed
     void test_objects()
     {
-        using objects = std::vector<std::string_view>;
+        agents::definition const d = rod();
 
-        // none, one, one in text, one in another, several
-        HPX_TEST(find_json_objects("answer: 152").empty());
-        HPX_TEST(find_json_objects(R"({"a": 1})") == objects{R"({"a": 1})"});
-        HPX_TEST(
-            find_json_objects(R"(It is {"a": 1}.)") == objects{R"({"a": 1})"});
-        HPX_TEST(find_json_objects(R"({"a": {"b": {}}} x)") ==
-            objects{R"({"a": {"b": {}}})"});
-        HPX_TEST(find_json_objects(R"({"a": 1} and {"b": 2})") ==
-            (objects{R"({"a": 1})", R"({"b": 2})"}));
+        // braces, escaped quotes and an escaped backslash in strings
+        test_call(d,
+            R"({"name": "answer", "arguments": {"value": 1}, "note": "}{"})",
+            "answer", R"({"value":1})");
+        test_call(d,
+            R"({"name": "answer", "arguments": {"value": 2}, "note": "\"}"})",
+            "answer", R"({"value":2})");
+        test_call(d,
+            R"({"name": "answer", "arguments": {"value": 3}, "note": "\\"})",
+            "answer", R"({"value":3})");
 
-        // braces in strings, and escaped quotes in strings, don't count
-        HPX_TEST(
-            find_json_objects(R"({"a": "}{"} x)") == objects{R"({"a": "}{"})"});
-        HPX_TEST(find_json_objects(R"({"a": "\"}"} x)") ==
-            objects{R"({"a": "\"}"})"});
-        HPX_TEST(
-            find_json_objects(R"({"a": "\\"} x)") == objects{R"({"a": "\\"})"});
+        // an object inside a valid one isn't taken by itself, one inside
+        // an object that isn't JSON is
+        test_none(d, R"({"reply": {"value": 1}})");
+        test_call(d, R"({"value": 1 - 2, "then": {"value": 3}})", "answer",
+            R"({"value":3})");
+
+        // several objects, and a closing brace without an opening one
+        test_call(d, R"({"value": 1} and {"value": 2})", "answer",
+            R"({"value":1})", 2);
+        test_call(d, R"(} {"value": 4})", "answer", R"({"value":4})");
 
         // an object that isn't closed ends the search, also for the objects
-        // inside it, and a closing brace without an opening one is text
-        HPX_TEST(find_json_objects(R"({"a": {"b": 1})").empty());
-        HPX_TEST(find_json_objects(R"({"a": 1} {"b": {"c": 1})") ==
-            objects{R"({"a": 1})"});
-        HPX_TEST(find_json_objects(R"(} {"a": 1})") == objects{R"({"a": 1})"});
-        HPX_TEST(find_json_objects(R"({"a": "})").empty());
+        // inside it
+        test_none(d, R"({"name": "answer", "arguments": {"value": 1})");
+        test_none(d, R"({"note": "})");
+        test_call(d, R"({"value": 5} {"then": {"value": 6})", "answer",
+            R"({"value":5})");
     }
 
     // form 1: {"name": ..., "arguments": {...}}

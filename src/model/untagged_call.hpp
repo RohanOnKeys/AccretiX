@@ -19,7 +19,6 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace agents {
 
@@ -37,17 +36,6 @@ namespace agents {
         // for tagged calls, only the first runs
         std::size_t calls = 0;
     };
-
-    // Returns the JSON objects of a text that are not inside another one, in
-    // their order, from '{' to '}'. Braces in JSON strings don't count, nor
-    // do escaped quotes. An object that isn't closed ends the search: what
-    // follows is inside it.
-    //
-    // It only finds where the objects are: whether one is valid JSON is up
-    // to the caller.
-    //
-    // This isn't an std::regex, see find_numbers.hpp.
-    std::vector<std::string_view> find_json_objects(std::string_view text);
 
     // Finds a call of one of the tools of the definition in the text of a
     // reply, in one of these forms, in this order:
@@ -67,6 +55,10 @@ namespace agents {
     // repeat a result there (the answer's result is an exception, as the
     // model never sees it). Nothing else is a call: text like "answer: 152"
     // isn't, nor a call that isn't valid JSON.
+    //
+    // llama.cpp's PEG parser finds the JSON objects in the text, with the
+    // JSON grammar of its chat parsers. An object that the text ends in ends
+    // the search; objects inside a valid one aren't taken by themselves.
     untagged_call find_untagged_call(
         std::string_view text, definition const& d);
 }    // namespace agents
