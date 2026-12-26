@@ -6,13 +6,7 @@
 
 #pragma once
 
-#include <hpx/serialization/input_archive.hpp>
-#include <hpx/serialization/map.hpp>
-#include <hpx/serialization/output_archive.hpp>
-#include <hpx/serialization/serialize.hpp>
-#include <hpx/serialization/string.hpp>
-#include <hpx/serialization/traits/is_bitwise_serializable.hpp>
-#include <hpx/serialization/vector.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include "session_parts.h"
 
@@ -51,6 +45,17 @@ void serialize(Archive& ar, session_part& part, unsigned)
     ar & h.layout & h.prefix_hash & h.payload_bytes & h.payload_checksum;
     ar & h.header_checksum & part.payload;
 }
+
+// Saving a part never defers anything to the preprocessing pass of HPX's
+// archives: it has integers, a string, a bitwise layout and the payload's
+// bytes. So a parcel with parts (the argument of add_part, the result of
+// parts) is encoded in one pass.
+namespace hpx::traits {
+    template <>
+    struct needs_preprocessing<session_part> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
 
 namespace agents {
 

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -154,8 +155,16 @@ namespace agents {
         std::string const& session_id) const
     {
         auto const found = sessions_.find(session_id);
-        return found == sessions_.end() ? std::vector<session_part>{} :
-                                          found->second;
+        if (found == sessions_.end())
+            return {};
+
+        // session_part_copy copies the payloads with memmove (see
+        // session_bytes_copy)
+        std::vector<session_part> copies;
+        copies.reserve(found->second.size());
+        std::transform(found->second.begin(), found->second.end(),
+            std::back_inserter(copies), session_part_copy);
+        return copies;
     }
 
     std::uint32_t session_parts_store::end(std::string const& session_id) const
