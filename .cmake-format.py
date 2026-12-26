@@ -1,4 +1,4 @@
-# Copyright (c) 2020-2023 Hartmut Kaiser
+# Copyright (c) 2020-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -213,6 +213,11 @@ with section("parse"):
   #     'cmake-genparsers -f python cmake/HPX*.cmake'
   #
   additional_commands = {
+    # AccretiX's own functions, see tests/CMakeLists.txt
+    'add_unit_test': { 'kwargs': { 'ARGUMENTS': '+',
+                                   'LIBRARIES': '+'},
+                       'pargs': { 'nargs': 2}},
+    'add_moved_test': { 'pargs': { 'nargs': 2}},
    'add_hpx_compile_test': { 'kwargs': { 'COMPONENT_DEPENDENCIES': '+',
                                           'DEPENDENCIES': '+',
                                           'FOLDER': 1,

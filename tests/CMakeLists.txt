@@ -55,90 +55,88 @@ endfunction()
 # program, so the runtime finds the plugins in lib/hpx as it does for the
 # program.
 
+# Adds the test program <program>_test, built from <program>_test.cpp and linked
+# with the LIBRARIES, and the test <name> that runs it with the ARGUMENTS on one
+# locality. Also used by tests/tensix.
+function(add_unit_test name program)
+  cmake_parse_arguments(PARSE_ARGV 2 unit "" "" "LIBRARIES;ARGUMENTS")
+
+  add_executable(${program}_test ${program}_test.cpp)
+  target_link_libraries(${program}_test PRIVATE ${unit_LIBRARIES})
+  target_compile_options(${program}_test PRIVATE -Wall -Wextra)
+
+  add_test(NAME ${name} COMMAND ${program}_test ${unit_ARGUMENTS})
+endfunction()
+
+# Adds the test <name>_moved, which runs the test program <program>_test on two
+# localities with hpxrun.py: what it creates moves to the other locality
+function(add_moved_test name program)
+  add_test(
+    NAME ${name}_moved
+    COMMAND "${Python3_EXECUTABLE}" "${HPXRUN}" $<TARGET_FILE:${program}_test>
+            -l 2 -t ${ACCRETIX_TEST_THREADS} -p tcp
+  )
+
+  # the localities of one run use fixed TCP ports on this machine
+  set_tests_properties(${name}_moved PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+endfunction()
+
 # The definitions of the agents, and their versions. With the kernels on the
 # CPUs: tests/tensix has the tests of the Tensix cores.
-add_executable(definition_test definition_test.cpp)
-
-target_link_libraries(
-  definition_test PRIVATE accretix_agents accretix_heat HPX::wrap_main
+add_unit_test(
+  definitions definition
+  LIBRARIES accretix_agents accretix_heat HPX::wrap_main
+  ARGUMENTS --hpx:threads=1
 )
-
-target_compile_options(definition_test PRIVATE -Wall -Wextra)
-
-add_test(NAME definitions COMMAND definition_test --hpx:threads=1)
 
 # The agent that asks others, without a hub
-add_executable(coordinator_test coordinator_test.cpp)
-target_link_libraries(coordinator_test PRIVATE accretix_agents accretix_heat)
-target_compile_options(coordinator_test PRIVATE -Wall -Wextra)
-add_test(NAME coordinator
-         COMMAND coordinator_test --hpx:threads=2
-                 --questions=${PROJECT_SOURCE_DIR}/questions/both.txt
+add_unit_test(
+  coordinator coordinator
+  LIBRARIES accretix_agents accretix_heat
+  ARGUMENTS --hpx:threads=2
+            --questions=${PROJECT_SOURCE_DIR}/questions/both.txt
 )
 
-# What all agents have in common, with an agent and the scripted model
-add_executable(agent_base_test agent_base_test.cpp)
-
-target_link_libraries(
-  agent_base_test PRIVATE accretix_agents accretix_heat HPX::wrap_main
+# What all agents have in common, with an agent and the scripted model, and with
+# agents that move to the other locality
+add_unit_test(
+  agent_base agent_base
+  LIBRARIES accretix_agents accretix_heat HPX::wrap_main
+  ARGUMENTS --hpx:threads=2
 )
 
-target_compile_options(agent_base_test PRIVATE -Wall -Wextra)
-
-add_test(NAME agent_base COMMAND agent_base_test --hpx:threads=2)
-
-# and with agents that move to the other locality
-add_test(
-  NAME agent_base_moved
-  COMMAND "${Python3_EXECUTABLE}" "${HPXRUN}" $<TARGET_FILE:agent_base_test> -l
-          2 -t ${ACCRETIX_TEST_THREADS} -p tcp
-)
-set_tests_properties(agent_base_moved PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_moved_test(agent_base agent_base)
 
 # The KV store's parts of each conversation (model/session_parts_store.hpp),
 # with synthetic parts in llama.cpp's format
 if(ACCRETIX_WITH_LLAMA)
-  add_executable(session_parts_store_test session_parts_store_test.cpp)
-  target_link_libraries(
-    session_parts_store_test PRIVATE accretix_agents llama-hpx-engine
+  add_unit_test(
+    session_parts_store session_parts_store LIBRARIES accretix_agents
+                                                      llama-hpx-engine
   )
-  target_compile_options(session_parts_store_test PRIVATE -Wall -Wextra)
-  add_test(NAME session_parts_store COMMAND session_parts_store_test)
 
   # and the component around it (model/kv_store.hpp), on one locality and moving
   # between two
-  add_executable(kv_store_test kv_store_test.cpp)
-  target_link_libraries(
-    kv_store_test PRIVATE accretix_agents llama-hpx-engine HPX::wrap_main
+  add_unit_test(
+    kv_store kv_store
+    LIBRARIES accretix_agents llama-hpx-engine HPX::wrap_main
+    ARGUMENTS --hpx:threads=2
   )
-  target_compile_options(kv_store_test PRIVATE -Wall -Wextra)
-  add_test(NAME kv_store COMMAND kv_store_test --hpx:threads=2)
-  add_test(
-    NAME kv_store_moved
-    COMMAND "${Python3_EXECUTABLE}" "${HPXRUN}" $<TARGET_FILE:kv_store_test> -l
-            2 -t ${ACCRETIX_TEST_THREADS} -p tcp
-  )
-  set_tests_properties(kv_store_moved PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
+  add_moved_test(kv_store kv_store)
 endif()
 
-# The hub, with questions of several clients at the same time
-add_executable(hub_test hub_test.cpp)
-
-target_link_libraries(
-  hub_test PRIVATE accretix_agents accretix_heat HPX::wrap_main
+# The hub, with questions of several clients at the same time, and with agents
+# on the other locality
+add_unit_test(
+  hub hub
+  LIBRARIES accretix_agents accretix_heat HPX::wrap_main
+  ARGUMENTS --hpx:threads=2
 )
 
-target_compile_options(hub_test PRIVATE -Wall -Wextra)
+set_tests_properties(hub PROPERTIES TIMEOUT 120)
 
-add_test(NAME hub COMMAND hub_test --hpx:threads=2)
-
-# and with agents on the other locality
-add_test(NAME hub_moved
-         COMMAND "${Python3_EXECUTABLE}" "${HPXRUN}" $<TARGET_FILE:hub_test> -l
-                 2 -t ${ACCRETIX_TEST_THREADS} -p tcp
-)
-set_tests_properties(hub hub_moved PROPERTIES TIMEOUT 120)
-set_tests_properties(hub_moved PROPERTIES RUN_SERIAL TRUE)
+add_moved_test(hub hub)
 
 # Localities that the program starts itself while it runs, and that leave or are
 # killed. The program runs on one locality, which accepts the others.
