@@ -136,16 +136,15 @@ namespace agents::detail {
         std::raise(SIGKILL);
     }
 
-    // Sets how long supervision waits for an answer before it takes a
-    // locality for gone. HPX offers this only for tests, its default is 60 s.
-    // It has to be set before supervision starts.
+    // Sets supervision's failure-detection timeout: how long it waits for a
+    // sign of life of a locality before it suspects it (it fences one about
+    // two timeouts after its last heartbeat). 0 leaves HPX's, from
+    // hpx.supervision.failure_detection_timeout or its default of 60 s. It
+    // has to be set before supervision starts.
     void set_detection_time(std::chrono::milliseconds detect)
     {
         if (detect.count() != 0)
-        {
-            hpx::supervision::testing::
-                set_failure_detection_poll_timeout_for_testing(detect);
-        }
+            hpx::supervision::set_failure_detection_timeout(detect);
     }
 }    // namespace agents::detail
 

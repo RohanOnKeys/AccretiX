@@ -213,7 +213,7 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 | `--remote-program` | this program | the path of the program on those hosts |
 | `--locality-threads` | 4 | threads of each started locality |
 | `--start-timeout` | 60 | seconds a locality may take to connect and join |
-| `--detect-ms` | 0 | how long supervision waits for an answer before it takes a locality for gone; 0: HPX's default, 60 s |
+| `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for so long is suspected, and fenced about two timeouts after its last heartbeat; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
 | `--kill-every` | 0 | kill a started locality after this many steps of all agents together |
 | `--leave-every` | 0 | let a started locality leave after this many steps of all agents together |
 | `--replace-gone` | off | start a new locality for each started one that is gone |

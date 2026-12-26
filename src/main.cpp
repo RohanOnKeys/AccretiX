@@ -603,8 +603,10 @@ int main(int argc, char* argv[])
         ("start-timeout", value<std::size_t>()->default_value(60),
          "seconds a started locality may take to connect and join")
         ("detect-ms", value<std::size_t>()->default_value(0),
-         "milliseconds without an answer after which supervision takes a "
-         "started locality for gone; 0: HPX's default, 60 s")
+         "supervision's failure-detection timeout in milliseconds: a "
+         "locality without a sign of life for so long is suspected, and "
+         "fenced about two timeouts after its last heartbeat; 0: HPX's "
+         "(hpx.supervision.failure_detection_timeout, 60 s by default)")
         ("kill-every", value<std::size_t>()->default_value(0),
          "a started locality is killed after so many steps of all agents "
          "together, to test that its agents continue elsewhere")
