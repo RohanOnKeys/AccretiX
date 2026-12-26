@@ -75,14 +75,19 @@ namespace agents {
         }
 
         // "After 200 steps, how many degrees warmer is point 3 than point 11?"
-        if (auto const v = find_numbers(q,
-                "After # steps, how many degrees warmer is point # than "
-                "point #");
-            v.size() == 3)
+        // The step and the two points are found apart, so that any words may
+        // stand between them ("how much warmer is ...", as with the regular
+        // expression "After # steps.*point # than point #" before).
+        if (auto const after = find_numbers(q, "After # steps");
+            after.size() == 1)
         {
-            if (reads < 2)
-                return read(v[1 + reads], v[0]);
-            return {"answer", {c.steps[1].result - c.steps[2].result}};
+            if (auto const points = find_numbers(q, "point # than point #");
+                points.size() == 2)
+            {
+                if (reads < 2)
+                    return read(points[reads], after[0]);
+                return {"answer", {c.steps[1].result - c.steps[2].result}};
+            }
         }
 
         // "After how many steps does the middle reach 20 degrees?"

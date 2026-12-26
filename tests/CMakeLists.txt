@@ -89,6 +89,13 @@ add_unit_test(
   ARGUMENTS --hpx:threads=1
 )
 
+# The script of the rod with the wordings of the questions it accepts
+add_unit_test(
+  rod_script rod_script
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=1
+)
+
 # The agent that asks others, without a hub
 add_unit_test(
   coordinator coordinator
