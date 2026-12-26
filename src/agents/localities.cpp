@@ -751,14 +751,20 @@ namespace agents {
         if (!found)
             return false;    // not one of those started here
 
-        // Supervision suspects a locality after two heartbeat intervals,
-        // which are a quarter of the detection time each. Waiting a little
-        // longer than that is enough: a locality that isn't suspected by
-        // then still answers.
+        // Supervision fences a locality about two detection times after its
+        // last heartbeat: a probe that sees no terminal event for one
+        // detection time, then three grace windows of a third of it each. A
+        // probe that ends just after the locality was lost may still have
+        // seen its last heartbeat, then the next probe starts over. HPX
+        // doesn't report event::losing_locality yet, so being gone is all
+        // there is to wait for; with hpx#8982 it suspects a locality after
+        // two missed heartbeat intervals (half a detection time), and the
+        // wait ends then. Waiting half a detection time longer than the
+        // fence is enough: a locality that isn't gone by then still answers.
         auto const detect = d->options.detect.count() != 0 ?
             d->options.detect :
             std::chrono::milliseconds(std::chrono::seconds(60));
-        return found->wait_until_unusable(detect * 3 / 4);
+        return found->wait_until_unusable(detect * 5 / 2);
     }
 
     std::shared_ptr<void> localities::occupy(hpx::id_type const& locality) const
