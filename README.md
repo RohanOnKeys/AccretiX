@@ -192,6 +192,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--model-kv-unified` | 0 | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
 | `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |
 | `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the previous request of its conversation, and how the engine admitted it |
+| `--print-steps` | off | print every call of a tool of each conversation after its answer, with its arguments and result (or error) in full precision, to compare two runs call by call |
 | `--move-every` | 0 | migrate an agent to the next locality after this many steps |
 | `--park-every` | 0 | park an agent in a component storage after this many steps, and re-create it on the next locality |
 | `--lose-every` | 0 | throw an agent away after this many steps; the hub re-creates it from its conversation |

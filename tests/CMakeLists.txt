@@ -218,6 +218,16 @@ endfunction()
 
 add_demo_tests()
 
+# --print-steps prints every call of a tool after each answer; with the scripted
+# model each conversation about the rod starts with run_simulation. The regular
+# expression replaces the check of the exit code, which demo.one_locality makes
+# for the same run.
+add_demo_test(print_steps 1 --print-steps)
+set_tests_properties(
+  demo.print_steps PROPERTIES PASS_REGULAR_EXPRESSION
+                              "    step run_simulation\\([0-9]"
+)
+
 # The agents for the plate
 set(demo_kind plate)
 set(demo_questions "${PROJECT_SOURCE_DIR}/questions/plate.txt")

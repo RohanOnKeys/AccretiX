@@ -169,6 +169,35 @@ namespace {
         std::size_t const agents_count = vm["agents"].as<std::size_t>();
         return agents_count > places ? agents_count - places : 0;
     }
+
+    // Every call of a tool of a conversation, with its result or error, for
+    // --print-steps, for instance
+    //
+    //       step run_simulation(50, 20, 0) = 0
+    //       step read_value(0, 3, 400) = 14.5
+    //
+    // The numbers are printed with all their digits, so that the steps of
+    // two runs (with and without a backend, two builds, two models) can be
+    // compared line by line.
+    void print_steps(agents::conversation const& c)
+    {
+        for (agents::step const& s : c.steps)
+        {
+            std::printf("    step %s(", s.call.name.c_str());
+            for (std::size_t a = 0; a != s.call.arguments.size(); ++a)
+            {
+                std::printf("%s%.17g", a == 0 ? "" : ", ", s.call.arguments[a]);
+            }
+            for (std::size_t t = 0; t != s.call.texts.size(); ++t)
+            {
+                std::printf("%s\"%s\"",
+                    s.call.arguments.empty() && t == 0 ? "" : ", ",
+                    s.call.texts[t].c_str());
+            }
+            std::printf(") = %.17g%s%s\n", s.result,
+                s.error.empty() ? "" : ", error: ", s.error.c_str());
+        }
+    }
 }    // namespace
 
 #if defined(ACCRETIX_HAVE_TENSIX)
@@ -408,6 +437,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::size_t decided = 0, wrong_kind = 0, no_decision = 0;
     std::map<std::string, std::size_t> reasons;    // for lost agents
     std::map<std::uint32_t, std::size_t> steps;    // on each locality
+    bool const print_each_step = vm["print-steps"].as<bool>();
     for (std::size_t i = 0; i != tasks.size(); ++i)
     {
         auto const& c = outcomes[i].history;
@@ -422,6 +452,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         {
             std::printf("%s\n    no answer\n", c.question.c_str());
         }
+        if (print_each_step)
+            print_steps(c);
 
         // Counted separately from the answers: an agent of the wrong kind
         // can't give a right one.
@@ -582,6 +614,10 @@ int main(int argc, char* argv[])
          "a file for a measurement of the prefill that sessions save: one "
          "line for each request, with what it shares with the previous "
          "request of its conversation and how the engine admitted it")
+        ("print-steps",
+         value<bool>()->default_value(false)->implicit_value(true),
+         "print every call of a tool of each conversation, with its result, "
+         "after its answer")
         ("move-every", value<std::size_t>()->default_value(0),
          "agents move to another locality after so many steps")
         ("park-every", value<std::size_t>()->default_value(0),
