@@ -64,14 +64,9 @@ The answers of the scripted replacement are the same in every run, also with age
 
 ## What it found in HPX
 
-| | |
-|---|---|
-| [HPX#8704](https://github.com/TheHPXProject/hpx/pull/8704) | the component storage failed for components that hold references and futures; rewritten, and a storage became a host of components like a locality, which AGAS hands their deletion to |
-| [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707) | `--hpx:bind=none` still bound the worker threads; threads started from them, like llama.cpp's, inherited that and shared one core |
+Running agents on localities that come and go, parking and moving them, and putting llama.cpp and the card's nodes under HPX found problems in HPX, from the component storage to supervision, the parcelports and the scheduler. The fixes went to HPX as pull requests of their own, with tests. [PLAN.md, section 6](PLAN.md#6-hpx-pull-requests-that-accretix-needs-or-uses) lists all of them: the [open ones](PLAN.md#61-open) with the follow-up issues, and the [merged ones](PLAN.md#62-merged), grouped by area.
 
-These two are the first; all HPX pull requests that AccretiX needed or found, open and merged, are listed in [PLAN.md, section 6](PLAN.md#6-hpx-pull-requests-that-accretix-needs-or-uses).
-
-The engine therefore gave llama.cpp's compute threads a CPU mask of their own: the processing units that HPX's worker threads aren't bound to. Now they are HPX threads instead (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents. Six questions with Qwen3-4B take 85 to 90 s instead of 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool: 226 and 44.3 tokens/s against OpenMP's 228 and 43.4 (Qwen3-4B on 40 cores).
+One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:bind=none` still bound the worker threads, and threads started from them, like llama.cpp's, inherited that and shared one core. The engine therefore gave llama.cpp's compute threads a CPU mask of their own: the processing units that HPX's worker threads aren't bound to. Now they are HPX threads instead (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents. Six questions with Qwen3-4B take 85 to 90 s instead of 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool: 226 and 44.3 tokens/s against OpenMP's 228 and 43.4 (Qwen3-4B on 40 cores).
 
 ## The parts
 
