@@ -42,7 +42,7 @@ The **tools** simulate the rod again whenever they need its temperatures, so tha
 | `find_step(result, point, temperature)` | the first time step at which a point reaches a temperature |
 | `answer(value)` | the answer, and ends the agent |
 
-The 30 **questions** in `questions/heat.txt` are of three kinds, ten each: the temperature of a point after some steps (*read*), how much warmer one point is than another (*difference*), and after how many steps the middle reaches a temperature (*when*).
+The 30 **questions** in [`questions/heat.txt`](questions/heat.txt) are of three kinds, ten each: the temperature of a point after some steps (*read*), how much warmer one point is than another (*difference*), and after how many steps the middle reaches a temperature (*when*).
 
 ## Results
 
@@ -72,28 +72,28 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 
 | file | what it is |
 |---|---|
-| `src/agents/conversation.hpp` | the question and the steps so far |
-| `src/tools/simulation.hpp` | the heated rod: 21 points, 2000 time steps |
-| `src/tools/plate.hpp` | the heated plate: up to 128 x 128 points, 10000 time steps |
-| `src/agents/definition.hpp` | what makes one kind of agent different from another: its instructions and its tools |
-| `src/agents/router.cpp` | the model decides which kind of agent gets a question |
-| `src/agents/rod.cpp`, `src/agents/plate.cpp` | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
-| `src/agents/coordinator.cpp` | a coordinator that splits a question about both into questions for the rod and the plate |
-| `src/agents/heat_agents.cpp` | the plugin library `accretix_heat` with these kinds |
-| `src/tools/tools.cpp` | runs the kernels of the rod's tools |
-| `src/tensix/run_simulation.hpp` | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
-| `src/model/model.cpp` | the model as a component with a limited number of places: a scripted replacement, or a language model |
-| `src/model/language_model.cpp` | a language model in the HPX engine of llama.cpp: the conversation as a chat with the tools, and the reply as a call of a tool |
-| `src/model/kv_store.cpp`, `src/model/session_parts_store.cpp` | the KV store: a migratable component on the host that keeps the parts of the model's cache of every conversation (see [docs/kv-store.md](docs/kv-store.md)) |
-| `src/agents/agent.cpp` | an agent: a component that can migrate. One step asks the model, runs the tool, and remembers where it ran |
-| `src/agents/hub.cpp` | creates the agents, places them on the other localities, and can move, park or lose them for tests |
-| `src/agents/localities.cpp` | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
-| `src/main.cpp` | reads the questions, prints the answers, and returns 0 only if all are right |
-| `questions/heat.txt` | 30 questions with their right answers |
-| `questions/plate.txt` | 24 questions about the plate |
-| `questions/mixed.txt` | 24 questions about both, each with the right kind of agent |
-| `questions/both.txt` | questions for the coordinator |
-| `tests/CMakeLists.txt` | the runs of the demonstrator as tests |
+| [`src/agents/conversation.hpp`](src/agents/conversation.hpp) | the question and the steps so far |
+| [`src/tools/simulation.hpp`](src/tools/simulation.hpp) | the heated rod: 21 points, 2000 time steps |
+| [`src/tools/plate.hpp`](src/tools/plate.hpp) | the heated plate: up to 128 x 128 points, 10000 time steps |
+| [`src/agents/definition.hpp`](src/agents/definition.hpp) | what makes one kind of agent different from another: its instructions and its tools |
+| [`src/agents/router.cpp`](src/agents/router.cpp) | the model decides which kind of agent gets a question |
+| [`src/agents/rod.cpp`](src/agents/rod.cpp), [`src/agents/plate.cpp`](src/agents/plate.cpp) | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
+| [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question about both into questions for the rod and the plate |
+| [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with these kinds |
+| [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools |
+| [`src/tensix/run_simulation.hpp`](src/tensix/run_simulation.hpp) | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
+| [`src/model/model.cpp`](src/model/model.cpp) | the model as a component with a limited number of places: a scripted replacement, or a language model |
+| [`src/model/language_model.cpp`](src/model/language_model.cpp) | a language model in the HPX engine of llama.cpp: the conversation as a chat with the tools, and the reply as a call of a tool |
+| [`src/model/kv_store.cpp`](src/model/kv_store.cpp), [`src/model/session_parts_store.cpp`](src/model/session_parts_store.cpp) | the KV store: a migratable component on the host that keeps the parts of the model's cache of every conversation (see [docs/kv-store.md](docs/kv-store.md)) |
+| [`src/agents/agent.cpp`](src/agents/agent.cpp) | an agent: a component that can migrate. One step asks the model, runs the tool, and remembers where it ran |
+| [`src/agents/hub.cpp`](src/agents/hub.cpp) | creates the agents, places them on the other localities, and can move, park or lose them for tests |
+| [`src/agents/localities.cpp`](src/agents/localities.cpp) | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
+| [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right |
+| [`questions/heat.txt`](questions/heat.txt) | 30 questions with their right answers |
+| [`questions/plate.txt`](questions/plate.txt) | 24 questions about the plate |
+| [`questions/mixed.txt`](questions/mixed.txt) | 24 questions about both, each with the right kind of agent |
+| [`questions/both.txt`](questions/both.txt) | questions for the coordinator |
+| [`tests/CMakeLists.txt`](tests/CMakeLists.txt) | the runs of the demonstrator as tests |
 
 ## Building
 
@@ -126,9 +126,9 @@ Instead of the sources, an installed llama.cpp with the engine can be used: with
 
 One engine decodes the requests of all agents together, `--places` at a time. llama.cpp's compute threads are HPX threads, so HPX needs as many worker threads as the model has compute threads (`-t` of hpxrun.py at least `--model-threads`), and a few more for the agents. The build sets `GGML_HPX=ON` and `GGML_OPENMP=OFF` for llama.cpp; an installed llama.cpp should be built the same way.
 
-The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, `questions/heat.txt` takes 239 s instead of 503 s, and `questions/mixed.txt` 442 s instead of 593 s ([measurements](docs/model-sessions.md#sessions)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, `heat.txt` then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](docs/model-sessions.md#kept-sequences-more-conversations-than-places)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the request before it and how the engine admitted it.
+The engine keeps the cache of each agent's conversation between its steps (`--model-sessions`, on by default), so that a step prefills only what is new. A kept cache holds a sequence of the engine until it is taken for another request: with 16 places for 16 agents, [`questions/heat.txt`](questions/heat.txt) takes 239 s instead of 503 s, and [`questions/mixed.txt`](questions/mixed.txt) 442 s instead of 593 s ([measurements](docs/model-sessions.md#sessions)). With fewer places than agents, the engine gets a sequence beyond the places for each agent beyond them (`--model-kept`, -1 by default), which only keeps that conversation's cache; each costs the memory of a place's cache, but no compute. With 8 places for 16 agents, [`heat.txt`](questions/heat.txt) then takes 256 s instead of 390 s, and with 4 places 287 s ([measurements](docs/model-sessions.md#kept-sequences-more-conversations-than-places)). `--model-prefix-stats=<file>` writes a line for each request with what it shares with the request before it and how the engine admitted it.
 
-With `--model-kv-store`, the model sends a part of each conversation's cache to the [KV store](docs/kv-store.md), a component on the host, after each step; a model created again, for instance for a hub that replaces a lost one, imports the open conversations from it instead of prefilling them. With `--model-kv-unified`, all conversations share one cache of `--model-kv-cells` cells instead of a stream of 4096 cells each, and each grows as long as there are free cells. When the cache is full, the engine evicts the conversation used least recently among those that aren't decoding; with `--model-kv-store` it goes to the store and is imported at its next turn, without it it is prefilled again. With 8192 cells (1.1 GiB for Qwen3-4B instead of 9 GiB), `heat.txt` answers 30 of 30 in 199.50 s against 176.67 s at the default size ([measurements](docs/model-sessions.md#open)).
+With `--model-kv-store`, the model sends a part of each conversation's cache to the [KV store](docs/kv-store.md), a component on the host, after each step; a model created again, for instance for a hub that replaces a lost one, imports the open conversations from it instead of prefilling them. With `--model-kv-unified`, all conversations share one cache of `--model-kv-cells` cells instead of a stream of 4096 cells each, and each grows as long as there are free cells. When the cache is full, the engine evicts the conversation used least recently among those that aren't decoding; with `--model-kv-store` it goes to the store and is imported at its next turn, without it it is prefilled again. With 8192 cells (1.1 GiB for Qwen3-4B instead of 9 GiB), [`heat.txt`](questions/heat.txt) answers 30 of 30 in 199.50 s against 176.67 s at the default size ([measurements](docs/model-sessions.md#open)).
 
 ### With Tensix cores
 
@@ -145,7 +145,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-The kernels are listed in `src/tools/simulation.hpp` (`HPX_TENSIX_KERNELS`), and the build compiles them into the program `accretix_kernels`, which is built into the demonstrator. With ttsim, the tests run every test of the demonstrator again with simulated Tensix cores (`tensix.*`), and the kernels alone in `tests/tensix`.
+The kernels are listed in [`src/tools/simulation.hpp`](src/tools/simulation.hpp) (`HPX_TENSIX_KERNELS`), and the build compiles them into the program `accretix_kernels`, which is built into the demonstrator. With ttsim, the tests run every test of the demonstrator again with simulated Tensix cores (`tensix.*`), and the kernels alone in [`tests/tensix`](tests/tensix).
 
 sfpi exists only for x86_64, so a build for the card's nodes takes the programs of a build on an x86_64 machine, of the same sources, from its directory `tensix_programs`:
 
@@ -161,7 +161,7 @@ The build fails if the program wasn't compiled from the same sources (its digest
 
 The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced, and with the hub on a locality of its own that is killed and replaced (`hub_locality_killed`). Each passes only if all answers are right. With `ACCRETIX_WITH_LLAMA`, `session_parts_store`, `kv_store` and `kv_store_moved` test the KV store with synthetic parts, also moved to another locality and back. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
 
-The CI (`.github/workflows/build.yml`) builds the demonstrator without and with the language model and runs the tests, in the image `ghcr.io/thehpxproject/llama-hpx-engine` with HPX and the installed engine. The workflow "HPX engine image" of TheHPXProject/llama.cpp builds that image on demand, and every night when HPX or llama.cpp has changed.
+The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the demonstrator without and with the language model and runs the tests, in the image `ghcr.io/thehpxproject/llama-hpx-engine` with HPX and the installed engine. The workflow "HPX engine image" of TheHPXProject/llama.cpp builds that image on demand, and every night when HPX or llama.cpp has changed.
 
 ## Running
 
@@ -173,8 +173,8 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 
 | option | default | meaning |
 |---|---|---|
-| `--questions` | `questions/heat.txt` | the file with the questions |
-| `--kind` | `rod` | the kind of all agents, `rod` or `plate`; the questions for `plate` are in `questions/plate.txt`. With `auto`, the model decides for each question which kind of agent gets it, for instance those of `questions/mixed.txt` |
+| `--questions` | [`questions/heat.txt`](questions/heat.txt) | the file with the questions |
+| `--kind` | `rod` | the kind of all agents, `rod` or `plate`; the questions for `plate` are in [`questions/plate.txt`](questions/plate.txt). With `auto`, the model decides for each question which kind of agent gets it, for instance those of [`questions/mixed.txt`](questions/mixed.txt) |
 | `--agents` | 16 | agents at a time |
 | `--places` | 4 | requests the model works on at a time |
 | `--think-us` | 1000 | how long the scripted model thinks per request |
