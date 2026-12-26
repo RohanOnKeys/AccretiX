@@ -17,10 +17,10 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "agents/state_locality.hpp"
 #include "model/model.hpp"
 
 #if defined(ACCRETIX_HAVE_LLAMA)
-#include "model/kept_kv_store.hpp"
 #include "model/kv_store_stats.hpp"
 #endif
 
@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -324,17 +325,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
         return stop("--model-kv-store needs a build with ACCRETIX_WITH_LLAMA");
 #endif
 
-    // The KV store on a locality of its own, the state locality
+    // The stores on a locality of their own, the state locality: the KV
+    // store, and the conversation store, which only a new hub reads
+    bool const hub_locality = vm["hub-locality"].as<bool>();
+    bool const model_locality = vm["model-locality"].as<bool>();
     bool const state_locality = vm["state-locality"].as<bool>();
-    if (state_locality && !use_kv_store)
-        return stop("--state-locality needs --model-kv-store");
+    if (state_locality && !use_kv_store && !hub_locality)
+        return stop(
+            "--state-locality needs --model-kv-store or --hub-locality");
     std::size_t const kill_state_after =
         vm["kill-state-after"].as<std::size_t>();
     if (kill_state_after != 0 &&
-        (!state_locality || !vm["model-locality"].as<bool>()))
+        (!state_locality || (!model_locality && !hub_locality)))
     {
-        return stop("--kill-state-after needs --state-locality and "
-                    "--model-locality");
+        return stop("--kill-state-after needs --state-locality, and "
+                    "--model-locality or --hub-locality");
     }
 
     agents::hub_options options = hub_options_from(vm);
@@ -343,8 +348,6 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // run this program as well. The hub's own locality is one of them.
     agents::started_localities started;
     std::size_t const start = vm["start-localities"].as<std::size_t>();
-    bool const hub_locality = vm["hub-locality"].as<bool>();
-    bool const model_locality = vm["model-locality"].as<bool>();
     if (start != 0 || hub_locality || model_locality || state_locality)
     {
         started = agents::create_started_localities(locality_options_from(vm));
@@ -369,22 +372,25 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // after each of its steps. It is created once, so that a model created
     // again (with a new hub, or after its locality was lost) restores the
     // open conversations from it: here on locality 0, or with
-    // --state-locality on a started locality of its own, which locality 0
-    // replaces with a new, empty store on a new locality if it is lost.
+    // --state-locality on the state locality, which locality 0 replaces
+    // with new, empty stores on a new locality if it is lost.
     hpx::id_type kv_store_id;
+    std::function<hpx::id_type(hpx::id_type const&)> make_kv_store;
 #if defined(ACCRETIX_HAVE_LLAMA)
-    std::optional<agents::kept_kv_store> kept_store;
+    if (use_kv_store)
+        make_kv_store = agents::create_kv_store_id;
+#endif
+    std::optional<agents::state_locality> state;
     if (state_locality)
     {
         hpx::chrono::high_resolution_timer const timer;
-        kept_store.emplace(started);
+        state.emplace(started, make_kv_store);
         std::printf("started the state locality in %.3f s\n", timer.elapsed());
     }
-    else if (use_kv_store)
+    else if (make_kv_store)
     {
-        kv_store_id = agents::create_kv_store_id(hpx::find_here());
+        kv_store_id = make_kv_store(hpx::find_here());
     }
-#endif
 
     auto const make_model = [&](hpx::id_type const& where) {
         auto const place = hpx::named_target(where, hpx::find_root_locality());
@@ -393,28 +399,19 @@ int hpx_main(hpx::program_options::variables_map& vm)
             return agents::model(hpx::new_<agents::model>(
                 place, places, vm["think-us"].as<std::int64_t>()));
         }
-        hpx::id_type store = kv_store_id;
-#if defined(ACCRETIX_HAVE_LLAMA)
-        // A model with the kept store gets the next one if the state
-        // locality is lost
-        std::uint64_t generation = 0;
-        if (kept_store)
-        {
-            agents::kept_kv_store::in_use const current = kept_store->get();
-            store = current.id;
-            generation = current.generation;
-        }
-#endif
+        // A model with the KV store on the state locality gets the next one
+        // if that locality is lost
+        agents::state_locality::in_use const stores = state ?
+            state->get() :
+            agents::state_locality::in_use{kv_store_id, {}, 0};
         agents::model m(hpx::new_<agents::model>(place, model_file, places,
             vm["model-threads"].as<int>(), vm["model-grammar"].as<bool>(),
             vm["model-sessions"].as<bool>(), kept,
             vm["model-prefix-stats"].as<std::string>(),
             vm["model-kv-unified"].as<bool>(),
-            vm["model-kv-cells"].as<std::size_t>(), store));
-#if defined(ACCRETIX_HAVE_LLAMA)
-        if (kept_store)
-            kept_store->serve(m, generation);
-#endif
+            vm["model-kv-cells"].as<std::size_t>(), stores.kv_store));
+        if (state && stores.kv_store)
+            state->serve(m, stores.generation);
         return m;
     };
 
@@ -440,13 +437,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // For tests: the state locality killed once so many questions have an
     // answer
     agents::kill_after_answers kill_state;
-#if defined(ACCRETIX_HAVE_LLAMA)
     if (kill_state_after != 0)
     {
         kill_state.answers = kill_state_after;
-        kill_state.kill = [&kept_store]() { return kept_store->kill(); };
+        kill_state.kill = [&state]() { return state->kill(); };
     }
-#endif
 
     // The hub here, or on a locality of its own that is started again if it
     // is lost
@@ -455,10 +450,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::size_t requests = 0, hubs = 1, released = 0;
     if (hub_locality)
     {
-        agents::answers_apart a = agents::answer_questions_apart(questions,
-            all_kind, make_model, options,
-            vm["kill-hub-after"].as<std::size_t>(),
-            kept_apart ? &*kept_apart : nullptr, kill_model_after, kill_state);
+        agents::answers_apart a =
+            agents::answer_questions_apart(questions, all_kind, make_model,
+                options, vm["kill-hub-after"].as<std::size_t>(),
+                kept_apart ? &*kept_apart : nullptr, kill_model_after,
+                kill_state, state ? &*state : nullptr);
         outcomes = std::move(a.outcomes);
         requests = a.requests;
         hubs = a.hubs;
@@ -488,22 +484,37 @@ int hpx_main(hpx::program_options::variables_map& vm)
         kept_apart.reset();
     }
 
-    // The stores there were: more than one if the state locality was lost.
+    // The stores there were: more than one set if the state locality was
+    // lost.
     // Stops watching it before the localities end; the stats below come
-    // from the last store.
+    // from the last stores.
     std::size_t stores = 0;
-#if defined(ACCRETIX_HAVE_LLAMA)
-    if (kept_store)
+    if (state)
     {
-        kv_store_id = kept_store->get().id;    // after a replacement
-        stores = kept_store->created();
-        std::printf("KV stores created: %zu\n", stores);
-        kept_store.reset();
+        agents::state_locality::in_use const last = state->get();
+        stores = state->created();
+        kv_store_id = last.kv_store;
+        std::printf("stores created on the state locality: %zu\n", stores);
+        try
+        {
+            agents::conversation_store_stats const c =
+                agents::conversation_store(last.conversations).stats().get();
+            std::printf("conversation store: %zu conversations, %zu written, "
+                        "%zu refused, owner epoch %llu\n",
+                c.conversations, c.written, c.refused,
+                static_cast<unsigned long long>(c.owner));
+        }
+        catch (hpx::exception const& e)
+        {
+            // the state locality may be lost again just now
+            std::printf("conversation store: no stats: %s\n", e.what());
+        }
+        state.reset();
     }
-#endif
 
     // Print the questions with the answers, and count.
     std::size_t right = 0, moved = 0, parked = 0, restored = 0, cleared = 0;
+    std::size_t continued = 0, continued_steps = 0;    // from the store
     std::size_t decided = 0, wrong_kind = 0, no_decision = 0;
     std::map<std::string, std::size_t> reasons;    // for lost agents
     std::map<std::uint32_t, std::size_t> steps;    // on each locality
@@ -548,6 +559,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         parked += outcomes[i].parked;
         restored += outcomes[i].restored;
         cleared += outcomes[i].cleared;
+        continued += outcomes[i].continued != 0 ? 1 : 0;
+        continued_steps += outcomes[i].continued;
         for (std::string const& reason : outcomes[i].reasons)
             ++reasons[reason];
         for (agents::step const& s : c.steps)
@@ -567,16 +580,30 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::printf("hubs started: %zu, agents of lost hubs released: %zu\n",
             hubs, released);
     }
+    if (state_locality && hub_locality)
+    {
+        std::printf("questions continued from the conversation store: %zu, "
+                    "with %zu steps\n",
+            continued, continued_steps);
+    }
 #if defined(ACCRETIX_HAVE_LLAMA)
     if (kv_store_id)
     {
-        agents::kv_store_stats const k =
-            agents::get_kv_store_stats(kv_store_id);
-        std::printf("KV store: %zu conversations, %zu parts, %.1f MiB, %zu "
-                    "parts added, %zu refused, owner epoch %llu\n",
-            k.sessions, k.parts,
-            static_cast<double>(k.payload_bytes) / (1024.0 * 1024.0), k.added,
-            k.refused, static_cast<unsigned long long>(k.owner));
+        try
+        {
+            agents::kv_store_stats const k =
+                agents::get_kv_store_stats(kv_store_id);
+            std::printf("KV store: %zu conversations, %zu parts, %.1f MiB, "
+                        "%zu parts added, %zu refused, owner epoch %llu\n",
+                k.sessions, k.parts,
+                static_cast<double>(k.payload_bytes) / (1024.0 * 1024.0),
+                k.added, k.refused, static_cast<unsigned long long>(k.owner));
+        }
+        catch (hpx::exception const& e)
+        {
+            // on the state locality, which may be lost again just now
+            std::printf("KV store: no stats: %s\n", e.what());
+        }
     }
 #endif
 
@@ -626,11 +653,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const stores_ok = kill_state_after == 0 || stores > 1;
     if (!stores_ok)
         std::printf("the state locality was to be killed, but wasn't\n");
+    // A hub killed with questions open, and the conversation store: the new
+    // hub has to continue some of them, otherwise the test of the store
+    // proves nothing
+    bool const continued_ok = !state_locality || !hub_locality ||
+        vm["kill-hub-after"].as<std::size_t>() == 0 || continued != 0;
+    if (!continued_ok)
+    {
+        std::printf("the hub was killed, but no question was continued from "
+                    "the conversation store\n");
+    }
     // A small model in the tests answers wrongly: those tests check the rest
     bool const answers_ok =
         right == tasks.size() || !vm["require-right"].as<bool>();
     return answers_ok && kinds_ok && kernels_ok && hubs_ok && models_ok &&
-            stores_ok && names_left == 0 ?
+            stores_ok && continued_ok && names_left == 0 ?
         0 :
         1;
 }
@@ -759,14 +796,16 @@ int main(int argc, char* argv[])
          "others")
         ("state-locality",
          value<bool>()->default_value(false)->implicit_value(true),
-         "the KV store lives on a locality of its own on the host, the "
-         "state locality, which the host starts, and replaces with a new, "
-         "empty store on a new locality if it is lost; needs "
-         "--model-kv-store and --hpx:expect-connecting-localities")
+         "the stores live on a locality of their own on the host, the state "
+         "locality, which the host starts, and replaces with new, empty "
+         "stores on a new locality if it is lost: the KV store, and with "
+         "--hub-locality the conversation store, from which a new hub "
+         "continues the questions of a lost one; needs --model-kv-store or "
+         "--hub-locality, and --hpx:expect-connecting-localities")
         ("kill-state-after", value<std::size_t>()->default_value(0),
-         "with --state-locality and --model-locality: the state locality is "
-         "killed once so many questions have an answer, to test that the "
-         "model goes on with a new store");
+         "with --state-locality, and --model-locality or --hub-locality: the "
+         "state locality is killed once so many questions have an answer, "
+         "to test that the model and the hub go on with new stores");
     // clang-format on
 
 #if defined(ACCRETIX_HAVE_TENSIX)

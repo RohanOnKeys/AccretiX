@@ -46,10 +46,12 @@ add_library(
   accretix_agents SHARED
   agents/agent.cpp
   agents/agent_factory.cpp
+  agents/conversation_store.cpp
   agents/definition.cpp
   agents/hub.cpp
   agents/localities.cpp
   agents/router.cpp
+  agents/state_locality.cpp
   model/coordinator_script.cpp
   model/find_numbers.cpp
   model/model.cpp
@@ -86,7 +88,7 @@ endif()
 if(ACCRETIX_WITH_LLAMA)
   target_sources(
     accretix_agents
-    PRIVATE model/kept_kv_store.cpp model/language_model.cpp model/kv_store.cpp
+    PRIVATE model/language_model.cpp model/kv_store.cpp
             model/session_parts_store.cpp model/untagged_call.cpp
   )
   target_compile_definitions(accretix_agents PUBLIC ACCRETIX_HAVE_LLAMA)
