@@ -756,9 +756,11 @@ namespace agents {
         // detection time, then three grace windows of a third of it each. A
         // probe that ends just after the locality was lost may still have
         // seen its last heartbeat, then the next probe starts over. HPX
-        // doesn't report event::losing_locality (yet), so being gone is all
-        // there is to wait for. Waiting half a detection time longer than
-        // that is enough: a locality that isn't gone by then still answers.
+        // doesn't report event::losing_locality yet, so being gone is all
+        // there is to wait for; with hpx#8982 it suspects a locality after
+        // two missed heartbeat intervals (half a detection time), and the
+        // wait ends then. Waiting half a detection time longer than the
+        // fence is enough: a locality that isn't gone by then still answers.
         auto const detect = d->options.detect.count() != 0 ?
             d->options.detect :
             std::chrono::milliseconds(std::chrono::seconds(60));
