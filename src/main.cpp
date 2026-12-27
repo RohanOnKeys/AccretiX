@@ -15,6 +15,7 @@
 #include <hpx/include/process.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/string_util.hpp>
+#include <hpx/modules/supervision.hpp>
 
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
@@ -201,9 +202,14 @@ namespace {
         lo.start_timeout =
             std::chrono::seconds(vm["start-timeout"].as<std::size_t>());
 
-        // the started localities watch locality 0 as well, with the same time
+        // the started localities watch locality 0 as well, with the same
+        // time: without --detect-ms, the one configured here
         lo.detect =
             std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>());
+        if (lo.detect.count() == 0)
+        {
+            lo.detect = hpx::supervision::get_failure_detection_timeout();
+        }
         lo.arguments.push_back(
             hpx::util::format("--detect-ms={}", lo.detect.count()));
 
