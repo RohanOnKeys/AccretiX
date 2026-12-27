@@ -168,12 +168,6 @@ namespace agents {
         return copies;
     }
 
-    std::uint32_t session_parts_store::end(std::string const& session_id) const
-    {
-        auto const found = sessions_.find(session_id);
-        return found == sessions_.end() ? 0 : found->second.back().header.to;
-    }
-
     std::size_t session_parts_store::part_count() const noexcept
     {
         return std::transform_reduce(sessions_.begin(), sessions_.end(),

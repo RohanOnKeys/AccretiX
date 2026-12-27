@@ -33,8 +33,6 @@ HPX_REGISTER_ACTION(
 HPX_REGISTER_ACTION(
     agents::server::kv_store::parts_action, agents_kv_store_parts_action)
 HPX_REGISTER_ACTION(
-    agents::server::kv_store::end_action, agents_kv_store_end_action)
-HPX_REGISTER_ACTION(
     agents::server::kv_store::erase_action, agents_kv_store_erase_action)
 HPX_REGISTER_ACTION(
     agents::server::kv_store::stats_action, agents_kv_store_stats_action)
@@ -92,12 +90,6 @@ namespace agents {
         {
             std::lock_guard<hpx::mutex> l(mtx_);
             return store_.parts(session_id);
-        }
-
-        std::uint32_t kv_store::end(std::string session_id) const
-        {
-            std::lock_guard<hpx::mutex> l(mtx_);
-            return store_.end(session_id);
         }
 
         void kv_store::erase(std::string session_id, std::uint64_t const owner)

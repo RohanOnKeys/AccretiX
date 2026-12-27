@@ -50,14 +50,12 @@ int main()
     std::vector<llama_token> const t = make_tokens(15, 100);
     HPX_TEST(store.add(make_part(t, 0, 10)) == added::appended);
     HPX_TEST(store.add(make_part(t, 10, 15)) == added::appended);
-    HPX_TEST_EQ(store.end("s"), 15u);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(2));
     HPX_TEST(hold(store.parts("s"), t));
 
     // a trimmed history: the next turn keeps 12 tokens, inside the last part
     std::vector<llama_token> const t2 = continue_tokens(t, 12, 8, 500);
     HPX_TEST(store.add(make_part(t2, 12, 20)) == added::truncated);
-    HPX_TEST_EQ(store.end("s"), 20u);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(3));
     HPX_TEST(hold(store.parts("s"), t2));
 
@@ -133,7 +131,6 @@ int main()
 
     store.erase("s");
     HPX_TEST(store.parts("s").empty());
-    HPX_TEST_EQ(store.end("s"), 0u);
     HPX_TEST_EQ(store.sessions(), std::size_t(1));
     HPX_TEST_EQ(store.payload_bytes(), bytes_of(store, {"u"}));
 

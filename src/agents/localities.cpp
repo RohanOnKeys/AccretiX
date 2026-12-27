@@ -151,17 +151,14 @@ HPX_REGISTER_COMPONENT(
     agents_started_localities)
 HPX_REGISTER_ACTION(agents::server::started_localities::alive_action,
     agents_started_alive_action)
-HPX_REGISTER_ACTION(agents::server::started_localities::started_action,
-    agents_started_started_action)
-HPX_REGISTER_ACTION(
-    agents::server::started_localities::gone_action, agents_started_gone_action)
+HPX_REGISTER_ACTION(agents::server::started_localities::counts_action,
+    agents_started_counts_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::start_action,
     agents_started_start_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::when_gone_action,
     agents_started_when_gone_action)
-HPX_REGISTER_ACTION(
-    agents::server::started_localities::wait_until_unusable_action,
-    agents_started_wait_until_unusable_action)
+HPX_REGISTER_ACTION(agents::server::started_localities::wait_for_fate_action,
+    agents_started_wait_for_fate_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::leaving_action,
     agents_started_leaving_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::leave_action,
@@ -228,6 +225,10 @@ namespace agents {
             hpx::spinlock suspicion_mtx;
             bool suspected = false;
 
+            // how often the locality has recovered from a suspicion, guarded
+            // by suspicion_mtx as well
+            std::size_t recoveries = 0;
+
             // whether the promise is set, see set_gone()
             std::atomic<bool> set{false};
 
@@ -242,15 +243,21 @@ namespace agents {
             std::atomic<bool> cleaning{false};
 
             // Records whether the locality is suspected, and wakes up those
-            // waiting in wait_until_unusable(). Doesn't block for long, so
-            // supervision's observer may call it.
-            void suspect(bool const value)
+            // waiting in wait_for_fate(). Returns whether it has recovered
+            // from a suspicion. Doesn't block for long, so supervision's
+            // observer may call it.
+            bool suspect(bool const value)
             {
+                bool recovered = false;
                 {
                     std::lock_guard<hpx::spinlock> l(suspicion_mtx);
+                    recovered = suspected && !value;
+                    if (recovered)
+                        ++recoveries;
                     suspected = value;
                 }
                 suspicion_cv.notify_all();
+                return recovered;
             }
 
             bool is_suspected()
@@ -259,13 +266,29 @@ namespace agents {
                 return suspected;
             }
 
-            // Waits until the locality is suspected or gone, at most for the
-            // given time. Returns whether it is.
-            bool wait_until_unusable(std::chrono::milliseconds const timeout)
+            // See started_localities::wait_for_fate. Waits at most for the
+            // given time for a suspicion, and then without a limit for its
+            // end: supervision either fences the locality or hears from it
+            // again.
+            locality_fate wait_for_fate(
+                wait_until const until, std::chrono::milliseconds const timeout)
             {
+                bool const stop_early = until == wait_until::suspected;
+
                 std::unique_lock<hpx::spinlock> l(suspicion_mtx);
-                return suspicion_cv.wait_for(
-                    l, timeout, [&] { return suspected || future.is_ready(); });
+                auto const decided = [&, before = recoveries] {
+                    return future.is_ready() ||
+                        (stop_early ? suspected : recoveries != before);
+                };
+                if (!suspicion_cv.wait_for(l, timeout, decided) && suspected)
+                    suspicion_cv.wait(l, decided);
+
+                if (future.is_ready())
+                    return locality_fate::gone;
+                if (!decided())
+                    return locality_fate::answers;
+                return stop_early ? locality_fate::suspected :
+                                    locality_fate::recovered;
             }
 
             // Returns false if it was set already
@@ -276,7 +299,7 @@ namespace agents {
                     return false;
                 promise.set_value(id);
 
-                // Those waiting in wait_until_unusable() wake up as well.
+                // Those waiting for it with suspicion_cv wake up as well.
                 // Taking the lock once orders this after a waiter that has
                 // just checked the future, but not started to wait yet: it
                 // can't miss the notification.
@@ -404,15 +427,22 @@ namespace agents {
             return it == started.end() ? nullptr : &*it;
         }
 
+        // What is known about the end of a started locality, empty for one
+        // that wasn't started here
+        std::shared_ptr<gone_state> find_gone(hpx::id_type const& locality)
+        {
+            std::lock_guard<hpx::mutex> l(mtx);
+            started_locality const* const s = find(locality);
+            return s != nullptr ? s->on_gone : nullptr;
+        }
+
         // Ready when the given locality is gone; an empty future for one
         // that wasn't started here, for instance one of hpxrun.py: never gone
         // as far as the hub knows
         hpx::shared_future<hpx::id_type> when_gone(hpx::id_type const& locality)
         {
-            std::lock_guard<hpx::mutex> l(mtx);
-            started_locality const* const s = find(locality);
-            return s != nullptr ? s->on_gone->future :
-                                  hpx::shared_future<hpx::id_type>();
+            std::shared_ptr<gone_state> const found = find_gone(locality);
+            return found ? found->future : hpx::shared_future<hpx::id_type>();
         }
     };
 
@@ -676,9 +706,15 @@ namespace agents {
                 }
                 if (!hpx::supervision::is_terminal(n.event))
                 {
-                    if (n.event == hpx::supervision::event::running)
-                        gone->suspect(false);    // it has recovered
-                    return true;                 // keep watching
+                    if (n.event == hpx::supervision::event::running &&
+                        gone->suspect(false))
+                    {
+                        std::fprintf(stderr,
+                            "locality %u was suspected of being lost, but goes "
+                            "on\n",
+                            hpx::naming::get_locality_id_from_id(id));
+                    }
+                    return true;    // keep watching
                 }
 
                 // It has left on purpose: it disconnects, and removes itself
@@ -734,21 +770,14 @@ namespace agents {
         return result;
     }
 
-    std::size_t server::started_localities::started() const
+    locality_counts server::started_localities::counts() const
     {
         auto const d = data_;    // see data_
 
         std::lock_guard<hpx::mutex> l(d->mtx);
-        return d->started.size();
-    }
-
-    std::size_t server::started_localities::gone() const
-    {
-        auto const d = data_;    // see data_
-
-        std::lock_guard<hpx::mutex> l(d->mtx);
-        return static_cast<std::size_t>(
-            std::ranges::count_if(d->started, &started_locality::is_gone));
+        return {.started = d->started.size(),
+            .gone = static_cast<std::size_t>(
+                std::ranges::count_if(d->started, &started_locality::is_gone))};
     }
 
     hpx::future<hpx::id_type> server::started_localities::when_gone(
@@ -767,30 +796,20 @@ namespace agents {
         return unshare(gone);
     }
 
-    bool server::started_localities::wait_until_unusable(
-        hpx::id_type const& locality) const
+    locality_fate server::started_localities::wait_for_fate(
+        hpx::id_type const& locality, wait_until const until) const
     {
         auto const d = data_;    // see data_
 
-        std::shared_ptr<gone_state> found;
-        {
-            std::lock_guard<hpx::mutex> l(d->mtx);
-            started_locality const* const s = d->find(locality);
-            if (s == nullptr)
-                return false;    // not one of those started here
-            found = s->on_gone;
-        }
+        std::shared_ptr<gone_state> const found = d->find_gone(locality);
+        if (!found)
+            return locality_fate::answers;
 
-        // Supervision fences a locality about two detection times after its
-        // last heartbeat: a probe that sees no terminal event for one
-        // detection time, then three grace windows of a third of it each. A
-        // probe that ends just after the locality was lost may still have
-        // seen its last heartbeat, then the next probe starts over. Waiting
-        // half a detection time longer than the fence is enough: a locality
-        // that isn't gone by then still answers. The wait ends earlier once
-        // supervision suspects the locality (event::losing_locality).
-        return found->wait_until_unusable(
-            hpx::supervision::get_failure_detection_timeout() * 5 / 2);
+        // Supervision suspects a locality that has missed two heartbeats,
+        // which takes half a detection time. One that isn't suspected after a
+        // whole one still answers.
+        return found->wait_for_fate(
+            until, hpx::supervision::get_failure_detection_timeout());
     }
 
     bool server::started_localities::leaving(hpx::id_type const& locality) const
@@ -990,14 +1009,9 @@ namespace agents {
         return call<server::started_localities::alive_action>();
     }
 
-    std::size_t started_localities::started() const
+    locality_counts started_localities::counts() const
     {
-        return call<server::started_localities::started_action>();
-    }
-
-    std::size_t started_localities::gone() const
-    {
-        return call<server::started_localities::gone_action>();
+        return call<server::started_localities::counts_action>();
     }
 
     hpx::future<void> started_localities::finish() const
@@ -1022,11 +1036,11 @@ namespace agents {
         return gone.share();
     }
 
-    bool started_localities::wait_until_unusable(
-        hpx::id_type const& locality) const
+    locality_fate started_localities::wait_for_fate(
+        hpx::id_type const& locality, wait_until const until) const
     {
-        return call<server::started_localities::wait_until_unusable_action>(
-            locality);
+        return call<server::started_localities::wait_for_fate_action>(
+            locality, until);
     }
 
     std::shared_ptr<void> started_localities::occupy(

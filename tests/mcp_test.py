@@ -72,8 +72,16 @@ class Client:
 
 
 def children_of(pid):
-    with open(f"/proc/{pid}/task/{pid}/children", encoding="ascii") as f:
-        return [int(child) for child in f.read().split()]
+    """The processes started by any thread of the given one."""
+    children = []
+    for thread in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{thread}/children",
+                      encoding="ascii") as f:
+                children += [int(child) for child in f.read().split()]
+        except FileNotFoundError:
+            pass    # the thread has just ended
+    return children
 
 
 def main():

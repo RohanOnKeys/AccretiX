@@ -58,7 +58,6 @@ namespace {
         HPX_TEST_EQ(owner, std::uint64_t(1));
         std::vector<llama_token> t;
         fill(store, "a", t, owner);
-        HPX_TEST_EQ(store.end("a").get(), 20u);
         HPX_TEST(hold(store.parts("a").get(), t, "a"));
 
         // a gap: refused at the sender, the session unchanged
@@ -105,7 +104,7 @@ namespace {
         HPX_TEST_THROW(store.add_part(make_part(t, 5, 10, "a"), first).get(),
             std::exception);
         HPX_TEST_THROW(store.erase("a", first).get(), std::exception);
-        HPX_TEST_EQ(store.end("a").get(), 5u);
+        HPX_TEST(hold(store.parts("a").get(), make_tokens(5, 100), "a"));
         HPX_TEST(store.add_part(make_part(t, 5, 10, "a"), second).get() ==
             added::appended);
 
@@ -113,7 +112,7 @@ namespace {
         store.erase("a", second).get();
         HPX_TEST_THROW(store.add_part(make_part(t, 0, 10, "a"), second).get(),
             std::exception);
-        HPX_TEST_EQ(store.end("a").get(), 0u);
+        HPX_TEST(store.parts("a").get().empty());
 
         // other sessions go on
         HPX_TEST(store.add_part(make_part(t, 0, 10, "b"), second).get() ==

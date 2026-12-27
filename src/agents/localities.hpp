@@ -31,6 +31,37 @@
 
 namespace agents {
 
+    // What has become of a locality after a call to it failed (see
+    // started_localities::wait_for_fate)
+    enum class locality_fate : std::uint8_t
+    {
+        answers,      // supervision doesn't suspect it, or doesn't know it
+        suspected,    // it may be lost, supervision hasn't decided yet
+        recovered,    // it was suspected, and has given a sign of life since
+        gone          // it has left or was lost
+    };
+
+    // How long started_localities::wait_for_fate waits for a locality that
+    // supervision suspects of being lost
+    enum class wait_until : std::uint8_t
+    {
+        suspected,    // not at all: the suspicion is enough
+        settled       // until the locality is gone or has recovered
+    };
+
+    // How many localities were started so far, and how many of them are gone
+    struct locality_counts
+    {
+        std::size_t started = 0;
+        std::size_t gone = 0;
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            ar & started & gone;
+        }
+    };
+
     // How the localities are started
     struct locality_options
     {
@@ -57,8 +88,8 @@ namespace agents {
         std::chrono::seconds leave_timeout{10};
 
         // Supervision's failure-detection timeout: a locality without a sign
-        // of life for so long is suspected, and fenced about two timeouts
-        // after its last heartbeat. Zero: HPX's, from
+        // of life for half of it is suspected of being lost, and fenced about
+        // two timeouts after its last heartbeat. Zero: HPX's, from
         // hpx.supervision.failure_detection_timeout or its default of 60 s.
         // The started localities need the same value, see
         // run_started_locality().
@@ -88,13 +119,13 @@ namespace agents {
 
             // see the client below
             std::vector<hpx::supervision::joined_peer> alive() const;
-            std::size_t started() const;
-            std::size_t gone() const;
+            locality_counts counts() const;
             hpx::supervision::joined_peer start(
                 bool for_agents, bool here) const;
             hpx::future<hpx::id_type> when_gone(
                 hpx::id_type const& locality) const;
-            bool wait_until_unusable(hpx::id_type const& locality) const;
+            locality_fate wait_for_fate(
+                hpx::id_type const& locality, wait_until until) const;
             bool leaving(hpx::id_type const& locality) const;
             hpx::future<void> leave(hpx::id_type const& locality) const;
             bool kill(hpx::id_type const& locality) const;
@@ -108,11 +139,10 @@ namespace agents {
             void release(std::uint64_t token);
 
             HPX_DEFINE_COMPONENT_ACTION(started_localities, alive)
-            HPX_DEFINE_COMPONENT_ACTION(started_localities, started)
-            HPX_DEFINE_COMPONENT_ACTION(started_localities, gone)
+            HPX_DEFINE_COMPONENT_ACTION(started_localities, counts)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, start)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, when_gone)
-            HPX_DEFINE_COMPONENT_ACTION(started_localities, wait_until_unusable)
+            HPX_DEFINE_COMPONENT_ACTION(started_localities, wait_for_fate)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, leaving)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, leave)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, kill)
@@ -179,9 +209,8 @@ namespace agents {
         // lost, with their epochs (see start)
         std::vector<hpx::supervision::joined_peer> alive() const;
 
-        // How many were started so far, and how many of them are gone
-        std::size_t started() const;
-        std::size_t gone() const;
+        // see locality_counts
+        locality_counts counts() const;
 
         // Becomes ready when the given locality is gone: it has ended, was
         // killed, or doesn't answer the supervision any more. Holds the
@@ -190,15 +219,14 @@ namespace agents {
         hpx::shared_future<hpx::id_type> when_gone(
             hpx::id_type const& locality) const;
 
-        // Waits until supervision suspects the given locality of being lost,
-        // or it is gone, at most a little longer than supervision takes to
-        // fence a locality (2.5 detection times). Returns whether it is
-        // suspected or gone; false also for a locality that wasn't started on
-        // locality 0.
-        //
-        // For a call to the locality that failed: if the locality is about
-        // to be lost, the next agent shouldn't go there.
-        bool wait_until_unusable(hpx::id_type const& locality) const;
+        // For a call to the given locality that failed: waits until it is
+        // clear what has become of the locality. If supervision suspects it of
+        // being lost, returns at once or waits for the decision, see
+        // wait_until. A suspicion always ends. If supervision doesn't suspect
+        // it within one detection time, or if it wasn't started on locality 0,
+        // it answers.
+        locality_fate wait_for_fate(
+            hpx::id_type const& locality, wait_until until) const;
 
         // Counts an agent on a locality, as long as the returned token exists,
         // on any locality. A locality leaves only once no token for it exists
@@ -269,10 +297,8 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::alive_action,
     agents_started_alive_action)
 HPX_REGISTER_ACTION_DECLARATION(
-    agents::server::started_localities::started_action,
-    agents_started_started_action)
-HPX_REGISTER_ACTION_DECLARATION(
-    agents::server::started_localities::gone_action, agents_started_gone_action)
+    agents::server::started_localities::counts_action,
+    agents_started_counts_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::start_action,
     agents_started_start_action)
@@ -280,8 +306,8 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::when_gone_action,
     agents_started_when_gone_action)
 HPX_REGISTER_ACTION_DECLARATION(
-    agents::server::started_localities::wait_until_unusable_action,
-    agents_started_wait_until_unusable_action)
+    agents::server::started_localities::wait_for_fate_action,
+    agents_started_wait_for_fate_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::leaving_action,
     agents_started_leaving_action)
