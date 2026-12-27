@@ -194,7 +194,7 @@ Start it with HPX's `hpxrun.py`, for instance on four localities:
 hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 ```
 
-An option that is on or off is given as `--name`, `--name=1` or `--name=0`. If an option is given without another one of these that it needs, the program says so and ends before it starts anything. It doesn't check HPX's own option `--hpx:expect-connecting-localities`: without it, no started locality can connect, and the start fails after `--start-timeout`.
+An option that is on or off is given as `--name`, `--name=1` or `--name=0`. If an option is given without another one of these that it needs, the program says so and ends before it starts anything.
 
 | option | default | meaning |
 |---|---|---|
@@ -222,13 +222,15 @@ An option that is on or off is given as `--name`, `--name=1` or `--name=0`. If a
 With `--start-localities`, the program starts localities itself, after HPX has started, and places agents only on those. They connect to the running program (`--hpx:connect`), and HPX's supervision watches them. Agents on a locality that is gone, or killed with `--kill-every`, go on elsewhere from their last step:
 
 ```bash
-hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localities \
+hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- \
     --start-localities=3 --kill-every=10 --detect-ms=2000
 ```
 
+The program sets HPX's `--hpx:expect-connecting-localities` itself, so it doesn't have to be given.
+
 | option | default | meaning |
 |---|---|---|
-| `--start-localities` | 0 | localities started before the agents begin; needs `--hpx:expect-connecting-localities` |
+| `--start-localities` | 0 | localities started before the agents begin |
 | `--hosts` | empty | where they run, in turn, separated by commas, started with ssh; empty: on this machine |
 | `--ssh-options` | none | further options of ssh for `--hosts`, for instance `"-F card.conf"` |
 | `--remote-program` | this program | the path of the program on those hosts |
@@ -241,11 +243,11 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 | `--step-timeout` | 600 | seconds the hub waits for one step of an agent before it gives the agent up |
 | `--max-steps` | 30 | steps of an agent before it gives up its question |
 | `--require-right` | on | off: the exit code doesn't depend on the answers, for the tests with a small language model, which check the rest |
-| `--hub-locality` | off | the hub, and the model unless `--model-locality`, live on a locality of their own, which the host starts, and starts again if it is lost; needs `--hpx:expect-connecting-localities` |
+| `--hub-locality` | off | the hub, and the model unless `--model-locality`, live on a locality of their own, which the host starts, and starts again if it is lost |
 | `--kill-hub-after` | 0 | with `--hub-locality`: kill its locality once so many questions have an answer, to test that a new hub answers the others |
-| `--model-locality` | off | the model lives on a locality of its own, which the host starts, and replaces with a new model on a new locality if it is lost; with `--hub-locality` every hub uses it; needs `--hpx:expect-connecting-localities` |
+| `--model-locality` | off | the model lives on a locality of its own, which the host starts, and replaces with a new model on a new locality if it is lost; with `--hub-locality` every hub uses it |
 | `--kill-model-after` | 0 | with `--model-locality`: kill its locality once so many questions have an answer, to test that a new model answers the others |
-| `--state-locality` | off | the stores live on a locality of their own on the host, the state locality, which the host starts, and replaces with new, empty stores on a new locality if it is lost: the KV store, and with `--hub-locality` the conversation store, from which a new hub continues the questions of a lost one; needs `--model-kv-store` or `--hub-locality`, and `--hpx:expect-connecting-localities` |
+| `--state-locality` | off | the stores live on a locality of their own on the host, the state locality, which the host starts, and replaces with new, empty stores on a new locality if it is lost: the KV store, and with `--hub-locality` the conversation store, from which a new hub continues the questions of a lost one; needs `--model-kv-store` or `--hub-locality` |
 | `--kill-state-after` | 0 | with `--state-locality`, and `--model-locality` or `--hub-locality`: kill the state locality once so many questions have an answer, to test that the model and the hub go on with new stores |
 
 Every agent is created on the locality it is placed on, with its name managed on the host (locality 0), which holds the only reference to it; it migrates between localities from there, also to and from started localities. If the destination of a migration is lost, the agent stays where it was; if the locality an agent lives on is lost, the hub's call fails, and a new agent continues from the agent's last step. A locality that supervision suspects of being lost takes no new agents. A locality that leaves takes no new agents. Its agents move to another locality after their current step; once none is left, the locality is asked to leave. A started locality ends by itself with exit code 69 once its supervision finds the program on the host gone, and with exit code 1 if it hasn't managed to leave 5 s after the hub asked it to: now and then, HPX's `disconnect` doesn't return. HPX's option `hpx.enable_fault_tolerance` must stay off: with it, messages to a locality that can't be reached stay queued for good, and supervision doesn't notice that it is gone.
@@ -265,7 +267,7 @@ The localities on the nodes connect to the host through the network of the card,
 ```bash
 hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
     --hpx:hpx=tt-host:7910 --hpx:agas=tt-host:7910 \
-    --hpx:expect-connecting-localities --start-localities=3 --detect-ms=2000 \
+    --start-localities=3 --detect-ms=2000 \
     --hosts=tt-bh0,tt-bh1,tt-bh2,tt-bh3 --ssh-options="-F card.conf" \
     --remote-program=<path of the program for the nodes, on the nodes> \
     --leave-every=10 --kill-every=7 --replace-gone
@@ -287,7 +289,7 @@ In the simulator, on any x86_64 machine:
 ```bash
 hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- \
     --tensix=ttsim=<directory of ttsim>/libttsim_bh.so --move-every=3 --park-every=2
-hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localities \
+hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- \
     --start-localities=3 --kill-every=10 --detect-ms=2000 \
     --tensix=ttsim=<directory of ttsim>/libttsim_bh.so
 ```
@@ -299,7 +301,7 @@ On the card, the program runs on the host and starts the localities on the nodes
 ```bash
 hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
     --hpx:hpx=tt-host:7910 --hpx:agas=tt-host:7910 \
-    --hpx:expect-connecting-localities --start-localities=1 --detect-ms=2000 \
+    --start-localities=1 --detect-ms=2000 \
     --hosts=tt-bh0 --ssh-options="-F card.conf" \
     --remote-program=<path of the program for the nodes, on the nodes> \
     --tensix=card
@@ -335,8 +337,6 @@ One Tensix core against one X280 core of the same node, for the rod (`tests/tens
 So one scalar Tensix core doesn't pay off for the rod: a gain needs several cores for one rod, or their vector unit.
 
 Localities on several nodes each find their own share (`--tensix-node=auto`). A number overrides that, and the host passes it on, so all the localities it starts would then use the same cores.
-
-In Debug builds with one locality, add `--hpx:expect-connecting-localities` if agents are moved or parked: HPX asserts that networking is on when a migrated object is called.
 
 ## Reproducing
 

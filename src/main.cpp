@@ -796,7 +796,7 @@ int main(int argc, char* argv[])
          "agents are lost after so many steps, to test that they continue")
         ("start-localities", value<std::size_t>()->default_value(0),
          "localities for the agents that locality 0 starts itself before "
-         "the agents begin; needs --hpx:expect-connecting-localities")
+         "the agents begin")
         ("hosts", value<std::string>()->default_value(""),
          "where the started localities run, in turn, separated by commas; "
          "empty: on this machine. They are started with ssh")
@@ -839,7 +839,7 @@ int main(int argc, char* argv[])
         ("hub-locality", flag(false),
          "the hub, and the model unless --model-locality, live on a "
          "locality of their own, which locality 0 starts, and starts again "
-         "if it is lost; needs --hpx:expect-connecting-localities")
+         "if it is lost")
         ("kill-hub-after", value<std::size_t>()->default_value(0),
          "with --hub-locality: its locality is killed once so many questions "
          "have an answer, to test that a new hub answers the others")
@@ -847,7 +847,7 @@ int main(int argc, char* argv[])
          "the model lives on a locality of its own, which locality 0 starts, "
          "and replaces with a new model on a new locality if it is lost; "
          "with --hub-locality every hub uses it, so that it outlives a lost "
-         "hub; needs --hpx:expect-connecting-localities")
+         "hub")
         ("kill-model-after", value<std::size_t>()->default_value(0),
          "with --model-locality: its locality is killed once so many "
          "questions have an answer, to test that a new model answers the "
@@ -858,7 +858,7 @@ int main(int argc, char* argv[])
          "empty stores on a new locality if it is lost: the KV store, and "
          "with --hub-locality the conversation store, from which a new hub "
          "continues the questions of a lost one; needs --model-kv-store or "
-         "--hub-locality, and --hpx:expect-connecting-localities")
+         "--hub-locality")
         ("kill-state-after", value<std::size_t>()->default_value(0),
          "with --state-locality, and --model-locality or --hub-locality: the "
          "state locality is killed once so many questions have an answer, "
@@ -877,7 +877,12 @@ int main(int argc, char* argv[])
     // agent that nobody refers to ends at once, wherever it is. It holds a
     // Tensix core, and a hub releases its agents as soon as their questions
     // are answered.
-    params.cfg = {"hpx.agas.max_pending_refcnt_requests!=1"};
+    //
+    // Localities that the program starts connect to it while it runs
+    // (--start-localities and others). HPX accepts them only with this
+    // setting, the default here, which --hpx:ini can change.
+    params.cfg = {"hpx.agas.max_pending_refcnt_requests!=1",
+        "hpx.expect_connecting_localities=1"};
 
 #if defined(ACCRETIX_HAVE_TENSIX)
     // Every locality sets up its pool of Tensix cores when it starts, also
