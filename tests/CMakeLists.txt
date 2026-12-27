@@ -362,7 +362,8 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # The hub and the model get localities of their own by default, the model's
   # with as many worker threads as it has compute threads, also if the others
   # have fewer. The regular expression replaces the check of the exit code,
-  # which demo.model.state_locality_killed makes with such a model. HPX refuses
+  # which demo.model.state_locality_killed makes with such a model. So an agent
+  # that is left at the end has to fail the test by its message. HPX refuses
   # more threads than the machine has processing units.
   include(ProcessorCount)
   processorcount(processing_units)
@@ -376,6 +377,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       PROPERTIES
         PASS_REGULAR_EXPRESSION
         "with ${more_threads} threads.*models created: 1.*hubs started: 1"
+        FAIL_REGULAR_EXPRESSION ", 0 parts added;names of agents left"
     )
   endif()
 
