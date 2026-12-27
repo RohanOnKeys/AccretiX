@@ -95,6 +95,8 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/localities.cpp`](src/agents/localities.cpp) | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
 | [`src/agents/state_locality.cpp`](src/agents/state_locality.cpp), [`src/agents/conversation_store.cpp`](src/agents/conversation_store.cpp) | the state locality, which keeps the stores away from locality 0, and the store of the conversations there, from which a new hub continues |
 | [`src/agents/questions.cpp`](src/agents/questions.cpp) | reads a file with questions and their right answers |
+| [`src/mcp/endpoint.cpp`](src/mcp/endpoint.cpp) | offers the agents as tools over MCP, to programs on the same machine |
+| [`src/mcp/server.cpp`](src/mcp/server.cpp) | the MCP server `accretix_mcp`, a program of its own without HPX, which starts the demonstrator and passes the calls on ([`child_process.cpp`](src/mcp/child_process.cpp)) |
 | [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right (unless `--require-right=0`), every kind the model chose is right, no agent is left over, and what the tests ask for happened (`--expect-tensix`, a killed hub, model or state locality replaced, questions continued from the conversation store) |
 | [`questions/heat.txt`](questions/heat.txt) | 30 questions with their right answers |
 | [`questions/plate.txt`](questions/plate.txt) | 24 questions about the plate |
@@ -165,6 +167,10 @@ cmake -S . -B build-nodes -DCMAKE_BUILD_TYPE=Release -DHPX_DIR=<HPX for riscv64>
 
 The build fails if the program wasn't compiled from the same sources (its digest differs). HPX for the nodes is built in the same way, with the module and `HPX_TENSIX_PROGRAM_DIR` pointing to the `tensix_programs` of the x86_64 build of HPX.
 
+### With MCP
+
+With `-DACCRETIX_WITH_MCP=ON`, other programs can ask the agents over [MCP](https://modelcontextprotocol.io), the Model Context Protocol, see [Asking the agents from other programs](#asking-the-agents-from-other-programs). This needs CMake 3.28, the development files of OpenSSL 3, and the headers of Boost 1.74 or later (Asio and Beast; the Asio that comes with HPX is the one without Boost). The build downloads [mcp-cpp-sdk](https://github.com/yurirocha15/mcp-cpp-sdk) 0.5.0 (Apache-2.0), and [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 (MIT) if it isn't installed.
+
 ### Tests
 
 The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
@@ -177,12 +183,13 @@ The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out,
 - **The parts alone:** `definitions`, `rod_script`, `agent_base`, `hub` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)); `agent_base_moved` moves an agent to another locality, and `hub_moved` runs agents of the hub on another locality and asks the hub from there.
 - **With `ACCRETIX_WITH_LLAMA`:** `untagged_call` and `reply_scanner` for reading the model's replies, and `session_parts_store`, `kv_store` and `kv_store_moved` for the KV store, with synthetic parts.
 - **With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well:** `demo.model.*` runs the program with that language model, three questions one after the other, with the KV store on locality 0 and on a state locality that is killed. A small model answers wrongly at times, so these tests don't require right answers.
+- **With `ACCRETIX_WITH_MCP`:** `mcp.*` asks all questions of a file at the same time through the MCP server, also while agents and their localities are lost, and after the demonstrator itself is killed; `mcp.end` ends the server and the demonstrator while a call is open and during the start, and `mcp.token` checks that the demonstrator refuses requests without its token.
 - **With `ACCRETIX_WITH_TENSIX` and ttsim:** `demo.tensix.*` and `tensix.*`, see [With Tensix cores](#with-tensix-cores).
 
 The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) has two jobs, and each build fails if it has fewer tests than expected:
 
 - In the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, it builds the demonstrator without and with the language model and runs the tests of both, with Qwen3-0.6B (Q8_0, 610 MiB) from Hugging Face as the test model. That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed.
-- In `ghcr.io/thehpxproject/hpx-tensix`, it builds with `ACCRETIX_WITH_TENSIX=ON` and runs all tests.
+- In `ghcr.io/thehpxproject/hpx-tensix`, it builds with `ACCRETIX_WITH_TENSIX=ON` and `ACCRETIX_WITH_MCP=ON` and runs all tests.
 
 [`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` and `tests/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers.
 
@@ -272,6 +279,35 @@ hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
     --remote-program=<path of the program for the nodes, on the nodes> \
     --leave-every=10 --kill-every=7 --replace-gone
 ```
+
+### Asking the agents from other programs
+
+The program `accretix_mcp`, built with [`ACCRETIX_WITH_MCP`](#with-mcp), is an MCP server. A program that speaks MCP starts it and talks to it over its standard input and output. Many such programs take a configuration like this one, with the options of `accretix` as the arguments:
+
+```json
+{
+  "mcpServers": {
+    "accretix": {
+      "command": "<build>/bin/accretix_mcp",
+      "args": ["--hpx:threads=4", "--start-localities=2", "--replace-gone"]
+    }
+  }
+}
+```
+
+It offers a tool for each kind of agent (`ask_rod_agent`, `ask_plate_agent`, `ask_coordinator_agent`), and `ask`, for which the model chooses the kind. Each takes a `question` as a text, and gives the answer as a text and as `structuredContent`:
+
+```json
+{"answer": 46.96, "agent": "rod", "steps": 3, "lost_agents": 0}
+```
+
+`lost_agents` tells how often an agent was lost and another one continued. A question without an answer gives a result with `isError`.
+
+The server starts `accretix` next to it, with `--serve-mcp`, and passes the calls on over HTTP. The demonstrator listens on 127.0.0.1 only, and answers only requests with the random token that the server gave it. Its output goes to the standard error. If the demonstrator ends early, the open and all later calls get an error; the server doesn't start it again yet.
+
+The server answers its client once the demonstrator is ready, with a large language model after the model is loaded; a client may need a longer time limit for the start. When the client closes the standard input, the open questions are still answered. SIGTERM ends both programs at once. If the server is killed, the demonstrator ends once its open questions are answered. Up to 1024 calls can be open at a time, more are refused.
+
+`--serve-mcp` doesn't work with `--hub-locality` yet. The progress of a call isn't reported, and a client can't cancel a question that an agent works on.
 
 ### On Tensix cores
 

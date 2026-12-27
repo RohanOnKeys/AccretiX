@@ -5,8 +5,8 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 # Builds the demonstrator in three ways, and runs the tests of each: without and
-# with the language model (job "build"), and with the tools on Tensix cores (job
-# "tensix").
+# with the language model (job "build"), and with the tools on Tensix cores and
+# MCP (job "tensix").
 #
 # CMake leaves out the tests whose needs aren't met, for instance without the
 # simulator of the Tensix cores. So before the tests run, the number of tests
@@ -105,6 +105,9 @@ jobs:
   # ttsim, built by its workflow "Tensix images" (public, no credentials). The
   # module's setup finds ttsim through TTSIM_ROOT of the image. The tests run
   # most of the demonstrator's tests also with Tensix cores (demo.tensix.*).
+  #
+  # MCP is built here, too: it needs OpenSSL 3 and Boost 1.74, which are newer
+  # than what the other image has.
   tensix:
     runs-on: ubuntu-latest
     container: ghcr.io/thehpxproject/hpx-tensix:latest
@@ -112,11 +115,18 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
+    # for MCP, the image doesn't have them
+    - name: Install the development files of OpenSSL
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends libssl-dev
+
     - name: Configure
       shell: bash
       run: |
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DACCRETIX_WITH_TENSIX=ON
+          -DACCRETIX_WITH_TENSIX=ON -DACCRETIX_WITH_MCP=ON
 
     - name: Build
       shell: bash
@@ -126,6 +136,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 76
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 83
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 37
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 7
         ctest --test-dir build --output-on-failure
