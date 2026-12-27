@@ -4,11 +4,11 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The localities that the hub starts while the application runs: on this
+// The localities that locality 0 starts while the application runs: on this
 // machine, or on other hosts like the nodes of the card. None of them has to
-// exist when the hub starts.
+// exist when the application starts.
 //
-// Each new locality connects to the hub, and the hub adds it to HPX's
+// Each new locality connects to locality 0, which adds it to HPX's
 // supervision. Supervision tells when a locality is gone, for instance because
 // it was killed. Agents are placed only on localities that are still there.
 //
@@ -63,8 +63,6 @@ namespace agents {
         // run_started_locality().
         std::chrono::milliseconds detect{0};
     };
-
-    class localities;    // does the work, see localities.cpp
 
     namespace server {
 
@@ -121,11 +119,14 @@ namespace agents {
             HPX_DEFINE_COMPONENT_ACTION(started_localities, release)
 
         private:
+            struct data;      // the started localities and their supervision
             struct tokens;    // the tokens of occupy(), with their holders
 
             // Both are shared with callbacks that may run after this object
-            // has ended
-            std::shared_ptr<localities> started_;
+            // has ended. A function that may suspend takes a copy of data_
+            // first: the state stays valid while it runs, even if this
+            // object is destroyed in the meantime.
+            std::shared_ptr<data> data_;
             std::shared_ptr<tokens> tokens_;
         };
     }    // namespace server
@@ -160,7 +161,7 @@ namespace agents {
         // calls through supervision need, see hpx::supervision::dispatch_work.
         //
         // \param for_agents  false: no agent is placed there, alive() leaves
-        //                    it out. For the hub's own locality.
+        //                    it out. For the hub's and the model's localities.
         //
         // Throws if that takes longer than the start_timeout of the options.
         // A locality that connects after that isn't used.
@@ -185,8 +186,8 @@ namespace agents {
         // Waits until supervision suspects the given locality of being lost,
         // or it is gone, at most a little longer than supervision takes to
         // fence a locality (2.5 detection times). Returns whether it is
-        // suspected or gone; false
-        // also for a locality that wasn't started on locality 0.
+        // suspected or gone; false also for a locality that wasn't started on
+        // locality 0.
         //
         // For a call to the locality that failed: if the locality is about
         // to be lost, the next agent shouldn't go there.
@@ -237,10 +238,11 @@ namespace agents {
     // locality. Call it on locality 0.
     started_localities create_started_localities(locality_options options);
 
-    // Runs on a locality that the hub has started, as its hpx_main: starts
-    // the supervision, which the hub joins, and returns at once with the exit
-    // code of hpx_main. The locality runs on until the hub asks it to leave,
-    // hpx::finalize on locality 0 ends it, or the hub is lost.
+    // Runs on a locality that locality 0 has started, as its hpx_main: starts
+    // the supervision, which locality 0 joins, and returns at once with the
+    // exit code of hpx_main. The locality runs on until it is asked to leave
+    // (started_localities::leave), hpx::finalize on locality 0 ends it, or
+    // locality 0 is lost.
     //
     // \param detect  as in locality_options: the localities watch each other,
     //                 so all of them need the same value
