@@ -20,7 +20,9 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "agents/questions.hpp"
 #include "agents/state_locality.hpp"
+#include "model/language_model_options.hpp"
 #include "model/model.hpp"
 
 #if defined(ACCRETIX_HAVE_LLAMA)
@@ -34,13 +36,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -50,46 +50,6 @@
 #include <vector>
 
 namespace {
-
-    // A line of the file: question | right answer | accepted error, and
-    // optionally | the kind of agent it is for. The agents only get the
-    // question.
-    struct task
-    {
-        std::string question;
-        double right;
-        double error;
-        std::string kind;    // empty if the file doesn't have it
-    };
-
-    // Leaves out empty lines, and comments, which start with #
-    std::vector<task> read_tasks(std::string const& name)
-    {
-        std::ifstream in(name);
-        std::vector<task> tasks;
-        for (std::string line; std::getline(in, line); /**/)
-        {
-            // the last column is a number or a kind
-            std::string kind;
-            auto const last = line.find_first_not_of(" |", line.rfind('|'));
-            if (last != std::string::npos && line[0] != '#' &&
-                std::isalpha(static_cast<unsigned char>(line[last])))
-            {
-                kind = line.substr(last, line.find_last_not_of(' ') + 1 - last);
-                line.erase(line.rfind('|'));
-            }
-
-            auto const second = line.rfind('|');
-            auto const first = line.rfind('|', second - 1);
-            if (line.empty() || line[0] == '#' || first == std::string::npos)
-                continue;
-            tasks.push_back(
-                {line.substr(0, line.find_last_not_of(" |", first) + 1),
-                    std::stod(line.substr(first + 1)),
-                    std::stod(line.substr(second + 1)), std::move(kind)});
-        }
-        return tasks;
-    }
 
     // "a,b,c" -> {"a", "b", "c"}, and "" -> {}
     std::vector<std::string> split(std::string const& list)
@@ -289,18 +249,19 @@ namespace {
                     think);
             };
         }
-        return [=, threads = vm["model-threads"].as<int>(),
-                   grammar = vm["model-grammar"].as<bool>(),
-                   sessions = vm["model-sessions"].as<bool>(),
-                   kept = model_kept(vm),
-                   prefix_stats = vm["model-prefix-stats"].as<std::string>(),
-                   unified = vm["model-kv-unified"].as<bool>(),
-                   cells = vm["model-kv-cells"].as<std::size_t>()](
+        return [options = agents::language_model_options{.path = file,
+                    .prefix_stats = vm["model-prefix-stats"].as<std::string>(),
+                    .kv_store = kv_store,
+                    .places = places,
+                    .kept = model_kept(vm),
+                    .kv_cells = vm["model-kv-cells"].as<std::size_t>(),
+                    .threads = vm["model-threads"].as<int>(),
+                    .grammar = vm["model-grammar"].as<bool>(),
+                    .sessions = vm["model-sessions"].as<bool>(),
+                    .kv_unified = vm["model-kv-unified"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
-                hpx::named_target(where, hpx::find_root_locality()), file,
-                places, threads, grammar, sessions, kept, prefix_stats, unified,
-                cells, kv_store);
+                hpx::named_target(where, hpx::find_root_locality()), options);
         };
     }
 
@@ -364,7 +325,7 @@ namespace {
     // Prints the questions with their answers, and what happened to the
     // agents, and counts. The reasons for lost agents and the kinds are
     // printed after the rest, see print_reasons_and_kinds.
-    tally print_answers(std::vector<task> const& tasks,
+    tally print_answers(std::vector<agents::known_question> const& tasks,
         agents::answered_questions const& answered, double const seconds,
         bool const print_each_step)
     {
@@ -536,7 +497,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
 
     std::string const file = vm["questions"].as<std::string>();
-    auto const tasks = read_tasks(file);
+    auto const tasks = agents::read_questions(file);
     if (tasks.empty())
         return stop(hpx::util::format("no questions in {}", file));
 
@@ -599,7 +560,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::vector<std::string> questions;
     questions.reserve(tasks.size());
     std::ranges::transform(tasks, std::back_inserter(questions),
-        [](task const& t) { return t.question; });
+        [](agents::known_question const& t) { return t.question; });
     agents::agent_kind const all_kind =
         definition != nullptr ? definition->kind() : agents::agent_kind{};
 

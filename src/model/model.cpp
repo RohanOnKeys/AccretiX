@@ -21,7 +21,6 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
-#include <string>
 
 HPX_REGISTER_COMPONENT(
     hpx::components::component<agents::server::model>, agents_model)
@@ -43,24 +42,6 @@ namespace agents::server {
     model::model(language_model_options const& options)
       : places_(static_cast<std::ptrdiff_t>(options.places))
       , language_model_(std::make_shared<language_model>(options))
-    {
-    }
-
-    model::model(std::string const& path, std::size_t const places,
-        int const threads, bool const grammar, bool const sessions,
-        std::size_t const kept, std::string const& prefix_stats,
-        bool const kv_unified, std::size_t const kv_cells,
-        hpx::id_type const& kv_store)
-      : model(language_model_options{.path = path,
-            .prefix_stats = prefix_stats,
-            .kv_store = kv_store,
-            .places = places,
-            .kept = kept,
-            .kv_cells = kv_cells,
-            .threads = threads,
-            .grammar = grammar,
-            .sessions = sessions,
-            .kv_unified = kv_unified})
     {
     }
 

@@ -15,7 +15,7 @@ The design of AccretiX's KV store (2026-12-24), the component behind the KV back
 
 - **The KV store** is a component on the host. It holds the parts of **every conversation from its first turn**, and like every component of AccretiX it is migratable (`named_target(where, find_root_locality())`). It is both where a cache goes when it loses its sequence, and the backup when the model's locality is lost.
 - **The engine only produces parts.** After each step it exports what the step added: the copy out of the cache runs on the engine's task, and building and sending the part runs on another HPX task. The export is InferX's `export_range`, [RohanOnKeys/llama.cpp#1](https://github.com/RohanOnKeys/llama.cpp/pull/1). For each session the engine remembers how far it has exported.
-- **The model component restores.** The engine is to report each eviction (not built yet). On the next request of an evicted conversation, the model component:
+- **The model component restores.** The engine reports each eviction, and whether the store has the whole conversation (`evict_sink`); without it, the conversation is prefilled again. On the next request of an evicted conversation, the model component:
   1. fetches the conversation's parts from the store;
   2. imports them (`import_parts`, which checks all parts first and then loads them in one step);
   3. submits the request.
@@ -47,13 +47,15 @@ With `--state-locality` ([AccretiX#20](https://github.com/TheHPXProject/AccretiX
 
 These numbers are computed, not measured.
 
-- Today the model and the store are both on the host.
+- With the model and the store both on the host, the parts stay on one machine.
 - With the model on a node of the card, appends go from the node to the host and restores come back. Over TCP, at 368 Mbit/s from a node to the host:
   - a turn of 12 MB takes 0.26 s, in the background;
   - a restore of 750 to 1300 tokens takes 2.4 to 4.2 s, during which the request waits.
 - That restore time is the case for the parcelport between the host and the card over PCIe, without the TCP stack ([hpx-blackhole-modules#40](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/40)).
 
-## Steps
+## What is done, and what is open
+
+Done:
 
 1. InferX's range export on `hpx-engine`, tested with the CPU and with the emulated Tensix backend.
 2. The engine: an export after each step in two stages, how far each session is exported, and a hook for each part ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7) to [#9](https://github.com/TheHPXProject/llama.cpp/pull/9)).
@@ -62,5 +64,6 @@ These numbers are computed, not measured.
    - the KV store component ([AccretiX#17](https://github.com/TheHPXProject/AccretiX/pull/17));
    - the model using it: parts to the store, owner epochs, the import of conversations it doesn't know ([AccretiX#33](https://github.com/TheHPXProject/AccretiX/pull/33));
    - evictions from one shared cache to the store and imports back at the next turn ([llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), [AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38)); `heat.txt` with 8192 cells, more conversations than fit at once, 30 of 30;
-   - runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.
-5. Separately: the history of the first call, so that prompts continue exactly.
+   - the store on the state locality ([AccretiX#52](https://github.com/TheHPXProject/AccretiX/pull/52)).
+
+Open: runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.

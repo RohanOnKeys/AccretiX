@@ -31,7 +31,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <string>
 
 namespace agents {
 
@@ -63,15 +62,6 @@ namespace agents {
             // was built without llama.cpp (ACCRETIX_WITH_LLAMA). Works on
             // options.places requests at the same time.
             explicit model(language_model_options const& options);
-
-            // The same, with the options one by one: the path, places,
-            // threads, grammar, sessions, kept, prefix_stats, kv_unified,
-            // kv_cells and kv_store of language_model_options
-            model(std::string const& path, std::size_t places, int threads,
-                bool grammar, bool sessions, std::size_t kept,
-                std::string const& prefix_stats, bool kv_unified,
-                std::size_t kv_cells,
-                hpx::id_type const& kv_store = hpx::invalid_id);
 
             ~model();
 

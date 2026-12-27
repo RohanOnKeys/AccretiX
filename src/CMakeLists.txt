@@ -4,6 +4,18 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+# The compiler options of everything here. The libraries below link this target
+# PUBLIC, so whatever links one of them is built with these options too.
+#
+# The kernels of the tools (tools/simulation.hpp) give the same bits on the CPUs
+# as on the Tensix cores: like those, they are built without fused multiply-add.
+# The scripted model computes the answers it expects with the same kernels.
+add_library(accretix_options INTERFACE)
+target_compile_options(accretix_options INTERFACE -Wall -Wextra)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(accretix_options INTERFACE -ffp-contract=off)
+endif()
+
 # The tools on the Tensix cores: the kernels of the rod and the plate, compiled
 # for them and built into a library together with the choice of the side and the
 # pools of the localities. It is a shared library, as the program and the
@@ -16,16 +28,8 @@ if(ACCRETIX_WITH_TENSIX)
   target_include_directories(
     accretix_tensix PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  target_link_libraries(accretix_tensix PUBLIC HPX::hpx)
+  target_link_libraries(accretix_tensix PUBLIC accretix_options HPX::hpx)
   target_compile_definitions(accretix_tensix PUBLIC ACCRETIX_HAVE_TENSIX)
-  target_compile_options(accretix_tensix PRIVATE -Wall -Wextra)
-
-  # The kernels of the tools (tools/simulation.hpp) give the same bits on the
-  # CPUs as on the Tensix cores: like those, they are built without fused
-  # multiply-add, see simulation.hpp
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(accretix_tensix PUBLIC -ffp-contract=off)
-  endif()
 
   # the program accretix_kernels() of accretix_kernels.hpp, made of the kernel
   # list of namespace agents in the header (HPX_TENSIX_KERNELS)
@@ -38,9 +42,9 @@ if(ACCRETIX_WITH_TENSIX)
 endif()
 
 # The library of the agents: the hub, the agent component, the localities, the
-# routing, the base class of the factories of the kinds
-# (agents/agent_factory.hpp) and the model. It knows no kind of agents: those
-# are plugins, see below.
+# stores, the routing, the base class of the factories of the kinds
+# (agents/agent_factory.hpp), the model, and the reader of the question files.
+# It knows no kind of agents: those are plugins, see below.
 add_library(
   accretix_agents SHARED
   agents/agent.cpp
@@ -49,6 +53,7 @@ add_library(
   agents/definition.cpp
   agents/hub.cpp
   agents/localities.cpp
+  agents/questions.cpp
   agents/router.cpp
   agents/state_locality.cpp
   model/coordinator_script.cpp
@@ -66,19 +71,12 @@ target_include_directories(accretix_agents PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # the hub needs these
 target_link_libraries(
   accretix_agents
-  PUBLIC HPX::hpx HPX::component_storage_component HPX::process_component
-         HPX::supervision_dispatch_component
+  PUBLIC accretix_options HPX::hpx HPX::component_storage_component
+         HPX::process_component HPX::supervision_dispatch_component
 )
 
 # exports what the program and the kinds use (agents/export_definitions.hpp)
 target_compile_definitions(accretix_agents PRIVATE ACCRETIX_AGENTS_EXPORTS)
-target_compile_options(accretix_agents PRIVATE -Wall -Wextra)
-
-# The scripted model computes the answers it expects with the kernels of the
-# tools, see the comment on accretix_tensix
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(accretix_agents PUBLIC -ffp-contract=off)
-endif()
 
 if(ACCRETIX_WITH_TENSIX)
   target_link_libraries(accretix_agents PUBLIC accretix_tensix)
@@ -119,14 +117,10 @@ add_hpx_library(
   FOLDER "Plugins"
 )
 
-target_compile_options(accretix_heat PRIVATE -Wall -Wextra)
-
 # The program. It loads the kinds of agents at run time, so they are built with
 # it, without being linked.
 add_executable(accretix main.cpp)
 
 target_link_libraries(accretix PRIVATE accretix_agents)
-
-target_compile_options(accretix PRIVATE -Wall -Wextra)
 
 add_dependencies(accretix accretix_heat)

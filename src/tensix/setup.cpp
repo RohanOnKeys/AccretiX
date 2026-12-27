@@ -41,8 +41,8 @@ namespace agents::tensix {
 
     namespace {
 
-        // The settings of this locality, written once by start_locality
-        // before any agent runs here
+        // The settings of this locality, written by start_locality before any
+        // agent runs here, and in tests by set_force_tensix
         bool force = false;
         std::string where_text = "off";
         hpx::chrono::high_resolution_timer pool_timer;    // since its setup
@@ -236,6 +236,11 @@ namespace agents::tensix {
     bool force_tensix()
     {
         return force;
+    }
+
+    void set_force_tensix(bool const on)
+    {
+        force = on;
     }
 
     std::vector<std::string> options_to_pass_on(

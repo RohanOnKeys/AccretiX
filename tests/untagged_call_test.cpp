@@ -13,6 +13,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include "agents/definition.hpp"
+#include "agents/heat_agents.hpp"
 #include "model/reply_parsing.hpp"
 
 #include <cstddef>
@@ -30,39 +31,6 @@ namespace {
         std::vector<agents::parameter> parameters, char const* result_name)
     {
         return {name, "", std::move(parameters), result_name, -1, nullptr};
-    }
-
-    // the tools of the rod (agents/rod.cpp), as the model sees them
-    agents::definition rod()
-    {
-        agents::definition d{"rod", 1, "", "", {}};
-        d.tools = {make_tool("run_simulation",
-                       {{"left", "number", ""}, {"right", "number", ""},
-                           {"initial", "number", ""}},
-                       "result"),
-            make_tool("read_value",
-                {{"result", "integer", ""}, {"point", "integer", ""},
-                    {"step", "integer", ""}},
-                "temperature"),
-            make_tool("find_step",
-                {{"result", "integer", ""}, {"point", "integer", ""},
-                    {"temperature", "number", ""}},
-                "step"),
-            agents::answer_tool()};
-        return d;
-    }
-
-    // the tools of the coordinator (agents/coordinator.cpp): two with the
-    // same parameter, and results called "answer"
-    agents::definition coordinator()
-    {
-        agents::definition d{"coordinator", 1, "", "", {}};
-        d.tools = {
-            make_tool("ask_rod_agent", {{"question", "string", ""}}, "answer"),
-            make_tool(
-                "ask_plate_agent", {{"question", "string", ""}}, "answer"),
-            agents::answer_tool()};
-        return d;
     }
 
     // whether the text has this call, with these arguments as JSON, and this
@@ -89,7 +57,7 @@ namespace {
     // nested objects, several objects, and objects that aren't closed
     void test_objects()
     {
-        agents::definition const d = rod();
+        agents::definition const& d = agents::rod_definition();
 
         // braces, escaped quotes and an escaped backslash in strings
         test_call(d,
@@ -124,7 +92,7 @@ namespace {
     // form 1: {"name": ..., "arguments": {...}}
     void test_name_and_arguments()
     {
-        agents::definition const d = rod();
+        agents::definition const& d = agents::rod_definition();
 
         // alone, as Qwen3-0.6B writes it, and with the closing tag only, as
         // Qwen3-1.7B does
@@ -174,7 +142,7 @@ namespace {
     // forms 2 and 3: the arguments alone, the tool's name with its value
     void test_loose_forms()
     {
-        agents::definition const d = rod();
+        agents::definition const& d = agents::rod_definition();
 
         // form 2, as Qwen3-0.6B writes it, with and without the text after
         // it, and as Qwen3-1.7B does; for a tool with several parameters
@@ -218,7 +186,7 @@ namespace {
     {
         // form 2 of two tools, and form 3 where the agent's results have the
         // tool's name: the coordinator's agents answer with {"answer": ...}
-        agents::definition const c = coordinator();
+        agents::definition const& c = agents::coordinator_definition();
         test_none(c, R"({"question": "What is the temperature of point 3?"})");
         test_none(c, R"({"answer": 12.5})");
         test_call(c, R"({"value": 12.5})", "answer", R"({"value":12.5})");

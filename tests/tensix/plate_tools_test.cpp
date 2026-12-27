@@ -10,39 +10,25 @@
 //
 //   plate_tools_test --ttsim=<libttsim_bh.so> --questions=<plate.txt>
 
-#include <hpx/init.hpp>
-#include <hpx/modules/async_tensix.hpp>
+#include <hpx/modules/program_options.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
+#include "agents/questions.hpp"
 #include "model/scripts.hpp"
 #include "tensix/setup.hpp"
 #include "tools/tools.hpp"
+#include "ttsim.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <fstream>
 #include <limits>
-#include <memory>
 #include <string>
 #include <vector>
 
 using namespace agents;
-namespace htx = hpx::tensix::experimental;
-
-namespace {
-
-    // whether the simulations have to run on a Tensix core
-    bool force = false;
-}    // namespace
-
-// For the program this is in setup.cpp, and set by --tensix.
-bool agents::tensix::force_tensix()
-{
-    return force;
-}
 
 namespace {
 
@@ -53,33 +39,10 @@ namespace {
         return run_tool(plate_definition(), c, call, available);
     }
 
-    struct task
-    {
-        std::string question;
-        double answer;
-        double accepted_error;
-    };
-
-    std::vector<task> read_tasks(std::string const& file)
-    {
-        std::vector<task> tasks;
-        std::ifstream in(file);
-        for (std::string line; std::getline(in, line);)
-        {
-            if (line.empty() || line[0] == '#')
-                continue;
-            std::size_t const a = line.find('|');
-            std::size_t const b = line.find('|', a + 1);
-            tasks.push_back({line.substr(0, a), std::stod(line.substr(a + 1)),
-                std::stod(line.substr(b + 1))});
-        }
-        return tasks;
-    }
-
     // what an agent does
-    conversation answer(std::string const& question, bool const force_tensix)
+    conversation answer(std::string const& question, bool const on_tensix)
     {
-        force = force_tensix;
+        agents::tensix::set_force_tensix(on_tensix);
         conversation c{plate_definition().kind(), question, {}};
         while (!c.is_done() && c.steps.size() < 10)
         {
@@ -97,28 +60,28 @@ namespace {
     }
 
     // without a pool, so on the CPUs
-    void test_cpus(std::vector<task> const& tasks)
+    void test_cpus(std::vector<known_question> const& tasks)
     {
         HPX_TEST_EQ(tasks.size(), 24u);
-        for (task const& t : tasks)
+        for (known_question const& t : tasks)
         {
             conversation const c = answer(t.question, false);
-            HPX_TEST_LTE(std::abs(c.answer() - t.answer), t.accepted_error);
+            HPX_TEST_LTE(std::abs(c.answer() - t.right), t.error);
             HPX_TEST(uses(c, kernel_side::cpus));
             HPX_TEST(!uses(c, kernel_side::tensix));
         }
     }
 
-    void test_tensix(std::vector<task> const& tasks)
+    void test_tensix(std::vector<known_question> const& tasks)
     {
         std::size_t small = 0;
-        for (task const& t : tasks)
+        for (known_question const& t : tasks)
         {
             if (t.question.find("has 16 x 16 points") == std::string::npos)
                 continue;
             ++small;
             conversation const c = answer(t.question, true);
-            HPX_TEST_LTE(std::abs(c.answer() - t.answer), t.accepted_error);
+            HPX_TEST_LTE(std::abs(c.answer() - t.right), t.error);
             HPX_TEST_EQ(c.answer(), answer(t.question, false).answer());
             HPX_TEST(uses(c, kernel_side::tensix));
             HPX_TEST(!uses(c, kernel_side::cpus));
@@ -173,33 +136,24 @@ namespace {
     }
 }    // namespace
 
-int hpx_main(hpx::program_options::variables_map& vm)
-{
-    auto const tasks = read_tasks(vm["questions"].as<std::string>());
-    test_cpus(tasks);
-    test_errors();
-    {
-        htx::pool_options options;
-        options.where = htx::pool_options::kind::ttsim;
-        options.ttsim_library = vm["ttsim"].as<std::string>();
-        options.share = {{1, 2}};
-        htx::set_local_pool(std::make_shared<htx::core_pool>(options));
-        test_tensix(tasks);
-        htx::set_local_pool(nullptr);
-    }
-    return hpx::local::finalize();
-}
-
 int main(int argc, char* argv[])
 {
     using hpx::program_options::value;
-    hpx::program_options::options_description desc("plate_tools_test");
-    desc.add_options()("ttsim", value<std::string>()->required(),
-        "libttsim_bh.so")("questions", value<std::string>()->required(),
+    hpx::program_options::options_description more;
+    more.add_options()("questions", value<std::string>()->required(),
         "the file with the questions");
 
-    hpx::local::init_params params;
-    params.desc_cmdline = desc;
-    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, params), 0);
-    return hpx::util::report_errors();
+    return agents::test::run_ttsim_test(
+        argc, argv,
+        [](hpx::program_options::variables_map const& vm) {
+            auto const tasks =
+                read_questions(vm["questions"].as<std::string>());
+            test_cpus(tasks);
+            test_errors();
+
+            agents::test::ttsim_pool const pool(
+                vm["ttsim"].as<std::string>(), {{1, 2}});
+            test_tensix(tasks);
+        },
+        more);
 }

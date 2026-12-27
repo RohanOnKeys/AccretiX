@@ -75,30 +75,15 @@ namespace {
         }
 
         // the router has a definition, but no agents are created for it
-        bool refused = false;
-        try
-        {
-            agents::get_agent_factory(agents::router_definition().kind());
-        }
-        catch (std::runtime_error const&)
-        {
-            refused = true;
-        }
-        HPX_TEST(refused);
+        HPX_TEST_THROW(
+            agents::get_agent_factory(agents::router_definition().kind()),
+            std::runtime_error);
     }
 
-    // true if this program refuses to continue an agent of this kind
-    bool is_refused(agents::agent_kind const& kind)
+    // This program refuses to continue an agent of this kind
+    void test_refused(agents::agent_kind const& kind)
     {
-        try
-        {
-            agents::get_definition(kind);
-        }
-        catch (std::runtime_error const&)
-        {
-            return true;
-        }
-        return false;
+        HPX_TEST_THROW(agents::get_definition(kind), std::runtime_error);
     }
 
     void test_versions()
@@ -108,13 +93,26 @@ namespace {
             HPX_TEST(&agents::get_definition(d->kind()) == d);
 
             // neither an older nor a newer version is continued
-            HPX_TEST(is_refused({d->name, d->version - 1}));
-            HPX_TEST(is_refused({d->name, d->version + 1}));
+            test_refused({d->name, d->version - 1});
+            test_refused({d->name, d->version + 1});
         }
-        HPX_TEST(is_refused({"no_such_agent", 1}));
+        test_refused({"no_such_agent", 1});
 
         // a conversation without a kind
-        HPX_TEST(is_refused(agents::conversation{}.kind));
+        test_refused(agents::conversation{}.kind);
+    }
+
+    // The conversation after it was sent to another locality
+    agents::conversation sent(agents::conversation const& c)
+    {
+        std::vector<char> buffer;
+        hpx::serialization::output_archive out(buffer);
+        out << c;
+
+        agents::conversation r;
+        hpx::serialization::input_archive in(buffer);
+        in >> r;
+        return r;
     }
 
     // The kind stays with an agent that moves or is parked
@@ -125,14 +123,7 @@ namespace {
         c.question = "How warm is it?";
         c.steps.push_back({{"answer", {42}}, 42, {}, 3});
 
-        std::vector<char> buffer;
-        hpx::serialization::output_archive out(buffer);
-        out << c;
-
-        agents::conversation r;
-        hpx::serialization::input_archive in(buffer);
-        in >> r;
-
+        agents::conversation const r = sent(c);
         HPX_TEST_EQ(r.kind.name, std::string("rod"));
         HPX_TEST_EQ(r.kind.version, 7u);
         HPX_TEST_EQ(r.question, c.question);
@@ -197,14 +188,8 @@ namespace {
                 .error.empty());
 
         // the texts are sent with an agent
-        agents::conversation const sent{d.kind(), "", {s}};
-        std::vector<char> buffer;
-        hpx::serialization::output_archive out(buffer);
-        out << sent;
-
-        agents::conversation received;
-        hpx::serialization::input_archive in(buffer);
-        in >> received;
+        agents::conversation const received =
+            sent(agents::conversation{d.kind(), "", {s}});
         HPX_TEST(received.steps.at(0).call.texts == s.call.texts);
     }
 

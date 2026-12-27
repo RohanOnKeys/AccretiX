@@ -27,11 +27,11 @@ What each stage needs, and where to start, is in [PLAN.md](PLAN.md): a stage num
 
 ## How it works
 
-The **hub** runs on the first locality, the host (with `--hub-locality`, on a locality of its own, together with the model). It reads the questions, creates an agent for each (at most `--agents` at a time), and places the agents on the other localities in turn. It keeps a copy of each agent's conversation, so that it can create a lost agent again. With `--hub-locality` and `--state-locality`, it also writes each conversation after every step to the conversation store on the state locality, a locality of its own on the host; a hub that replaces a lost one continues the open questions from there.
+The **hub** runs on the first locality, the host (with `--hub-locality`, on a locality of its own). It reads the questions, creates an agent for each (at most `--agents` at a time), and places the agents on the other localities in turn. It keeps a copy of each agent's conversation, so that it can create a lost agent again. With `--hub-locality` and `--state-locality`, it also writes each conversation after every step to the conversation store on the state locality, a locality of its own on the host; a hub that replaces a lost one continues the open questions from there.
 
 An **agent** is an HPX component that can migrate. Its whole state is its conversation: the question and the steps so far. One step asks the model for the next call of a tool, runs the tool, and adds the result. An agent ends when it calls `answer`.
 
-The **model** is a component on the host that all agents share. It is a scripted replacement, or a language model in the HPX engine of llama.cpp: one HPX task that decodes the requests of all agents together, `--places` at a time. An agent waits for its reply on a future, without using a core.
+The **model** is a component that all agents share. It lives next to the hub, or with `--model-locality` on a locality of its own. It is a scripted replacement, or a language model in the HPX engine of llama.cpp: one HPX task that decodes the requests of all agents together, `--places` at a time. An agent waits for its reply on a future, without using a core.
 
 The **tools** simulate the rod again whenever they need its temperatures, so that an agent can continue on any locality:
 
@@ -58,7 +58,7 @@ On a node with 48 cores (Rostam at LSU), one locality, 16 agents, one run each (
 - **`find_step` makes the *when* questions possible.** Without it, a small model has to search for the step by reading values, and got none of them right.
 - **The models write a difference as arithmetic in an argument**, `{"value": 64.47 - 35.52}`, which isn't JSON. The demonstrator evaluates a number with one operator. With the grammar of the chat template the models can't write that, and their first number becomes the answer; so the grammar is off by default.
 - Qwen3-1.7B mostly subtracts the wrong values.
-- **Small models often leave out the `<tool_call>` tags** of their template, `{"name": "answer", "arguments": {"value": 10}}`, or write only the arguments, `{"value": 152}`, or `{"answer": 77.15}`. The demonstrator takes these as calls ([`src/model/reply_parsing.hpp`](src/model/reply_parsing.hpp)); before, the models repeated them until the agent's steps ran out. With sessions, which keep the replies as the model wrote them, that took Qwen3-1.7B (Q8_0) from 13 to 22 of 30, and Qwen3-0.6B (F16) from 0 to 10 (2026-12-26).
+- **Small models often leave out the `<tool_call>` tags** of their template, `{"name": "answer", "arguments": {"value": 10}}`, or write only the arguments, `{"value": 152}`, or `{"answer": 77.15}`. The demonstrator takes these as calls ([`src/model/reply_parsing.hpp`](src/model/reply_parsing.hpp)); otherwise the models repeat them until the agent's steps run out. With sessions, which keep the replies as the model wrote them, this took Qwen3-1.7B (Q8_0) from 13 to 22 of 30, and Qwen3-0.6B (F16) from 0 to 10 (2026-12-26).
 - With the agents on a second locality, parked after each step, the language model on the host answered 6 of 6 sampled questions right.
 
 With the plate's tools (on a node with 40 threads for the model, 16 agents, 8 places, one run each, 2026-12-21), Qwen3-4B answers the 24 questions of [`questions/plate.txt`](questions/plate.txt) right in 394 s, Qwen3-1.7B 21 of 24. With `--kind=auto`, Qwen3-4B sends none of the 24 questions of [`questions/mixed.txt`](questions/mixed.txt) to the wrong kind of agent.
@@ -69,7 +69,7 @@ The answers of the scripted replacement are the same in every run, also with age
 
 Running agents on localities that come and go, parking and moving them, and putting llama.cpp and the card's nodes under HPX found problems in HPX, from the component storage to supervision, the parcelports and the scheduler. The fixes went to HPX as pull requests of their own, with tests. [PLAN.md, section 6](PLAN.md#6-hpx-pull-requests-that-accretix-needs-or-uses) lists all of them: the [open ones](PLAN.md#61-open) with the follow-up issues, and the [merged ones](PLAN.md#62-merged), grouped by area.
 
-One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:bind=none` still bound the worker threads, and threads started from them, like llama.cpp's, inherited that and shared one core. The engine therefore gave llama.cpp's compute threads a CPU mask of their own: the processing units that HPX's worker threads aren't bound to. Now they are HPX threads instead (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents. Six questions with Qwen3-4B take 85 to 90 s instead of 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool: 226 and 44.3 tokens/s against OpenMP's 228 and 43.4 (Qwen3-4B on 40 cores).
+One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:bind=none` still bound the worker threads, and threads started from them, like llama.cpp's, inherited that and shared one core. llama.cpp's compute threads are HPX threads (`GGML_HPX`, [llama.cpp#1](https://github.com/TheHPXProject/llama.cpp/pull/1)), which share the cores with the agents: six questions with Qwen3-4B take 85 to 90 s, with threads of llama.cpp's own on other cores 173 to 197 s. Alone, they are as fast as OpenMP's threads, and faster than ggml's own pool: 226 and 44.3 tokens/s against OpenMP's 228 and 43.4 (Qwen3-4B on 40 cores).
 
 ## The parts
 
@@ -93,12 +93,14 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/agent.cpp`](src/agents/agent.cpp) | an agent: a component that can migrate. One step asks the model, runs the tool, and remembers where it ran |
 | [`src/agents/hub.cpp`](src/agents/hub.cpp) | creates the agents, places them on the other localities, and can move, park or lose them for tests |
 | [`src/agents/localities.cpp`](src/agents/localities.cpp) | starts localities while the program runs, adds them to HPX's supervision, notices when they are gone, lets them leave, and can kill them for tests |
-| [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right, every kind the model chose is right, and what the tests ask for happened (`--expect-tensix`, a replaced hub) |
+| [`src/agents/state_locality.cpp`](src/agents/state_locality.cpp), [`src/agents/conversation_store.cpp`](src/agents/conversation_store.cpp) | the state locality, which keeps the stores away from locality 0, and the store of the conversations there, from which a new hub continues |
+| [`src/agents/questions.cpp`](src/agents/questions.cpp) | reads a file with questions and their right answers |
+| [`src/main.cpp`](src/main.cpp) | reads the questions, prints the answers, and returns 0 only if all are right (unless `--require-right=0`), every kind the model chose is right, no agent is left over, and what the tests ask for happened (`--expect-tensix`, a killed hub, model or state locality replaced, questions continued from the conversation store) |
 | [`questions/heat.txt`](questions/heat.txt) | 30 questions with their right answers |
 | [`questions/plate.txt`](questions/plate.txt) | 24 questions about the plate |
 | [`questions/mixed.txt`](questions/mixed.txt) | 24 questions about both, each with the right kind of agent |
 | [`questions/both.txt`](questions/both.txt) | 12 questions for the coordinator |
-| [`tests/CMakeLists.txt`](tests/CMakeLists.txt) | the runs of the demonstrator as tests |
+| [`tests/CMakeLists.txt`](tests/CMakeLists.txt) | the tests: the runs of the demonstrator, and the parts alone |
 | [`docs/`](docs) | designs and measurements: [the KV store](docs/kv-store.md), [the model's sessions](docs/model-sessions.md), [the rod on Tensix cores](docs/tensix-rod.md) |
 
 ## Building
@@ -165,9 +167,24 @@ The build fails if the program wasn't compiled from the same sources (its digest
 
 ### Tests
 
-The tests run the demonstrator with `hpxrun.py` of the HPX it was built with, on 1, 2 and 4 localities, with agents that are moved, parked and lost, and on localities that the program starts itself, which leave, are killed, and are replaced, and with the hub on a locality of its own that is killed and replaced (`demo.hub_locality_killed`), also with the conversation store on the state locality, which is killed as well (`demo.hub_locality_killed_stored`, `demo.state_locality_killed`, `demo.state_and_hub_killed`). Each passes only if all answers are right. Besides these runs (`demo.*`), `definitions`, `agent_base`, `agent_base_moved`, `hub`, `hub_moved` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)) test the parts alone; the runs include the plate (`demo.plate`, `demo.plate_move_park_lose`), the routing of [`questions/mixed.txt`](questions/mixed.txt) (`demo.routing*`) and the coordinator (`demo.coordinator*`). The tests run one at a time (`RUN_SERIAL`), as their localities use fixed TCP ports. With `ACCRETIX_WITH_LLAMA`, `session_parts_store`, `kv_store` and `kv_store_moved` test the KV store with synthetic parts, also moved to another locality and back. With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well, the `demo.model.*` tests run the program with that language model, three questions each, one after the other, and check the KV store on locality 0 and on a state locality that is killed; a small model answers wrongly at times, so they don't require right answers. The CI takes Qwen3-0.6B (Q8_0, 610 MiB) from Hugging Face. `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
+The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
 
-The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the demonstrator and runs its tests in the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, and builds it once more with the language model and runs the tests again, with those of the KV store. That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed. A second job builds with `ACCRETIX_WITH_TENSIX=ON` in `ghcr.io/thehpxproject/hpx-tensix` and runs all tests, and fails if fewer than 21 tests with Tensix cores exist. [`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers.
+- **Runs of the demonstrator** (`demo.*`), with `hpxrun.py` of the HPX it was built with. Each passes only if all answers are right, and if a hub, model or state locality that it kills was replaced; `demo.print_steps` checks the printed steps instead, and `demo.model.*` below needs no right answers. They run one at a time, as their localities use fixed TCP ports.
+  - 1, 2 and 4 localities, with agents that are moved, parked and lost;
+  - localities that the program starts itself, which leave, are killed and are replaced;
+  - the hub, the model and the stores each on a locality of its own that is killed and replaced (`demo.hub_locality*`, `demo.model_locality*`, `demo.state_*`);
+  - the plate (`demo.plate*`), the routing of [`questions/mixed.txt`](questions/mixed.txt) (`demo.routing*`) and the coordinator (`demo.coordinator*`).
+- **The parts alone:** `definitions`, `rod_script`, `agent_base`, `hub` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)); `agent_base_moved` moves an agent to another locality, and `hub_moved` runs agents of the hub on another locality and asks the hub from there.
+- **With `ACCRETIX_WITH_LLAMA`:** `untagged_call` and `reply_scanner` for reading the model's replies, and `session_parts_store`, `kv_store` and `kv_store_moved` for the KV store, with synthetic parts.
+- **With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well:** `demo.model.*` runs the program with that language model, three questions one after the other, with the KV store on locality 0 and on a state locality that is killed. A small model answers wrongly at times, so these tests don't require right answers.
+- **With `ACCRETIX_WITH_TENSIX` and ttsim:** `demo.tensix.*` and `tensix.*`, see [With Tensix cores](#with-tensix-cores).
+
+The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) has two jobs, and each build fails if it has fewer tests than expected:
+
+- In the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, it builds the demonstrator without and with the language model and runs the tests of both, with Qwen3-0.6B (Q8_0, 610 MiB) from Hugging Face as the test model. That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed.
+- In `ghcr.io/thehpxproject/hpx-tensix`, it builds with `ACCRETIX_WITH_TENSIX=ON` and runs all tests.
+
+[`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` and `tests/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers.
 
 ## Running
 
@@ -176,6 +193,8 @@ Start it with HPX's `hpxrun.py`, for instance on four localities:
 ```bash
 hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 ```
+
+An option that is on or off is given as `--name`, `--name=1` or `--name=0`. If an option is given without another one of these that it needs, the program says so and ends before it starts anything. It doesn't check HPX's own option `--hpx:expect-connecting-localities`: without it, no started locality can connect, and the start fails after `--start-timeout`.
 
 | option | default | meaning |
 |---|---|---|
@@ -186,13 +205,11 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--think-us` | 1000 | how long the scripted model thinks per request |
 | `--model-file` | | a language model (GGUF) instead of the scripted one, needs `ACCRETIX_WITH_LLAMA` |
 | `--model-threads` | 8 | llama.cpp's compute threads, which are HPX threads |
-| `--model-grammar` | 0 | let the replies follow the grammar of the chat template, which allows only valid calls; the models then can't write arithmetic into an argument, which they prefer for differences |
-| `--model-sessions` | 1 | keep the cache of each agent's conversation in the engine between its steps |
+| `--model-grammar` | off | let the replies follow the grammar of the chat template, which allows only valid calls; the models then can't write arithmetic into an argument, which they prefer for differences |
+| `--model-sessions` | on | keep the cache of each agent's conversation in the engine between its steps |
 | `--model-kept` | -1 | with sessions, the conversations whose caches are kept beyond `--places`, each in a sequence of the engine that doesn't decode; -1: `--agents` minus `--places` |
-| `--model-kv-store` | 0 | send a part of each conversation's cache to the KV store after each step; a model created again imports the conversations from it; needs `--model-file` and `--model-sessions` |
-| `--state-locality` | off | the stores live on a locality of their own on the host, the state locality, which the host starts, and replaces with new, empty stores on a new locality if it is lost: the KV store, and with `--hub-locality` the conversation store, from which a new hub continues the questions of a lost one; needs `--model-kv-store` or `--hub-locality`, and `--hpx:expect-connecting-localities` |
-| `--kill-state-after` | 0 | with `--state-locality`, and `--model-locality` or `--hub-locality`: kill the state locality once so many questions have an answer, to test that the model and the hub go on with new stores |
-| `--model-kv-unified` | 0 | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
+| `--model-kv-store` | off | send a part of each conversation's cache to the KV store after each step; a model created again imports the conversations from it; needs `--model-file` and `--model-sessions` |
+| `--model-kv-unified` | off | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
 | `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |
 | `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the previous request of its conversation, and how the engine admitted it |
 | `--print-steps` | off | print every call of a tool of each conversation after its answer, with its arguments and result (or error) in full precision, to compare two runs call by call |
@@ -218,16 +235,18 @@ hpxrun.py build/bin/accretix -l 1 -t 4 -p tcp -- --hpx:expect-connecting-localit
 | `--locality-threads` | 4 | threads of each started locality |
 | `--start-timeout` | 60 | seconds a locality may take to connect and join |
 | `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for so long is suspected, and fenced about two timeouts after its last heartbeat; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
-| `--kill-every` | 0 | kill a started locality after this many steps of all agents together |
-| `--leave-every` | 0 | let a started locality leave after this many steps of all agents together |
-| `--replace-gone` | off | start a new locality for each started one that is gone |
+| `--kill-every` | 0 | kill a started locality after this many steps of all agents together; needs `--start-localities` |
+| `--leave-every` | 0 | let a started locality leave after this many steps of all agents together; needs `--start-localities` |
+| `--replace-gone` | off | start a new locality for each started one that is gone; needs `--start-localities` |
 | `--step-timeout` | 600 | seconds the hub waits for one step of an agent before it gives the agent up |
 | `--max-steps` | 30 | steps of an agent before it gives up its question |
-| `--require-right` | 1 | 0: the exit code doesn't depend on the answers, for the tests with a small language model, which check the rest |
-| `--hub-locality` | off | the model and the hub live on a locality of their own, which the host starts, and starts again if it is lost; needs `--hpx:expect-connecting-localities` |
+| `--require-right` | on | off: the exit code doesn't depend on the answers, for the tests with a small language model, which check the rest |
+| `--hub-locality` | off | the hub, and the model unless `--model-locality`, live on a locality of their own, which the host starts, and starts again if it is lost; needs `--hpx:expect-connecting-localities` |
 | `--kill-hub-after` | 0 | with `--hub-locality`: kill its locality once so many questions have an answer, to test that a new hub answers the others |
 | `--model-locality` | off | the model lives on a locality of its own, which the host starts, and replaces with a new model on a new locality if it is lost; with `--hub-locality` every hub uses it; needs `--hpx:expect-connecting-localities` |
 | `--kill-model-after` | 0 | with `--model-locality`: kill its locality once so many questions have an answer, to test that a new model answers the others |
+| `--state-locality` | off | the stores live on a locality of their own on the host, the state locality, which the host starts, and replaces with new, empty stores on a new locality if it is lost: the KV store, and with `--hub-locality` the conversation store, from which a new hub continues the questions of a lost one; needs `--model-kv-store` or `--hub-locality`, and `--hpx:expect-connecting-localities` |
+| `--kill-state-after` | 0 | with `--state-locality`, and `--model-locality` or `--hub-locality`: kill the state locality once so many questions have an answer, to test that the model and the hub go on with new stores |
 
 Every agent is created on the locality it is placed on, with its name managed on the host (locality 0), which holds the only reference to it; it migrates between localities from there, also to and from started localities. If the destination of a migration is lost, the agent stays where it was; if the locality an agent lives on is lost, the hub's call fails, and a new agent continues from the agent's last step. A locality that supervision suspects of being lost takes no new agents. A locality that leaves takes no new agents. Its agents move to another locality after their current step; once none is left, the locality is asked to leave. A started locality ends by itself with exit code 69 once its supervision finds the program on the host gone, and with exit code 1 if it hasn't managed to leave 5 s after the hub asked it to: now and then, HPX's `disconnect` doesn't return. HPX's option `hpx.enable_fault_tolerance` must stay off: with it, messages to a locality that can't be reached stay queued for good, and supervision doesn't notice that it is gone.
 

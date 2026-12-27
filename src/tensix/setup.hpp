@@ -39,6 +39,10 @@ namespace agents::tensix {
     // Whether every call should run on the Tensix side (--tensix=...,always)
     bool force_tensix();
 
+    // Sets that without the option, for tests that have no --tensix. Not while
+    // kernels run.
+    void set_force_tensix(bool on);
+
     // The options that start_locality reads, as given, to pass them on to the
     // localities that the host starts
     std::vector<std::string> options_to_pass_on(

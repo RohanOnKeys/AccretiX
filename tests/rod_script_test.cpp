@@ -9,8 +9,6 @@
 // with other words between the step and the points. The script reads the two
 // temperatures and answers with their difference.
 
-#include <hpx/hpx.hpp>
-#include <hpx/hpx_main.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "agents/conversation.hpp"
