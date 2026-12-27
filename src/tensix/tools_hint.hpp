@@ -5,9 +5,9 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // Where the kernels of the agents' tools run, and how a step records it. The
-// rod's kernels (kernel_runner, tools/tools.cpp) and the plate's simulations
-// (agents/plate.cpp) run in different ways, one call or a whole simulation,
-// but choose the side by the same rule and record it the same way. Only with
+// rod's kernels and the plate's simulations run in different ways, one call or
+// a whole simulation (see kernel_runner, tools/tools.cpp), but choose the side
+// by the same rule and record it the same way. Only built with the option
 // ACCRETIX_WITH_TENSIX.
 
 #pragma once
@@ -21,19 +21,15 @@
 
 namespace agents::tensix {
 
-    // Where a kernel of the tools runs: always on the Tensix side if the
-    // options ask for it (--tensix=...,always, see force_tensix()), otherwise
-    // on the side measured_hint chooses
+    // Always the Tensix side if the options ask for it (--tensix=...,always),
+    // otherwise the side measured_hint chooses
     struct tools_hint
     {
-        bool force = false;    // force_tensix(), when the hint is made
-        measured_hint measured;
-
         choice operator()(kernel_statistics::times const& t) const
         {
-            if (force)
+            if (force_tensix())
                 return {side::tensix, reason::forced};
-            return measured(t);
+            return measured_hint()(t);
         }
     };
 

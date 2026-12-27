@@ -8,7 +8,6 @@
 
 #include "tensix/kernel_statistics.hpp"
 
-#include <array>
 #include <cstddef>
 #include <mutex>
 
@@ -26,13 +25,17 @@ namespace agents::tensix {
         return it == times_.end() ? times{} : it->second;
     }
 
-    void kernel_statistics::add_time(
-        kernel_key const& k, side const s, double const seconds)
+    void kernel_statistics::record(
+        kernel_key const& k, choice const& c, double const seconds)
     {
-        std::lock_guard<hpx::spinlock> l(mtx_);
-        times& t = times_[k];
-        auto const i = static_cast<std::size_t>(s);
+        auto const i = static_cast<std::size_t>(c.where);
 
+        std::lock_guard<hpx::spinlock> l(mtx_);
+        ++counts_[i][static_cast<std::size_t>(c.why)];
+        if (c.why == reason::failed)
+            return;
+
+        times& t = times_[k];
         ++t.calls[i];
         ++t.all;
         double const w = t.calls[i] <= plain_mean_calls ?
@@ -41,14 +44,7 @@ namespace agents::tensix {
         t.mean[i] += w * (seconds - t.mean[i]);
     }
 
-    void kernel_statistics::count(side const s, reason const r)
-    {
-        std::lock_guard<hpx::spinlock> l(mtx_);
-        ++counts_[static_cast<std::size_t>(s)][static_cast<std::size_t>(r)];
-    }
-
-    std::array<std::array<std::size_t, num_reasons>, 2>
-    kernel_statistics::counts() const
+    kernel_statistics::counts_type kernel_statistics::counts() const
     {
         std::lock_guard<hpx::spinlock> l(mtx_);
         return counts_;

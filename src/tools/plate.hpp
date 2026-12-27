@@ -4,9 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The second simulation that the agents explore: a heated square plate. Its four
-// edges keep their temperatures, and the heat spreads between them from step to
-// step.
+// A simulation that the agents explore: a heated square plate. Its four edges
+// keep their temperatures, and the heat spreads between them from step to step.
 //
 // Each step is one hpx::for_each_n over all points. The same code runs on the
 // CPUs and on a Tensix core, only the execution policy and the vector are
@@ -14,8 +13,8 @@
 
 #pragma once
 
-#include <hpx/algorithm.hpp>
-#include <hpx/execution.hpp>
+#include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
 #include "tools/plate_kernel.hpp"
@@ -24,7 +23,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -47,6 +45,13 @@ namespace agents {
         float right;
         float initial;           // of all other points, at step 0
         std::uint32_t points;    // along each edge
+
+        // the place of a point among all points, row by row
+        constexpr std::size_t index(
+            std::uint32_t const row, std::uint32_t const column) const
+        {
+            return std::size_t(row) * points + column;
+        }
     };
 
     namespace detail {
@@ -137,7 +142,7 @@ namespace agents {
                 p, policy, make, [&](std::uint32_t const n, auto const& u) {
                     if (n != step)
                         return false;
-                    result = u[std::size_t(row) * p.points + column];
+                    result = u[p.index(row, column)];
                     return true;
                 });
             return result;
@@ -163,21 +168,12 @@ namespace agents {
         template <typename Policy, typename Make>
         found_step operator()(Policy const& policy, Make const& make) const
         {
-            found_step result{0, 0};
-            bool rising = false;
+            detail::step_finder finder{temperature};
             simulate(
                 p, policy, make, [&](std::uint32_t const n, auto const& u) {
-                    float const value = u[std::size_t(row) * p.points + column];
-                    if (n == 0)
-                        rising = value <= temperature;
-                    if (rising ? value >= temperature : value <= temperature)
-                    {
-                        result = {n, 1};
-                        return true;
-                    }
-                    return false;
+                    return finder(n, u[p.index(row, column)]);
                 });
-            return result;
+            return finder.result;
         }
 
         // at most: it isn't known before when the point reaches it

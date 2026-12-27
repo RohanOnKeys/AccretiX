@@ -4,28 +4,31 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// What all agents have in common, whatever they do: their state can be saved,
-// so that they can be created again, and they can be stopped. Whoever watches
-// over agents needs to know only this class, not the kinds of agents.
-//
-// This is the common part of agents that ask the model (see agent.hpp), and of
-// those that offer a service to others.
+// What agents have in common, whatever they do: their state can be saved, so
+// that they can be created again, and they can be stopped. Neither needs to
+// know the kind of the agent. The agents that ask the model (agent.hpp) derive
+// from this class.
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include "agents/buffer.hpp"
 #include "agents/conversation.hpp"
 
 #include <utility>
-#include <vector>
 
 namespace agents {
 
-    // The state of an agent of any kind, for instance for a file. A later
-    // program may read it, so it has the version of the agent: only an agent
-    // of the same kind and version can be created from it.
+    // The state of an agent of any kind. It has the version of the agent, too:
+    // only an agent of the same kind and version can be created from it.
     struct saved_state
     {
         agent_kind kind;
@@ -37,7 +40,7 @@ namespace agents {
     };
 
     // Turns the state of an agent into bytes, and back. The state must not
-    // refer to components: they are gone when it is read by a later program.
+    // refer to components: they may be gone when it is read.
     template <typename State>
     saved_state to_saved_state(agent_kind kind, State const& state)
     {

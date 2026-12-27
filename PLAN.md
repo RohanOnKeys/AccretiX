@@ -130,7 +130,6 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 - The hub's role name `/0/accretix/hub`.
 - Stable handles for rebuilt agents (proposed: AGAS names `/0/agents/<n>`).
 - With started localities, the hub places agents only on them (`next_place` in [`hub.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/hub.cpp)); localities of `-l 4` then get no agents.
-- `restore_agent` (used only in tests) still creates an agent with `named_target(find_here())`, against the rule of section 2.
 - A strict mode for leaving (`--strict-leave`, with an exit code of its own), so the 5 s guard on a locality's leave can't hide a hang.
 
 **Where to start:** [`src/agents/hub.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/hub.cpp) and [`agent.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/agent.cpp), and the tests [`hub_test.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/tests/hub_test.cpp) and [`coordinator_test.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/tests/coordinator_test.cpp). The scripted model (`--think-us`) makes every run deterministic and needs no GPU or model file.

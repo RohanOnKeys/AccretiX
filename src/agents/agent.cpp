@@ -4,7 +4,16 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/distribution_policies.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/synchronization.hpp>
+#include <hpx/supervision_dispatch.hpp>
 
 #include "agents/agent.hpp"
 
@@ -12,8 +21,11 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 
+#include <cstdint>
 #include <exception>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <utility>
 
 // agent_base is abstract, so it has actions, but there is no factory for it
@@ -40,7 +52,8 @@ namespace agents {
         {
             return [h = hub(id), owner](
                        std::string const& question, agent_kind const& kind) {
-                question_key key{owner, kind.name + ": " + question};
+                question_key key{
+                    owner, hpx::util::format("{}: {}", kind.name, question)};
                 return h.ask(question, kind, std::move(key))
                     .then(hpx::launch::sync,
                         [](hpx::future<outcome>&& f) -> std::optional<double> {
@@ -116,8 +129,8 @@ namespace agents {
             // before reading the data: another version may have another form
             agent_factory_base const& factory = get_agent_factory(s.kind);
 
-            // here, and named here
-            return factory.create(hpx::named_target(hpx::find_here()),
+            return factory.create(
+                hpx::named_target(hpx::find_here(), hpx::find_root_locality()),
                 from_saved_state<conversation>(s), model, hub);
         }
         catch (...)

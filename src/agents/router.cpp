@@ -4,6 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/functional.hpp>
+
 #include "agents/router.hpp"
 
 #include "agents/services.hpp"
@@ -29,7 +32,7 @@ namespace agents {
                 std::vector<std::string> result;
                 std::transform(all.begin(), all.end(),
                     std::back_inserter(result), [](definition const* d) {
-                        return "ask_" + std::string(d->name) + "_agent";
+                        return hpx::util::format("ask_{}_agent", d->name);
                     });
                 return result;
             }();
@@ -53,13 +56,16 @@ namespace agents {
 
     definition const& router_definition()
     {
-        static definition const router = {router_name, 1,
-            "Decides which agent a question is for.",
-
-            "Each question is answered by one of several agents. Don't answer "
-            "it yourself. Call the tool of the agent that can answer it.",
-
-            make_tools()};
+        static definition const router = {
+            .name = router_name,
+            .version = 1,
+            .description = "Decides which agent a question is for.",
+            .instructions =
+                "Each question is answered by one of several agents. Don't "
+                "answer it yourself. Call the tool of the agent that can "
+                "answer it.",
+            .tools = make_tools(),
+        };
         return router;
     }
 

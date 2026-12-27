@@ -22,14 +22,15 @@
 
 #pragma once
 
-#include <hpx/execution.hpp>
-#include <hpx/future.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/async_tensix.hpp>
+#include <hpx/modules/executors.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/timing.hpp>
 
 #include "tensix/kernel_statistics.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -38,12 +39,6 @@
 #include <utility>
 
 namespace agents::tensix {
-
-    struct choice
-    {
-        side where;
-        reason why;
-    };
 
     // The result of a call, and where it ran and why, for those who count
     // the calls themselves (see choosing_executor::async_run)
@@ -91,15 +86,10 @@ namespace agents::tensix {
         template <typename F>
         auto run_on_cpus(F const& f, kernel_key const& key, reason const why)
         {
-            auto const start = std::chrono::steady_clock::now();
-
-            // A call after a failure isn't measured: it would count the time
-            // of the failure for the CPUs
+            hpx::chrono::high_resolution_timer const timer;
             auto const done = [&] {
-                kernel_statistics& stats = this_locality_statistics();
-                if (why != reason::failed)
-                    stats.add_time(key, side::cpus, seconds_since(start));
-                stats.count(side::cpus, why);
+                this_locality_statistics().record(
+                    key, {side::cpus, why}, timer.elapsed());
             };
 
             if constexpr (std::is_void_v<decltype(f())>)
@@ -193,14 +183,6 @@ namespace agents::tensix {
             return async_execute(f).get();
         }
 
-        // The cores failed: calls of this executor and its copies run on the
-        // CPUs from now on, and the pool doesn't hand out the cores again once
-        // all copies are gone
-        void retire() const
-        {
-            state_->retire();
-        }
-
         friend bool operator==(
             choosing_executor const& lhs, choosing_executor const& rhs) noexcept
         {
@@ -229,21 +211,19 @@ namespace agents::tensix {
                 });
             }
 
-            auto const start = std::chrono::steady_clock::now();
+            hpx::chrono::high_resolution_timer const timer;
             hpx::future<result_type> r = state_->tensix->async_execute(f);
 
             // The state is shared with the copies of the executor: retiring
             // the cores takes them from all copies
             return r.then(hpx::launch::sync,
-                [s = state_, f, key, why = c.why, start, report](
+                [s = state_, f, key, c, timer, report](
                     hpx::future<result_type>&& r) -> result_type {
                     if (!r.has_exception())
                     {
-                        kernel_statistics& stats = this_locality_statistics();
-                        stats.add_time(
-                            key, side::tensix, detail::seconds_since(start));
-                        stats.count(side::tensix, why);
-                        report(choice{side::tensix, why});
+                        this_locality_statistics().record(
+                            key, c, timer.elapsed());
+                        report(c);
                         return r.get();
                     }
 
@@ -263,6 +243,9 @@ namespace agents::tensix {
             std::optional<hpx::tensix::experimental::tensix_executor> tensix;
             std::atomic<bool> retired{false};
 
+            // The cores failed: calls of the executor and its copies run on
+            // the CPUs from now on, and the pool doesn't hand out the cores
+            // again once all copies are gone
             void retire()
             {
                 // once, whichever call fails first
