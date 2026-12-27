@@ -88,8 +88,8 @@ namespace agents {
         std::chrono::seconds leave_timeout{10};
 
         // Supervision's failure-detection timeout: a locality without a sign
-        // of life for so long is suspected, and fenced about two timeouts
-        // after its last heartbeat. Zero: HPX's, from
+        // of life for half of it is suspected of being lost, and fenced about
+        // two timeouts after its last heartbeat. Zero: HPX's, from
         // hpx.supervision.failure_detection_timeout or its default of 60 s.
         // The started localities need the same value, see
         // run_started_locality().

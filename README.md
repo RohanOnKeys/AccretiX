@@ -243,7 +243,7 @@ The program sets HPX's `--hpx:expect-connecting-localities` itself, so it doesn'
 | `--remote-program` | this program | the path of the program on those hosts |
 | `--locality-threads` | 4 | threads of each started locality |
 | `--start-timeout` | 60 | seconds a locality may take to connect and join |
-| `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for so long is suspected, and fenced about two timeouts after its last heartbeat; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
+| `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for half of it is suspected of being lost, and fenced about two timeouts after its last heartbeat; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
 | `--kill-every` | 0 | kill a started locality after this many steps of all agents together; needs `--start-localities` |
 | `--leave-every` | 0 | let a started locality leave after this many steps of all agents together; needs `--start-localities` |
 | `--replace-gone` | off | start a new locality for each started one that is gone; needs `--start-localities` |
@@ -380,7 +380,7 @@ What is needed besides this repository, with the versions this branch is built a
 
 | what | version | for |
 |---|---|---|
-| HPX | master at [`aed2b43571`](https://github.com/TheHPXProject/hpx/commit/aed2b43571) or later ([hpx#8896](https://github.com/TheHPXProject/hpx/pull/8896), `hpx::get_plugin_factory`; [hpx#8904](https://github.com/TheHPXProject/hpx/pull/8904), `hpx::util::default_init_allocator` for `agents::buffer`) | everything |
+| HPX | master at [`9a5c1d5d2c`](https://github.com/TheHPXProject/hpx/commit/9a5c1d5d2c) or later ([hpx#8896](https://github.com/TheHPXProject/hpx/pull/8896), `hpx::get_plugin_factory`; [hpx#8904](https://github.com/TheHPXProject/hpx/pull/8904), `hpx::util::default_init_allocator` for `agents::buffer`; [hpx#8982](https://github.com/TheHPXProject/hpx/pull/8982), supervision suspects a silent locality after half the detection time) | everything |
 | HPX options | `HPX_WITH_DISTRIBUTED_RUNTIME`, `HPX_WITH_NETWORKING`, `HPX_WITH_PARCELPORT_TCP`, `HPX_WITH_SUPERVISION`, `HPX_WITH_FAULT_TOLERANCE`, `HPX_WITH_FORCE_DISCONNECT` on (the last two are on by default with `HPX_WITH_SUPERVISION`; the run-time option `hpx.enable_fault_tolerance` is a different thing and must stay off, see [Localities that come and go](#localities-that-come-and-go)); `HPX_WITH_VERIFY_LOCKS_BACKTRACE` off (it makes connecting localities very slow) | localities that come and go |
 | GCC | 14.2, on the host and for the nodes (the compiler of the card's Debian 13) | |
 | Boost, hwloc | 1.87.0, 2.12.0 | HPX |

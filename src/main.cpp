@@ -630,6 +630,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         kept_apart.emplace(make_model, started);
         std::printf(
             "started the model's locality in %.3f s\n", timer.elapsed());
+        std::fflush(stdout);    // the questions may take a long time
     }
 
 #if defined(ACCRETIX_HAVE_MCP)

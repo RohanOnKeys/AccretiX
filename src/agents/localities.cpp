@@ -243,17 +243,21 @@ namespace agents {
             std::atomic<bool> cleaning{false};
 
             // Records whether the locality is suspected, and wakes up those
-            // waiting in wait_for_fate(). Doesn't block for long, so
-            // supervision's observer may call it.
-            void suspect(bool const value)
+            // waiting in wait_for_fate(). Returns whether it has recovered
+            // from a suspicion. Doesn't block for long, so supervision's
+            // observer may call it.
+            bool suspect(bool const value)
             {
+                bool recovered = false;
                 {
                     std::lock_guard<hpx::spinlock> l(suspicion_mtx);
-                    if (suspected && !value)
+                    recovered = suspected && !value;
+                    if (recovered)
                         ++recoveries;
                     suspected = value;
                 }
                 suspicion_cv.notify_all();
+                return recovered;
             }
 
             bool is_suspected()
@@ -702,9 +706,15 @@ namespace agents {
                 }
                 if (!hpx::supervision::is_terminal(n.event))
                 {
-                    if (n.event == hpx::supervision::event::running)
-                        gone->suspect(false);    // it has recovered
-                    return true;                 // keep watching
+                    if (n.event == hpx::supervision::event::running &&
+                        gone->suspect(false))
+                    {
+                        std::fprintf(stderr,
+                            "locality %u was suspected of being lost, but goes "
+                            "on\n",
+                            hpx::naming::get_locality_id_from_id(id));
+                    }
+                    return true;    // keep watching
                 }
 
                 // It has left on purpose: it disconnects, and removes itself
