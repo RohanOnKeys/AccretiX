@@ -67,7 +67,7 @@ namespace agents::detail {
 
     private:
         // the store, this model's owner epoch there, and which store it is
-        // (see kept_kv_store)
+        // (see state_locality)
         struct claimed_store
         {
             kv_store store;

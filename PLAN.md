@@ -49,7 +49,7 @@ The MCP server, the card-to-card link and more cards are planned, not built. The
 | language model | serves all agents in one batch, in the HPX engine of llama.cpp | host today; the card later, with its matrix products on Tensix cores | works on the host; too slow on the X280 cores (0.48 tokens/s) |
 | simulation kernels | the arithmetic of the tools | X280 or Tensix cores, chosen per call | rod and plate work on the host and on simulated Tensix cores; on the card the rod, the plate not yet |
 | session backup (KV store) | keeps a copy of the model's KV cache, so sessions resume without recomputation | host | the store component ([AccretiX#17](https://github.com/TheHPXProject/AccretiX/pull/17)), used by the model behind `--model-kv-store` ([AccretiX#33](https://github.com/TheHPXProject/AccretiX/pull/33)), and as the target of conversations evicted from a shared cache ([AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38)) |
-| conversation store | keeps every conversation on another locality, so work resumes after any failure | host | missing (the hub keeps them today) |
+| conversation store | keeps every conversation on another locality, so work resumes after any failure | host | on the state locality, read by a hub that replaces a lost one ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20)) |
 | MCP server | takes questions from other programs, starts AccretiX instances, replaces a failed one | host, outside AccretiX | missing |
 
 Rules that hold for every component:
@@ -125,7 +125,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 
 - **The hub as an agent** ([step 21a4](https://github.com/TheHPXProject/AccretiX/issues/21)): the hub derives from [`agent_base`](https://github.com/TheHPXProject/AccretiX/blob/6c89d27c0c1a94778d463fafc44aba87b5b7ba5d/src/agents/agent_base.hpp#L110) and can migrate.
 - **Still to try with plugins:** a kind of agent with a component of its own (`ACCRETIX_REGISTER_AGENT_COMPONENT` exists, no kind uses it yet).
-- **Services as classes of their own:** the model and the KV store are components of their own; the conversation store ([step 21a3](https://github.com/TheHPXProject/AccretiX/issues/20)) and an owner of the card are missing.
+- **Services as classes of their own:** the model, the KV store and the conversation store ([step 21a3](https://github.com/TheHPXProject/AccretiX/issues/20)) are components of their own; an owner of the card is missing.
 - A generic coordinator (today it knows rod and plate by name), and a router that chooses between implementations of the same problem.
 - The hub's role name `/0/accretix/hub`.
 - Stable handles for rebuilt agents (proposed: AGAS names `/0/agents/<n>`).
@@ -204,8 +204,13 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
     - With `--hub-locality` every new hub uses the same model, which outlives a lost hub. `--kill-model-after` kills the model's locality for tests (`model_locality_killed`, and `model_locality_hub_killed` for the hub's loss).
     - `heat.txt` with Qwen3-4B, 8192 cells, the model's locality killed after 10 answers (single runs on a cluster node, before the model's `end` called `end_session`): with the store 30 of 30 right in 1181.09 s, 14 conversations imported, none failed; without it 30 of 30 in 540.39 s; not killed 313.14 s. The next model was there 5.56 and 5.37 s after the loss. With the store, 8 agent steps waited the whole step timeout (600 s) before the hub gave them up; without it every lost step ended at once with the locality's loss.
   - Done in AccretiX ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20), first part): the KV store on a locality of its own on the host, the state locality (`--state-locality`), so that a failure in it can't take down locality 0.
-    - Locality 0 starts the state locality (one without agents), creates the store there and watches it (`kept_kv_store`); the watching is shared with the model's locality (`watch_started_locality`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and reads the current store at each send, import and erasure. The engine sends each session from its beginning again with its next part; conversations the new store can't import are prefilled.
-    - `--kill-state-after` kills the state locality for tests, with `--model-locality`. The conversation store follows on the same locality (the second part of #20).
+    - Locality 0 starts the state locality (one without agents), creates the store there and watches it (`state_locality`); the watching is shared with the model's locality (`watch_started_locality`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and reads the current store at each send, import and erasure. The engine sends each session from its beginning again with its next part; conversations the new store can't import are prefilled.
+    - `--kill-state-after` kills the state locality for tests, with `--model-locality` or `--hub-locality`.
+  - Done in AccretiX ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20), second part): the conversation store on the state locality, with `--hub-locality`.
+    - Per numbered question its latest conversation. The hub writes it after every step, one write after the other and without waiting, and erases it once the outcome stands; it claims the store with an owner epoch, so that a lost hub's late writes are refused. A hub that replaces a lost one reads each question before it starts, and continues from the stored step.
+    - The state locality (`state_locality`) keeps both stores. Once it is lost, the hub gets a new, empty conversation store and writes each open question into it with its next step.
+    - Sub-questions of coordinators aren't kept, as the hub numbers them itself, differently on another hub ([AccretiX#37](https://github.com/TheHPXProject/AccretiX/issues/37)).
+    - Tests: the hub's locality killed (`demo.hub_locality_killed_stored`, which fails if the new hub continues no question), the state locality killed (`demo.state_locality_killed`), both (`demo.state_and_hub_killed`).
   - Missing:
     - why steps wait for the step timeout after the model's locality is lost, with the store only; then restores against prefills after the loss, measured again;
     - choosing between importing an evicted conversation and prefilling it again, whichever is faster (decided 2026-12-24); now it is always imported;
@@ -537,7 +542,6 @@ Good first contributions, roughly by size:
 
 - The hang and the delay of `discovery_lost_locality` in HPX's CI (5.2).
 - The MCP server over stdio ([step 21b](https://github.com/TheHPXProject/AccretiX/issues/23), 5.4).
-- The conversation store ([step 21a3](https://github.com/TheHPXProject/AccretiX/issues/20), 5.3).
 - A new kind of agent: the N-body agent, or one for a simulation of your own (5.9).
 - [find](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_find_hpx_find.html), [minmax](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_minmax_hpx_minmax_element.html) and [mismatch](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_mismatch_hpx_mismatch.html) on the Tensix cores through `par_simd.on(tensix_executor)`: the executor recognizing the named chunk functions of [hpx#8886](https://github.com/TheHPXProject/hpx/pull/8886) (5.8).
 - The design note on Qwen3-4B's matrix products ([step 9](https://github.com/TheHPXProject/AccretiX/issues/26), 5.6), which needs knowledge of tt-metal and TT-NN.

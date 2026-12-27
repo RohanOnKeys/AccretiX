@@ -12,9 +12,11 @@
 #include "agents/agent.hpp"
 #include "agents/agent_factory.hpp"
 #include "agents/conversation.hpp"
+#include "agents/conversation_store.hpp"
 #include "agents/definition.hpp"
 #include "agents/futures.hpp"
 #include "agents/router.hpp"
+#include "agents/state_locality.hpp"
 #include "model/model.hpp"
 
 #include <algorithm>
@@ -43,6 +45,8 @@ HPX_REGISTER_ACTION(
     agents::server::hub::finish_action, agents_hub_finish_action)
 HPX_REGISTER_ACTION(
     agents::server::hub::replace_model_action, agents_hub_replace_model_action)
+HPX_REGISTER_ACTION(agents::server::hub::replace_conversation_store_action,
+    agents_hub_replace_conversation_store_action)
 
 namespace agents {
 
@@ -422,6 +426,122 @@ namespace agents {
             }
             return true;
         }
+
+        // Keeps a numbered question in the hub's conversation store: reads it
+        // when the question starts, writes its conversation after each step,
+        // one write after the other without waiting for them, and erases it
+        // once the outcome stands. A write that fails is dropped: the store
+        // was lost, and the next one gets the conversation with the next
+        // step. Does nothing without a store, or for a question the hub
+        // numbered itself (see hub_options::conversations).
+        class kept_conversation
+        {
+        public:
+            kept_conversation(detail::current_conversations& stores,
+                std::uint64_t const number, hub_options const& options)
+              : stores_(stores)
+              , number_(number)
+              , timeout_(options.step_timeout)
+              , generation_(stores.get().generation)
+              , used_(number != 0 && number <= options.numbered &&
+                    static_cast<bool>(stores.get().store))
+            {
+            }
+
+            // The question's conversation as a lost hub left it; one with
+            // number 0 if there is none, or the store can't be read in time,
+            // or is replaced meanwhile
+            conversation read() const
+            {
+                if (!used_)
+                    return {};
+                try
+                {
+                    auto const from = stores_.get();
+                    auto any =
+                        hpx::when_any(from.store.read(number_), from.replaced);
+                    if (any.wait_for(timeout_) == hpx::future_status::timeout)
+                        return {};
+                    auto result = any.get();
+                    if (result.index != 0)
+                        return {};    // replaced, the next store is empty
+                    return hpx::get<0>(result.futures).get();
+                }
+                catch (std::exception const&)
+                {
+                    return {};
+                }
+            }
+
+            void write(conversation const& c)
+            {
+                if (!used_)
+                    return;
+                auto to = current();
+                last_ = after(std::move(last_), [to = std::move(to), c]() {
+                    return to.store.write(c, to.owner);
+                });
+            }
+
+            // Doesn't wait for the erasure: the question has its answer, and
+            // isn't asked again
+            void erase()
+            {
+                if (!used_)
+                    return;
+                auto to = current();
+                [[maybe_unused]] hpx::future<void> erased = after(
+                    std::move(last_), [to = std::move(to), number = number_]() {
+                        return to.store.erase(number, to.owner);
+                    });
+            }
+
+        private:
+            // The store to call next. The calls to a lost one may never
+            // complete (those HPX forwards through locality 0 lose their
+            // errors), so the calls to the next one don't wait for them.
+            detail::current_conversations::in_use current()
+            {
+                auto to = stores_.get();
+                if (to.generation != generation_)
+                {
+                    last_ = {};
+                    generation_ = to.generation;
+                }
+                return to;
+            }
+
+            // Calls send once the previous call is done. The errors of both
+            // are dropped: the next call doesn't look at the result. No thread
+            // waits for a call (one to a lost store may never complete, and a
+            // thread waiting for it would keep HPX from ending).
+            template <typename Send>
+            static hpx::future<void> after(
+                hpx::future<void> previous, Send send)
+            {
+                if (!previous.valid())
+                    previous = hpx::make_ready_future();
+                return previous.then(
+                    [send = std::move(send)](
+                        hpx::future<void>&&) -> hpx::future<void> {
+                        try
+                        {
+                            return send();
+                        }
+                        catch (std::exception const&)
+                        {
+                            return hpx::make_ready_future();
+                        }
+                    });
+            }
+
+            detail::current_conversations& stores_;
+            std::uint64_t const number_;
+            std::chrono::seconds const timeout_;
+            std::uint64_t generation_;    // of the store last_ calls
+            hpx::future<void> last_;
+            bool const used_;
+        };
     }    // namespace
 
     bool is_refused_question(hpx::exception const& e)
@@ -472,10 +592,51 @@ namespace agents {
         changed.notify_all();
     }
 
+    detail::current_conversations::current_conversations()
+    {
+        current.replaced = replacing.get_future().share();
+    }
+
+    detail::current_conversations::current_conversations(
+        hpx::id_type const& store, std::uint64_t const generation)
+      : current_conversations()
+    {
+        if (!store)
+            return;
+        current.store = conversation_store(store);
+        current.owner = current.store.claim().get();
+        current.generation = generation;
+    }
+
+    detail::current_conversations::in_use detail::current_conversations::get()
+        const
+    {
+        std::lock_guard<hpx::mutex> l(mtx);
+        return current;
+    }
+
+    void detail::current_conversations::replace(
+        hpx::id_type const& store, std::uint64_t const generation)
+    {
+        if (generation <= get().generation)
+            return;
+        conversation_store next(store);
+        std::uint64_t const owner = next.claim().get();
+        std::lock_guard<hpx::mutex> l(mtx);
+        if (generation <= current.generation)
+            return;
+        hpx::promise<void> replaced = std::exchange(replacing, {});
+        current = {
+            std::move(next), owner, generation, replacing.get_future().share()};
+        replaced.set_value();
+    }
+
     server::hub::state::state(
         agents::model const& m, hub_options const& options)
       : model(m, options.model_locality)
       , options(options)
+      , conversations(
+            options.conversations.store, options.conversations.generation)
       , storage(hpx::new_<hpx::components::component_storage>(hpx::named_target(
             hpx::find_root_locality(), hpx::find_root_locality())))
       , places(static_cast<std::ptrdiff_t>(options.agents))
@@ -509,6 +670,12 @@ namespace agents {
         state_.model.replace(m, where);
     }
 
+    void server::hub::replace_conversation_store(
+        hpx::id_type store, std::uint64_t const generation)
+    {
+        state_.conversations.replace(store, generation);
+    }
+
     outcome server::hub::answer(std::string const& question,
         agent_kind const& kind, std::uint64_t const number,
         hpx::id_type const& self)
@@ -521,6 +688,18 @@ namespace agents {
         c.kind = kind;
         c.question = question;
         c.number = number;
+
+        // A lost hub worked on this question: go on from its last step.
+        // The store forgets the question once its outcome stands.
+        kept_conversation stored(state_.conversations, number, options);
+        if (conversation last = stored.read(); last.number != 0 &&
+            last.number == number && last.question == question)
+        {
+            c = std::move(last);
+            o.continued = c.steps.size();
+        }
+        auto const forget_at_end =
+            hpx::experimental::scope_exit([&stored]() { stored.erase(); });
 
         if (c.kind.name.empty() && !decide_kind(o, models, options))
             return o;
@@ -577,6 +756,7 @@ namespace agents {
                 }
 
                 c = do_step(p, options);
+                stored.write(c);
                 if (!c.is_done() &&
                     !exercise(p, o, state_.storage, options, state_.shared))
                 {
@@ -1101,7 +1281,7 @@ namespace agents {
         model_maker const& make_model, hub_options const& options,
         std::size_t const kill_after, kept_model* const kept,
         std::size_t const kill_model_after,
-        kill_after_answers const& kill_state)
+        kill_after_answers const& kill_state, state_locality* const state)
     {
         if (!options.started)
         {
@@ -1127,11 +1307,22 @@ namespace agents {
         {
             hpx::id_type const where = options.started.start(false).target;
             ++result.hubs;
+            // the conversation store, in which a new hub finds the questions
+            // of a lost one
+            state_locality::in_use stores;
+            if (state != nullptr)
+            {
+                stores = state->get();
+                numbered.conversations = {
+                    stores.conversations, stores.generation};
+            }
             // the kept model outlives a lost hub
             served_hub const s = create_served_hub(kept != nullptr ?
                     kept->get() :
                     detail::model_in_use{make_model(where), hpx::invalid_id, 0},
                 numbered, where, kept);
+            if (state != nullptr)
+                state->serve(s.h, stores.generation);
 
             // The questions without an answer, and their futures
             std::vector<std::size_t> asked;
@@ -1163,6 +1354,8 @@ namespace agents {
             if (!error)
             {
                 result.requests += finish_hub(s, kept);
+                if (state != nullptr)
+                    state->serve(hub(), 0);
                 break;
             }
 

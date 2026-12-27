@@ -19,6 +19,7 @@
 #include <hpx/modules/serialization.hpp>
 
 #include "agents/conversation.hpp"
+#include "agents/conversation_store.hpp"
 #include "agents/export_definitions.hpp"
 #include "agents/localities.hpp"
 #include "model/model.hpp"
@@ -37,6 +38,8 @@
 #include <vector>
 
 namespace agents {
+
+    class state_locality;    // see state_locality.hpp
 
     // move_every to leave_every and replace_gone are for tests, and show
     // what the design can do.
@@ -79,6 +82,20 @@ namespace agents {
         // model (hub::replace_model).
         hpx::id_type model_locality;
 
+        // The conversation store on the state locality (see state_locality),
+        // with its generation; invalid: none. The hub writes the
+        // conversation of each numbered question there after every step,
+        // and continues a numbered question from there if the store has it
+        // (a lost hub worked on it). Questions the hub numbers itself, those
+        // of coordinators, have other numbers on another hub, so they aren't
+        // kept (#37). One member, as HPX serializes an aggregate of at most
+        // 15.
+        struct stored_conversations
+        {
+            hpx::id_type store;
+            std::uint64_t generation = 0;
+        } conversations;
+
         bool replace_gone = false;    // start a new locality for each one
                                       // that is gone
     };
@@ -92,9 +109,11 @@ namespace agents {
                                    // is no agent
         std::size_t moved = 0;     // how often its agent has moved
         std::size_t parked = 0;    // how often it was in the storage
-        std::size_t restored = 0;    // how often a new agent had to continue
-        std::size_t cleared = 0;     // how often it left a locality that
-                                     // was about to leave
+        std::size_t restored = 0;     // how often a new agent had to continue
+        std::size_t cleared = 0;      // how often it left a locality that
+                                      // was about to leave
+        std::size_t continued = 0;    // the steps taken over from the
+                                      // conversation store
 
         // why the agents were lost, one for each time. Without this, the hub
         // would hide all errors by continuing with a new agent.
@@ -158,6 +177,40 @@ namespace agents {
             hpx::mutex mtx;
             hpx::condition_variable changed;
             model_in_use current;
+        };
+
+        // The hub's conversation store with the hub's owner epoch there. The
+        // state locality replaces it once it is lost (see state_locality).
+        class current_conversations
+        {
+        public:
+            struct in_use
+            {
+                conversation_store store;    // empty: none
+                std::uint64_t owner = 0;
+                std::uint64_t generation = 0;
+
+                // ready once the store is replaced: calls to a lost store
+                // may never complete, nobody waits for them longer
+                hpx::shared_future<void> replaced;
+            };
+
+            current_conversations();    // only needed by HPX
+
+            // claims the store, if there is one
+            current_conversations(
+                hpx::id_type const& store, std::uint64_t generation);
+
+            in_use get() const;
+
+            // Claims the next store and writes there from now on. One older
+            // than the current one is left alone.
+            void replace(hpx::id_type const& store, std::uint64_t generation);
+
+        private:
+            mutable hpx::mutex mtx;
+            hpx::promise<void> replacing;    // sets current.replaced
+            in_use current;
         };
 
         // What all agents of a hub share while they run
@@ -224,10 +277,13 @@ namespace agents {
                 question_key key, std::uint64_t given);
             void finish();
             void replace_model(agents::model m, hpx::id_type where);
+            void replace_conversation_store(
+                hpx::id_type store, std::uint64_t generation);
 
             HPX_DEFINE_COMPONENT_ACTION(hub, ask)
             HPX_DEFINE_COMPONENT_ACTION(hub, finish)
             HPX_DEFINE_COMPONENT_ACTION(hub, replace_model)
+            HPX_DEFINE_COMPONENT_ACTION(hub, replace_conversation_store)
 
         private:
             // Takes no more questions, and waits until the open ones count
@@ -250,6 +306,7 @@ namespace agents {
 
                 detail::current_model model;
                 hub_options const options;
+                detail::current_conversations conversations;
 
                 // Where parked agents are kept. It is created like every
                 // component (its id is managed on locality 0, see
@@ -349,6 +406,16 @@ namespace agents {
             return hpx::async<server::hub::replace_model_action>(
                 this->get_id(), m, where);
         }
+
+        // Gives the hub the next conversation store, with its generation,
+        // after the state locality was lost (see state_locality). The hub
+        // claims it, and writes each open question there with its next step.
+        hpx::future<void> replace_conversation_store(
+            hpx::id_type const& store, std::uint64_t generation) const
+        {
+            return hpx::async<server::hub::replace_conversation_store_action>(
+                this->get_id(), store, generation);
+        }
     };
 
     // Whether the hub has refused a question (hub::ask) because it has no
@@ -419,7 +486,7 @@ namespace agents {
     };
 
     // For tests: something to kill once so many questions have an answer
-    // (the state locality, see kept_kv_store)
+    // (the state locality, see state_locality)
     struct kill_after_answers
     {
         std::size_t answers = 0;       // 0: never
@@ -460,10 +527,12 @@ namespace agents {
     // agents, and creates the model and the hub there.
     //
     // If that locality is lost, locality 0 starts a new one, with a new model
-    // and hub, and asks the questions that have no answer yet again. Their
-    // work starts over: the agents of the lost hub are released. A question's
-    // number is its index plus 1 on every hub, so that a new model finds its
-    // conversation in the KV store.
+    // and hub, and asks the questions that have no answer yet again. The
+    // agents of the lost hub are released. With the state locality the new
+    // hub continues each question from the last step the conversation store
+    // has of it; without it, their work starts over. A question's number is
+    // its index plus 1 on every hub, so that a new hub and a new model find
+    // its conversation in the stores.
     //
     // \param make_model     creates the model on the given locality
     // \param options        options.started has to refer to the started
@@ -477,12 +546,17 @@ namespace agents {
     //                       locality once this many answers are there,
     //                       once. 0: never
     // \param kill_state     for tests: kills the state locality
+    // \param state          the state locality, whose conversation store
+    //                       each hub gets: a new hub continues the questions
+    //                       of a lost one from their stored steps. nullptr:
+    //                       none, a new hub starts them over
     answered_questions answer_questions_apart(
         std::vector<std::string> const& questions, agent_kind const& kind,
         model_maker const& make_model, hub_options const& options,
         std::size_t kill_after = 0, kept_model* kept = nullptr,
         std::size_t kill_model_after = 0,
-        kill_after_answers const& kill_state = {});
+        kill_after_answers const& kill_state = {},
+        state_locality* state = nullptr);
 
     // How many names of agents are left, of all hubs: locality 0 keeps the
     // only reference to each agent under a name (see hub.cpp). 0 once all
@@ -496,3 +570,6 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::finish_action, agents_hub_finish_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::replace_model_action, agents_hub_replace_model_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::hub::replace_conversation_store_action,
+    agents_hub_replace_conversation_store_action)

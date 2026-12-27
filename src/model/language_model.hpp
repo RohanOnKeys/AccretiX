@@ -72,7 +72,7 @@ namespace agents {
         void end(conversation const& c);
 
         // The next KV store, once the state locality with the current one
-        // is lost (see kept_kv_store): claims it and sends the parts there.
+        // is lost (see state_locality): claims it and sends the parts there.
         // Its sessions start empty, so the store refuses a part that
         // doesn't start at 0, and the engine sends the session from its
         // beginning with its next part; a conversation it can't import is

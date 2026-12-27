@@ -89,7 +89,7 @@ namespace agents {
             std::size_t get_requests() const;
 
             // The next KV store, once the state locality is lost, with its
-            // generation, see language_model::use_store and kept_kv_store
+            // generation, see language_model::use_store and state_locality
             void use_kv_store(
                 hpx::id_type const& kv_store, std::uint64_t generation);
 

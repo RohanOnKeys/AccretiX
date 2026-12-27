@@ -226,6 +226,29 @@ function(add_demo_tests)
     model_locality_hub_killed 1 ${started_localities} --model-locality
     --hub-locality --kill-hub-after=10
   )
+
+  # The conversation store on the state locality (#20). The hub's locality is
+  # killed: the new hub continues questions from their stored steps, and the
+  # program fails if it continues none. The state locality is killed: the hub
+  # writes its open questions into the new store. Both: first the hub's
+  # locality, then the state locality, whose next store the new hub writes to.
+  add_demo_test(
+    hub_locality_killed_stored 1 ${started_localities} --hub-locality
+    --state-locality --kill-hub-after=10
+  )
+  add_demo_test(
+    state_locality_killed 1 ${started_localities} --hub-locality
+    --state-locality --kill-state-after=10
+  )
+  add_demo_test(
+    state_and_hub_killed
+    1
+    ${started_localities}
+    --hub-locality
+    --state-locality
+    --kill-hub-after=10
+    --kill-state-after=20
+  )
 endfunction()
 
 add_demo_tests()
