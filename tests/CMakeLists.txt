@@ -162,13 +162,12 @@ add_unit_test(
 )
 
 # Localities that the program starts itself while it runs, and that leave or are
-# killed. The program runs on one locality, which accepts the others.
-# Supervision takes a locality for gone after 2 s without an answer, instead of
-# HPX's 60 s. The started localities get as many threads as the others, as HPX
-# refuses more than the machine has processing units.
-set(started_localities
-    --hpx:expect-connecting-localities --start-localities=3 --detect-ms=2000
-    --locality-threads=${ACCRETIX_TEST_THREADS}
+# killed. The program itself runs on one locality. Supervision takes a locality
+# for gone after 2 s without an answer, instead of HPX's 60 s. The started
+# localities get as many threads as the others, as HPX refuses more than the
+# machine has processing units.
+set(started_localities --start-localities=3 --detect-ms=2000
+                       --locality-threads=${ACCRETIX_TEST_THREADS}
 )
 
 # The tests of the demonstrator: on localities of hpxrun.py, with agents that
