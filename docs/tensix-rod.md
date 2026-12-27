@@ -43,7 +43,7 @@ The module's example `1d_stencil_4_tensix` runs HPX's 1D stencil this way on up 
 - `value_at(rod, point, step)` gives one temperature, for `read_value`;
 - `first_step(rod, point, temperature)` gives the first step at which the point reaches the temperature, for `find_step`.
 
-The steps are computed in the memory of the Tensix core, two at a time. They aren't read back: 2001 x 21 values would be 164 KiB through a window, for one number.
+The steps are computed one after the other in the memory of the Tensix core, which keeps two of them at a time. They aren't read back: 2001 x 21 values would be 164 KiB through a window, for one number.
 
 **The rod is computed in `float`, on the Tensix core and on the CPU.** The Tensix cores have no double precision. The CPU computes the same operations in the same order, built with `-ffp-contract=off`. So both give the same bits, and an agent gets the same answer wherever it runs. One source, `src/tools/simulation.hpp`, has the rod and the kernels for both sides. `tests/tensix/rod_kernels_test.cpp` checks the bits in ttsim: 900 calls over 45 rods. With `-ffast-math` on the CPU side the bits differ by 1 or 2 ulp and the test fails. Fused multiply-add alone changes nothing here, as `k = 0.25` makes `k * x` exact; the flag stays for other kernels.
 
@@ -137,7 +137,7 @@ With ttsim (`HPX_TENSIX_TTSIM_LIBRARY`), each locality simulates a card of its o
 - `tensix.choosing_executor`: the choice of the side, and the fallback to the CPU;
 - `tensix.plate_tools`: the plate's tools answer the questions about it;
 - `tensix.agent_stop`: a stopped agent gives back its Tensix core;
-- `demo.tensix.*`: the demonstrator's tests again, with agents moved, parked, lost and killed with their locality, each with `--expect-tensix`, which fails a run whose kernels didn't run where it asks; and runs with every call on the Tensix side, with the share of another node, with 16 agents on 2 cores, with the 16 x 16 plates and with both kinds of agents.
+- `demo.tensix.*`: the demonstrator's tests again, with agents moved, parked, lost and killed with their locality, each with `--expect-tensix`, which fails a run whose kernels didn't run where it asks; and runs that ask for the Tensix side for every call (`--expect-tensix=all`: calls run on the CPUs only if no core was free or a Tensix call failed, and at least one ran on a Tensix core), with the share of another node, with 16 agents on 2 cores, with the 16 x 16 plates and with both kinds of agents.
 
 The tests use ttsim only. In ttsim each locality simulates a card of its own, so the tests check that a core is reset, and not the lock between two programs of a node; that was checked on the card. CI runs the tests of `tests/tensix` in a job of its own. On the card the demonstrator has been run by hand on the nodes with `--tensix=card` ([README](../README.md#on-tensix-cores)); started from the host it is still open ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)). `rod_crossover --card` measures the crossover.
 
