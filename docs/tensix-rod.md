@@ -6,45 +6,44 @@
 
 # The heated rod on the Tensix cores
 
-How the tools of the rod run their kernels on the Tensix cores of the card, and why it is built this way. It was the first step of stage 4. The plate's simulations (`src/tensix/run_simulation.hpp`) use the same pool, hint and counts, but take a core for each simulation only.
+How the tools of the rod run their kernels on the Tensix cores of the card, and why it is built this way. It was the first step of stage 4a. The plate's simulations (`src/tensix/run_simulation.hpp`) use the same pool, hint and counts, but take a core for each simulation only.
 
 ## What and why
 
 The tools `read_value` and `find_step` simulate the rod again for each call. An agent on a node of the card can run that simulation on a Tensix core of the card, decided for each call. HPX on the node starts the kernel through `tensix_executor`; the host isn't involved. Localities elsewhere, the host included, simulate on their own CPU as before.
 
-The rod is too small to gain anything: on an X280 core it takes some ten microseconds, and a Tensix core isn't faster. With a tool that can be checked exactly, it shows what the later steps need:
+The rod is too small to gain anything: its 2000 steps take 0.23 ms on an X280 core and 0.78 ms on a Tensix core ([README](../README.md#on-tensix-cores)). With a tool that can be checked exactly, it shows what the later steps need:
 
 - an agent gets a Tensix core of the node it runs on, and gives it back when it moves, is parked or ends, also when its locality is killed;
 - another agent, on the same or a new locality of the node, can then take the core over;
 - without a Tensix core, the work runs on the CPU, with the same results;
-- how much the Tensix cores are used can be measured, for each agent.
+- how much the Tensix cores are used can be measured: where the kernel of each step ran, and what the pool of each locality did.
 
-The matrix products of llama.cpp, with the replay of command lists (PLAN.md 5.6), need the same four things.
+The matrix products of llama.cpp, with the replay of command lists ([PLAN.md 5.6](../PLAN.md#56-the-models-matrix-products-on-the-tensix-cores)), need the same four things.
 
 ## What the HPX module provides
 
-The HPX module `async_tensix` (TheHPXProject/hpx-blackhole-modules) has all that is needed to run a kernel:
+The HPX module `async_tensix` ([hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules)) has all that is needed to run a kernel:
 
 - `tensix_core` runs a small program on one processor of a Tensix core. The program runs commands from a mailbox. The constructor clears the mailbox, holds the processors in reset, loads the program and starts it, so the constructor also resets the core.
-- `card_memory` reaches a Tensix core from a node of the card through 2 MiB windows of the L2CPU: a fixed one for the memory of each Tensix core (17 to 136), and one for the registers of all (16), which is pointed at a core for each access, under a lock for all processes of the node.
+- `card_memory` reaches a Tensix core from a node of the card through 2 MB windows of the L2CPU: a fixed one for the memory of each Tensix core (17 to 136), and one for the registers of all (16), which is pointed at a core for each access, under a lock for all processes of the node.
 - `ttsim_memory` runs the same program in ttsim, without a card.
-- `tensix_executor` runs function objects as kernels and gives a future for the result. `add_hpx_tensix_program` compiles them for the Tensix core in the build on the host.
 - `tensix_core::cycles()` gives the time a core spent in kernels.
-- **A lock for each Tensix core.** `card_memory` and `ttsim_memory` take it with `flock` in `/run`; a core in use by another process gives `hpx::error::lock_error`.
-- **Kernels written as function objects** (`call_kernel`, `call_program`): the members are the arguments, the call operator's result is the result. `tensix_executor` runs them on a Tensix core, HPX's `parallel_executor` on the CPUs, from the same source. `is_call_kernel_v<F>` says whether a type can be one.
-- **`core_pool`**, the Tensix cores of a locality (`get_local_pool()`, `set_local_pool()`). `acquire(program, cores, min_cores)` hands out `leased_targets`, which go straight into `tensix_executor`; the cores go back to the pool, with their program loaded, when the executor and its copies are gone. `retire()` takes failed cores out. A `program` is the image and a number that tells programs apart; a core with the same program keeps it.
-- **`add_hpx_tensix_program(<name> HEADER kernels.hpp CALL ... TARGET <target>)`** compiles the kernels of a header a second time, for the Tensix cores, and builds the program into the target: the generated `<name>.hpp` declares `<name>()`, which returns it. So the host supplies the program, and the nodes need no files.
+- A lock for each Tensix core: `card_memory` and `ttsim_memory` take it with `flock` in `/run`; a core in use by another process gives `hpx::error::lock_error`.
+- Kernels written as function objects (`call_kernel`, `call_program`): the members are the arguments, the call operator's result is the result. `tensix_executor` runs them on a Tensix core and gives a future for the result, HPX's `parallel_executor` runs them on the CPUs, from the same source. `is_call_kernel_v<F>` says whether a type can be one.
+- `core_pool`, the Tensix cores of a locality (`get_local_pool()`, `set_local_pool()`). `acquire(program, cores, min_cores)` hands out `leased_targets`, which go straight into `tensix_executor`; the cores go back to the pool, with their program loaded, when the executor and its copies are gone. `retire()` takes failed cores out. A `program` is the image and a number that tells programs apart; a core with the same program keeps it.
+- `add_hpx_tensix_program(<name> HEADER kernels.hpp CALL ... TARGET <target>)` compiles the kernels of a header a second time, for the Tensix cores, and builds the program into the target: the generated `<name>.hpp` declares `<name>()`, which returns it. So the host supplies the program, and the nodes need no files.
 
 The module's example `1d_stencil_4_tensix` runs HPX's 1D stencil this way on up to four Tensix cores of a node. It gives the same values as the CPU.
 
 ## The computation
 
-**One kernel computes all 2000 steps and returns only the value that the tool needs.** There are two kernels:
+**One kernel computes the steps up to the one that the tool needs, and returns only that value.** There are two kernels:
 
 - `value_at(rod, point, step)` gives one temperature, for `read_value`;
 - `first_step(rod, point, temperature)` gives the first step at which the point reaches the temperature, for `find_step`.
 
-All the time steps are computed in the memory of the Tensix core. They aren't read back: 2001 × 21 values would be 164 KiB through a window, for one number.
+The steps are computed in the memory of the Tensix core, two at a time. They aren't read back: 2001 x 21 values would be 164 KiB through a window, for one number.
 
 **The rod is computed in `float`, on the Tensix core and on the CPU.** The Tensix cores have no double precision. The CPU computes the same operations in the same order, built with `-ffp-contract=off`. So both give the same bits, and an agent gets the same answer wherever it runs. One source, `src/tools/simulation.hpp`, has the rod and the kernels for both sides. `tests/tensix/rod_kernels_test.cpp` checks the bits in ttsim: 900 calls over 45 rods. With `-ffast-math` on the CPU side the bits differ by 1 or 2 ulp and the test fails. Fused multiply-add alone changes nothing here, as `k = 0.25` makes `k * x` exact; the flag stays for other kernels.
 
@@ -56,20 +55,20 @@ The tools on the host compute in `float` too, so the scripted model gives the sa
 
 Depending on the kernel and its arguments, it can be faster on the X280 cores of the node or on a Tensix core. So this is decided for each call, not once.
 
-**A kernel runs on both sides.** It is a function object in plain C++, compiled for the X280 cores and for the Tensix cores from the same source, as the operators of that stencil are. Both compute the same bits (see above). So the decision changes only the time, never the answer.
+**A kernel runs on both sides.** It is a function object in plain C++, compiled for the X280 cores and for the Tensix cores from the same source, as the operators of the module's stencil example are. Both compute the same bits (see above). So the decision changes only the time, never the answer.
 
-**An executor chooses for each call.** `choosing_executor` in AccretiX is made of the module's two executors: a `tensix_executor` on the cores it takes from the locality's pool, and HPX's `parallel_executor`, which runs a call as a task on any X280 core of the node. To run on one side only, the agent uses that executor itself. A hint decides for each call where it runs, called with the kernel and its arguments. This is how HPX's `guided_pool_executor` chooses a thread pool with `pool_numa_hint`. What the hint uses:
+**An executor chooses for each call.** `choosing_executor` in AccretiX is made of the module's two executors: a `tensix_executor` on the cores it takes from the locality's pool, and HPX's `parallel_executor`, which runs a call as a task on any X280 core of the node. To run on one side only, the agent uses that executor itself. A hint decides for each call where it runs, from the times measured so far for this kernel and size of work (`tools_hint`: `measured_hint`, or always the Tensix side with `,always`). This is how HPX's `guided_pool_executor` chooses a thread pool with `pool_numa_hint`. What the hint uses:
 
-- **what the kernel says about itself:** an estimate of its work, if it gives one, as a member `std::uint64_t work() const` (the function object holds its arguments). Calls within a factor of 2 of work are measured together (`kernel_key::size`). The plate's simulations give one (`run_simulation.hpp`); the rod's kernels don't, as all their calls have the same size;
+- **what the kernel says about itself:** an estimate of its work, if it gives one, as a member `std::uint64_t work() const` (the function object holds its arguments). Calls within a factor of 2 of work are measured together (`kernel_key::size`). The plate's simulations give one (`run_simulation.hpp`); the rod's kernels don't, so all calls of each are measured together;
 - **what was measured:** for each kernel and side, a running mean of the time per call, including starting the kernel and waiting for it on the Tensix side (`measured_hint`). Each side is tried first, and every 16th call runs on the side that seems slower, so that the measurement stays current;
 - **what is free:** whether the agent has a Tensix core, or can get one from the pool.
 
 The agent's core stays its own while it is on the locality, also while its calls run on the X280. It takes a core at its first call, whichever side the hint chooses.
 
-**For the rod, the hint chooses the X280.** On an X280 core the rod takes some ten microseconds; on a Tensix core it takes longer, and starting the kernel adds some microseconds. That shows the decision working, but no kernel on the Tensix cores. So:
+**For the rod, the hint chooses the X280.** On an X280 core the whole rod takes 0.23 ms; on a Tensix core 0.78 ms, and starting the kernel adds some microseconds. That shows the decision working, but no kernel on the Tensix cores. So:
 
 - `--tensix=card,always` (or `ttsim=...,always`) runs every call on the Tensix side, to test the cores, their reset and the counts;
-- the program has the kernel `value_at` for larger rods too (64, 256 and 512 points, `tools/simulation.hpp`), which `tests/tensix/rod_crossover.cpp` runs on both sides to find the crossover. The questions keep 21 points and 2000 steps.
+- the program has the kernel of `value_at` for larger rods too (`basic_value_at` with 64, 256 and 512 points, `tools/simulation.hpp`), which `tests/tensix/rod_crossover.cpp` runs on both sides to find the crossover. The questions keep 21 points and 2000 steps.
 
 The counts show how often each side was chosen, and the time per call on each.
 
@@ -128,7 +127,7 @@ The options `--tensix`, `--tensix-cores` and `--tensix-node` are described in th
 
 Every locality sets up its pool in a startup function, from its command line: also those of `hpxrun.py`, in which `hpx_main` doesn't run. It releases the pool in a shutdown function, before HPX ends. `card` is the default only on the card's nodes (`__riscv`): elsewhere `card_memory` would open `/dev/mem` of a machine without a card, and the module refuses it there.
 
-`-DACCRETIX_WITH_TENSIX=ON` builds the library `accretix_tensix`: the counts, and the kernels with `add_hpx_tensix_program(accretix_kernels HEADER tools/simulation.hpp NAMESPACE agents TARGET accretix_tensix)`, which makes the program of the kernel list of namespace `agents` (`HPX_TENSIX_KERNELS` in `tools/simulation.hpp`) and builds it into the library. AccretiX and the tests of `tests/tensix` link it and get the program as `accretix_kernels()` from the generated `accretix_kernels.hpp`. This needs HPX with the module and Tenstorrent's compiler `sfpi` on the host. The build for the nodes uses the kernels compiled on the host (`HPX_TENSIX_PROGRAM_DIR`); nothing is compiled on the card. The HPX to build with, and what else is needed, is in *Reproducing* of the [README](../README.md#reproducing).
+`-DACCRETIX_WITH_TENSIX=ON` builds the library `accretix_tensix`: the setup of the pools with their options, the counts, and the kernels with `add_hpx_tensix_program(accretix_kernels HEADER tools/simulation.hpp NAMESPACE agents TARGET accretix_tensix)`, which makes the program of the kernel list of namespace `agents` (`HPX_TENSIX_KERNELS` in `tools/simulation.hpp`) and builds it into the library. AccretiX and the tests of `tests/tensix` link it and get the program as `accretix_kernels()` from the generated `accretix_kernels.hpp`. This needs HPX with the module and Tenstorrent's compiler `sfpi` on the host. The build for the nodes uses the kernels compiled on the host (`HPX_TENSIX_PROGRAM_DIR`); nothing is compiled on the card. The HPX to build with, and what else is needed, is in *Reproducing* of the [README](../README.md#reproducing).
 
 ## Tests
 
@@ -140,7 +139,7 @@ With ttsim (`HPX_TENSIX_TTSIM_LIBRARY`), each locality simulates a card of its o
 - `tensix.agent_stop`: a stopped agent gives back its Tensix core;
 - `demo.tensix.*`: the demonstrator's tests again, with agents moved, parked, lost and killed with their locality, each with `--expect-tensix`, which fails a run whose kernels didn't run where it asks; and runs with every call on the Tensix side, with the share of another node, with 16 agents on 2 cores, with the 16 x 16 plates and with both kinds of agents.
 
-The tests use ttsim only. On the card the demonstrator is run by hand with `--tensix=card` (README, *On Tensix cores*), and `rod_crossover --card` measures the crossover.
+The tests use ttsim only. In ttsim each locality simulates a card of its own, so the tests check that a core is reset, and not the lock between two programs of a node; that was checked on the card. CI runs the tests of `tests/tensix` in a job of its own. On the card the demonstrator has been run by hand on the nodes with `--tensix=card` ([README](../README.md#on-tensix-cores)); started from the host it is still open ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)). `rod_crossover --card` measures the crossover.
 
 ## Not covered here
 
@@ -152,7 +151,7 @@ The tests use ttsim only. On the card the demonstrator is run by hand with `--te
 - The pool, the program and the executors are in the HPX module: it has two executors, `tensix_executor` and HPX's `parallel_executor` for the CPUs, and the pool hands out the targets that `tensix_executor` needs. AccretiX keeps only the executor that chooses, and the counts.
 - Kernels are compiled twice from one source, as CUDA's device and host code is.
 - An executor runs on one side only; two behaviours make two executor types, not an option of one.
-- A fixed share of cores per node, of the cores that the model leaves.
+- A fixed share of cores per node: 30 each, all 120. The model's share will come out of these ([PLAN.md 5.6](../PLAN.md#56-the-models-matrix-products-on-the-tensix-cores)).
 - Up to 30 cores per node, 4 by default.
 - The tools on the host compute in `float` too.
 - The hint uses both the kernel's estimate and the measured times.

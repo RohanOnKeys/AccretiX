@@ -163,8 +163,8 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 
 - **Hub step 7 on the card:** [`hpx::finalize`](https://docs.hpx.dev/latest/html/libs/full/init_runtime/api/finalize_hpx_finalize.html) ending the started localities ([AccretiX#11](https://github.com/TheHPXProject/AccretiX/pull/11), merged 2026-12-23; all 31 tests of that time passed against HPX master `474bfc52d0` on a cluster node, the 9 with started localities in 10 of 10 rounds) is still to be run on the card, as part of [step 7f](https://github.com/TheHPXProject/AccretiX/issues/19).
 - **Stage 3 with Tensix cores on the card** ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)): kills, parks and moves of agents that hold Tensix cores, and the time to recover.
-- **`discovery_lost_locality` in HPX's CI** ([`supervision_dispatch.discovery_lost_locality`](https://github.com/TheHPXProject/hpx/blob/master/components/supervision_dispatch/tests/unit/discovery_lost_locality.cpp)): the test hangs now and then until the timeout, on all platforms (Windows Release 4 times, Linux Debug 3 times, macOS Debug once, 2026-12-19 to 2026-12-23), always right after `discovery_auto_join`, without a failed check. Separately, in [`test_slow_locality`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/components/supervision_dispatch/tests/unit/discovery_lost_locality.cpp#L129) the join of a live peer took more than 5 s when a slow peer was in the same discovery pass, in the MSVC CI on 2026-12-22, on two unrelated PRs. Neither reproduced on Rostam, also not in CI's image; [#8919](https://github.com/TheHPXProject/hpx/pull/8919) (merged 2026-12-23) added progress lines to the test, so that the next hang names the step that waits.
-- **Open supervision PRs in HPX** (milestone 2.2.0) that AccretiX will want: see [section 6.1](#61-open).
+- **`discovery_lost_locality` in HPX's CI** ([`supervision_dispatch.discovery_lost_locality`](https://github.com/TheHPXProject/hpx/blob/master/components/supervision_dispatch/tests/unit/discovery_lost_locality.cpp)): the test hangs now and then until the timeout, on all platforms (Windows Release 4 times, Linux Debug 3 times, macOS Debug once, 2026-12-19 to 2026-12-23), always right after `discovery_auto_join`, without a failed check. Separately, in [`test_slow_locality`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/components/supervision_dispatch/tests/unit/discovery_lost_locality.cpp#L129) the join of a live peer took more than 5 s when a slow peer was in the same discovery pass, in the MSVC CI on 2026-12-22, on two unrelated PRs. Neither reproduced on a cluster, also not in CI's image; [#8919](https://github.com/TheHPXProject/hpx/pull/8919) (merged 2026-12-23) added progress lines to the test, so that the next hang names the step that waits.
+- **Open supervision PRs in HPX** that AccretiX will want: see [section 6.1](#61-open).
 - **Localities that come and go over the network-on-chip parcelport**: works on files ([hpx-blackhole-modules#42](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/42), open), not yet on the card; see section 5.10.
 - [hpx#8850](https://github.com/TheHPXProject/hpx/issues/8850): a misdirected parcel ends the process that receives it (seen once in 611 runs of `discovery_lost_locality`).
 - [`hpx.enable_fault_tolerance`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/libs/core/runtime_configuration/src/runtime_configuration.cpp#L206) has to stay off: with it, messages to an unreachable locality stay queued and supervision doesn't notice the loss. Whether that can change is open.
@@ -220,13 +220,13 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 
     Over TCP between a node and the host, a restore of 750 to 1300 tokens would take 2.4 to 4.2 s, which makes the case for a parcelport between host and card without the TCP stack; that parcelport runs since [hpx-blackhole-modules#40](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/40) (the host as a peer of the card's nodes).
 - [RohanOnKeys/](https://github.com/RohanOnKeys/InferX)[InferX](https://github.com/RohanOnKeys/InferX) has the same license as HPX, so its code can be reused, as llama.cpp#7 does.
-- In HPX, merged: untyped re-creation of stored components ([hpx#8902](https://github.com/TheHPXProject/hpx/pull/8902), 2026-12-23) and explicit locality names in checkpoints ([hpx#8887](https://github.com/TheHPXProject/hpx/pull/8887), 2026-12-24). Open: asking the storage whether its answer was lost ([hpx#8869](https://github.com/TheHPXProject/hpx/pull/8869)). Known issues: [#8864](https://github.com/TheHPXProject/hpx/issues/8864) (a component in two places after a migration into a storage), [#8876](https://github.com/TheHPXProject/hpx/issues/8876), [#8889](https://github.com/TheHPXProject/hpx/issues/8889).
+- In HPX, merged: untyped re-creation of stored components ([hpx#8902](https://github.com/TheHPXProject/hpx/pull/8902), 2026-12-23) and explicit locality names in checkpoints ([hpx#8887](https://github.com/TheHPXProject/hpx/pull/8887), 2026-12-24). Also merged (2026-12-26): asking the storage whether its answer was lost ([hpx#8869](https://github.com/TheHPXProject/hpx/pull/8869)), which closed [#8864](https://github.com/TheHPXProject/hpx/issues/8864) (a component in two places after a migration into a storage). Known issue: [#8876](https://github.com/TheHPXProject/hpx/issues/8876).
 
 ### 5.4 The MCP server
 
 *Stage [6](#stage-6) of the [table in section 4](#4-where-it-stands-the-stages).*
 
-Nothing is built yet; the maintainer called it "very important" (2026-12-21). The chosen library was tried in a server inside an HPX program: 100 calls at once in 80 runs and 500 in 10 runs were all answered right, with nothing outside HPX threads; 2000 calls at once fail in part.
+Nothing is built yet; it is a priority. The chosen library was tried in a server inside an HPX program: 100 calls at once in 80 runs and 500 in 10 runs were all answered right, with nothing outside HPX threads; 2000 calls at once fail in part.
 
 | step | what | state |
 | --- | --- | --- |
@@ -295,7 +295,7 @@ Also open: opening the device from the card (today the host opens it and hands t
 **Done** (steps 0 to 7e, all merged)
 
 - A pool of Tensix cores per locality. An agent takes a core with its first call and gives it back when it moves, is parked or ends. Each core is locked with a file (`flock`), which Linux releases when a locality is killed.
-- [`choosing_executor`](https://github.com/TheHPXProject/AccretiX/blob/6c89d27c0c1a94778d463fafc44aba87b5b7ba5d/src/tensix/choosing_executor.hpp#L119) (AccretiX): each call runs where it was faster so far, on an X280 or a Tensix core, and on the CPUs when no core is free. Usage is counted per agent and moves with it.
+- [`choosing_executor`](https://github.com/TheHPXProject/AccretiX/blob/6c89d27c0c1a94778d463fafc44aba87b5b7ba5d/src/tensix/choosing_executor.hpp#L119) (AccretiX): each call runs where it was faster so far, on an X280 or a Tensix core, and on the CPUs when no core is free. Each step records where its kernel ran, and the record moves with the agent's conversation.
 - The rod in `float` with one source for both sides: 900 calls over 45 rods gave identical bits.
 - Kernels are listed with [`HPX_TENSIX_KERNELS`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/e4c0740ce2db2d5f27e88f7aeb37579c68693552/libs/core/async_tensix/include/hpx/async_tensix/kernel/kernel_list.hpp#L261) and compiled into a program for the Tensix cores. The build for the nodes takes the program of an x86 build (sfpi exists only for x86\_64), checked by digest ([modules#4](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/4), [#7](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/7), [#8](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/8)).
 - 30 cores per node, one window per core ([modules#11](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/11)); `--tensix-node=auto`.
@@ -330,7 +330,7 @@ HPX's parallel algorithms with [`par_simd.on`](https://github.com/TheHPXProject/
 **Missing**
 
 - [find](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_find_hpx_find.html), [minmax](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_minmax_hpx_minmax_element.html) and [mismatch](https://docs.hpx.dev/latest/html/libs/core/algorithms/api/algorithms_mismatch_hpx_mismatch.html) through `par_simd.on(tensix_executor)`: the Tensix kernels exist (`datapar/find.hpp`, `datapar/minmax.hpp`, `datapar/mismatch.hpp` in `tensix_algorithms`), and since [hpx#8886](https://github.com/TheHPXProject/hpx/pull/8886) (merged 2026-12-22) HPX hands their chunks to the executor as named function objects (`find_iteration` and the like) instead of lambdas. Missing is the executor recognizing those types, as it recognizes `count_iteration` or `transform_iteration`.
-- Data outside L1 (staging from DRAM, phase 6, not started).
+- Data outside L1 (staging from DRAM, not started).
 - Fusion of several loops, and element types besides `float`.
 - Starting the cores in parallel: about 3 µs per core one after the other today, so more than 8 cores lose on small sizes.
 - The X280 cores as the fallback: HPX's parallel algorithms on the nodes' own cores when all Tensix cores are busy, with both tuned by hpx_tune.
@@ -345,7 +345,7 @@ HPX's parallel algorithms with [`par_simd.on`](https://github.com/TheHPXProject/
 - **Rod** ([`src/tools/simulation.hpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/tools/simulation.hpp)): 21 points, 2000 steps, 30 questions in [`questions/heat.txt`](https://github.com/TheHPXProject/AccretiX/blob/main/questions/heat.txt) (read, difference, when).
 - **Plate** ([`src/tools/plate.hpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/tools/plate.hpp)): up to 128x128 points, 10000 steps, 24 questions in [`questions/plate.txt`](https://github.com/TheHPXProject/AccretiX/blob/main/questions/plate.txt); Qwen3-4B answers 24 of 24.
 - **Mixed and both:** [`questions/mixed.txt`](https://github.com/TheHPXProject/AccretiX/blob/main/questions/mixed.txt) tests routing, [`questions/both.txt`](https://github.com/TheHPXProject/AccretiX/blob/main/questions/both.txt) the coordinator.
-- **Missing: bodies under gravity** ([step 20](https://github.com/TheHPXProject/AccretiX/issues/32), "later"): an N-body agent with the fast multipole method written as a stencil. Separately, the maintainer's own N-body application plans Barnes-Hut with about 500M bodies (tree on the X280 cores, forces on the Tensix vector units); only its first step, tests of the vector unit, is done.
+- **Missing: bodies under gravity** ([step 20](https://github.com/TheHPXProject/AccretiX/issues/32), "later"): an N-body agent with the fast multipole method written as a stencil.
 
 A new kind of agent is a well-contained contribution: a kernel, its tools, a definition, questions with computed answers, and tests.
 
@@ -377,15 +377,15 @@ A new kind of agent is a well-contained contribution: a kernel, its tools, a def
 
 *Stage [3](#stage-3) of the [table in section 4](#4-where-it-stands-the-stages).*
 
-**Done:** Linux (tt-bh-linux, Debian 13) on all four nodes; the host in their network; HPX cross-compiled for riscv64 (GCC 14.2 with a sysroot from a node) and built natively on Rostam's RISC-V nodes; the [`bh_nodes`](https://github.com/TheHPXProject/blackhole-card-setup/blob/main/driver/bh_nodes.c) kernel module, so programs on the nodes need no root for the parcelport; HPX's RVV datapar backend ([hpx#8652](https://github.com/TheHPXProject/hpx/pull/8652)), up to 29 times faster than scalar code. The setup is in [blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup).
+**Done:** Linux (tt-bh-linux, Debian 13) on all four nodes; the host in their network; HPX cross-compiled for riscv64 (GCC 14.2 with a sysroot from a node) and built natively on a cluster's RISC-V nodes; the [`bh_nodes`](https://github.com/TheHPXProject/blackhole-card-setup/blob/main/driver/bh_nodes.c) kernel module, so programs on the nodes need no root for the parcelport; HPX's RVV datapar backend ([hpx#8652](https://github.com/TheHPXProject/hpx/pull/8652)), up to 29 times faster than scalar code. The setup is in [blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup).
 
-**Open:** proposing the tt-bh-linux patches upstream; cache sizes in the device tree; trying newer firmware; longer runs; the unit tests of the algorithms and distributed modules on the card; why the card machine froze twice, and a way to recover it from a hang of the card (the watchdog did not); migrating a component between the host and a node, for example the KV store to a node and back (supported, not tried yet, section 10); HPX releasing thread stacks on recycle costs threads deeper than one page 11 to 21 µs on the X280 cores (1.6 to 2.7 µs on x86): [hpx#8949](https://github.com/TheHPXProject/hpx/pull/8949) (merged) keeps a configurable part resident, [hpx#8957](https://github.com/TheHPXProject/hpx/pull/8957) (open) releases stacks when a worker is idle. Programs that use the Tensix cores through `/dev/mem` still run as root.
+**Open:** proposing the tt-bh-linux patches upstream; cache sizes in the device tree; trying newer firmware; longer runs; the unit tests of the algorithms and distributed modules on the card; why the card machine froze twice, and a way to recover it from a hang of the card (the watchdog did not); migrating a component between the host and a node, for example the KV store to a node and back (supported, not tried yet, section 10); HPX releasing thread stacks on recycle costs threads deeper than one page 11 to 21 µs on the X280 cores (1.6 to 2.7 µs on x86): [hpx#8949](https://github.com/TheHPXProject/hpx/pull/8949) (merged) keeps a configurable part resident, [hpx#8957](https://github.com/TheHPXProject/hpx/pull/8957) (open) releases stacks when a worker is idle, and [hpx#8970](https://github.com/TheHPXProject/hpx/pull/8970) (merged) keeps transparent huge pages off thread stacks. Programs that use the Tensix cores through `/dev/mem` still run as root.
 
 ### 5.12 More cards
 
 *Stage [7](#stage-7) of the [table in section 4](#4-where-it-stands-the-stages).*
 
-This waits for the second card (maintainer, 2026-12-22). It goes into a different machine, connected to the first card by cable, so each card has its own host. Open: whether both hosts can bring up the link and tt-metal's fabric independently, or whether the fabric needs one host that drives both chips. Planned is a second path in the parcelport over tt-metal's Ethernet fabric between cards. Checks come first: write order across the link, whether the X280 nodes reach the Ethernet cores, whether the fabric firmware coexists with Linux and the Tensix work, and speed.
+This waits for the second card. It goes into a different machine, connected to the first card by cable, so each card has its own host. Open: whether both hosts can bring up the link and tt-metal's fabric independently, or whether the fabric needs one host that drives both chips. Planned is a second path in the parcelport over tt-metal's Ethernet fabric between cards. Checks come first: write order across the link, whether the X280 nodes reach the Ethernet cores, whether the fabric firmware coexists with Linux and the Tensix work, and speed.
 
 Single-card assumptions to remove: [`card_node()`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/e4c0740ce2db2d5f27e88f7aeb37579c68693552/libs/core/async_tensix/include/hpx/async_tensix/device_memory.hpp#L141) returns 0 to 3, AccretiX's `--tensix-node`, and the card tools reset only `/dev/tenstorrent/0`. Two cards didn't boot in the one PC tried so far.
 
@@ -393,27 +393,24 @@ Single-card assumptions to remove: [`card_node()`](https://github.com/TheHPXProj
 
 ### 6.1 Open
 
-As of 2026-12-26. [#8975](https://github.com/TheHPXProject/hpx/pull/8975), [#8996](https://github.com/TheHPXProject/hpx/pull/8996), [#8982](https://github.com/TheHPXProject/hpx/pull/8982), [#8957](https://github.com/TheHPXProject/hpx/pull/8957) and [#8970](https://github.com/TheHPXProject/hpx/pull/8970) are on 2.1.0, the others wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25).
+As of 2026-12-26. [#8996](https://github.com/TheHPXProject/hpx/pull/8996), [#8982](https://github.com/TheHPXProject/hpx/pull/8982) and [#8957](https://github.com/TheHPXProject/hpx/pull/8957) are on 2.1.0, the others wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25).
 
 | PR | what | milestone |
 | --- | --- | --- |
-| [#8975](https://github.com/TheHPXProject/hpx/pull/8975) | no shutdown hang when localities differ in their components (x86 host with riscv64 nodes) | 2.1.0 |
 | [#8996](https://github.com/TheHPXProject/hpx/pull/8996) | the mailbox parcelports take peers that come and go, needed for AccretiX over the PCIe parcelport (5.10) | 2.1.0 |
 | [#8982](https://github.com/TheHPXProject/hpx/pull/8982) | report a normal leave to observers and suspect silent peers | 2.1.0 |
-| [#8957](https://github.com/TheHPXProject/hpx/pull/8957), [#8970](https://github.com/TheHPXProject/hpx/pull/8970) | thread stacks released when a worker is idle; no transparent huge pages on thread stacks (both measured on the X280 cores) | 2.1.0 |
-| [#8869](https://github.com/TheHPXProject/hpx/pull/8869) | component storage: ask the storage if its answer was lost | 2.2.0 |
+| [#8957](https://github.com/TheHPXProject/hpx/pull/8957) | thread stacks released when a worker is idle (measured on the X280 cores) | 2.1.0 |
 | [#8853](https://github.com/TheHPXProject/hpx/pull/8853) | delete pending [`named_target`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/libs/full/distribution_policies/include/hpx/distribution_policies/named_target_distribution_policy.hpp#L194) objects when an owner is lost | 2.2.0 |
-| [#8843](https://github.com/TheHPXProject/hpx/pull/8843) | return replenished credits when an AGAS name is unbound during a split | 2.2.0 |
 | [#8830](https://github.com/TheHPXProject/hpx/pull/8830), [#8791](https://github.com/TheHPXProject/hpx/pull/8791), [#8789](https://github.com/TheHPXProject/hpx/pull/8789) | supervision: the seeded started event, observers before a peer restart, peer state until its last registry leaves | 2.2.0 |
 | [#8765](https://github.com/TheHPXProject/hpx/pull/8765), [#8764](https://github.com/TheHPXProject/hpx/pull/8764) | abandon only calls before a peer fence; bounded termination probes | 2.2.0 |
 | [#8769](https://github.com/TheHPXProject/hpx/pull/8769), [#8771](https://github.com/TheHPXProject/hpx/pull/8771) | TCP: asynchronous connects, bounded flush at shutdown, also with a frozen peer | 2.2.0 |
 | [#8786](https://github.com/TheHPXProject/hpx/pull/8786) | cancel a pending AGAS symbol namespace subscription | 2.2.0 |
 
-Open follow-up issues from stage 3, all 2.2.0: [#8762](https://github.com/TheHPXProject/hpx/issues/8762), [#8763](https://github.com/TheHPXProject/hpx/issues/8763), [#8772](https://github.com/TheHPXProject/hpx/issues/8772), [#8775](https://github.com/TheHPXProject/hpx/issues/8775) to [#8782](https://github.com/TheHPXProject/hpx/issues/8782), [#8784](https://github.com/TheHPXProject/hpx/issues/8784) and [#8785](https://github.com/TheHPXProject/hpx/issues/8785). [#8761](https://github.com/TheHPXProject/hpx/issues/8761) is closed; [#8783](https://github.com/TheHPXProject/hpx/pull/8783) is a pull request, merged.
+Open follow-up issues from stage 3, all 2.2.0: [#8762](https://github.com/TheHPXProject/hpx/issues/8762), [#8763](https://github.com/TheHPXProject/hpx/issues/8763), [#8772](https://github.com/TheHPXProject/hpx/issues/8772), [#8776](https://github.com/TheHPXProject/hpx/issues/8776) to [#8780](https://github.com/TheHPXProject/hpx/issues/8780), [#8782](https://github.com/TheHPXProject/hpx/issues/8782), [#8784](https://github.com/TheHPXProject/hpx/issues/8784) and [#8785](https://github.com/TheHPXProject/hpx/issues/8785). [#8761](https://github.com/TheHPXProject/hpx/issues/8761), [#8775](https://github.com/TheHPXProject/hpx/issues/8775) and [#8781](https://github.com/TheHPXProject/hpx/issues/8781) are closed; [#8783](https://github.com/TheHPXProject/hpx/pull/8783) is a pull request, merged.
 
 ### 6.2 Merged
 
-The HPX pull requests that AccretiX or its stages needed or found, merged into HPX master (76 of them, dates in US Central time). Unless marked, they are on milestone 2.1.0.
+The HPX pull requests that AccretiX or its stages needed or found, merged into HPX master (80 of them, dates in US Central time). Unless marked, they are on milestone 2.1.0.
 
 **Localities that come and go, and supervision (stage 3)**
 
@@ -473,6 +470,8 @@ The HPX pull requests that AccretiX or its stages needed or found, merged into H
 | [#8900](https://github.com/TheHPXProject/hpx/pull/8900) | Refuse the id of a locality in the component_storage client constructor | 2026-12-22 |
 | [#8902](https://github.com/TheHPXProject/hpx/pull/8902) | Re-create stored components without knowing their type | 2026-12-23 |
 | [#8981](https://github.com/TheHPXProject/hpx/pull/8981) | Tolerate a yielding object lock in unmark_as_migrated() | 2026-12-26 |
+| [#8869](https://github.com/TheHPXProject/hpx/pull/8869) | component_storage: ask the storage if its answer was lost | 2026-12-26 |
+| [#8843](https://github.com/TheHPXProject/hpx/pull/8843) | Return replenished credits when an AGAS name is unbound during a split | 2026-12-26 |
 
 **Parcels and parcelports (5.10)**
 
@@ -519,6 +518,8 @@ The HPX pull requests that AccretiX or its stages needed or found, merged into H
 | [#8766](https://github.com/TheHPXProject/hpx/pull/8766) | List all of HPX's CMake functions in .cmake-format.py, and check it in CI | 2026-12-21 |
 | [#8846](https://github.com/TheHPXProject/hpx/pull/8846) | Name the dependency's file for private dependencies in pkgconfig files | 2026-12-21 |
 | [#8949](https://github.com/TheHPXProject/hpx/pull/8949) | Add hpx.stacks.keep_resident: a resident part of recycled stacks | 2026-12-24 |
+| [#8970](https://github.com/TheHPXProject/hpx/pull/8970) | Keep transparent huge pages off thread stacks | 2026-12-26 |
+| [#8975](https://github.com/TheHPXProject/hpx/pull/8975) | Fix shutdown hang when localities differ in their components | 2026-12-26 |
 | [#8971](https://github.com/TheHPXProject/hpx/pull/8971) | Let tools/gdb/hpx.py show HPX threads' stacks on riscv64 | 2026-12-26 |
 
 ## 7. Getting started
