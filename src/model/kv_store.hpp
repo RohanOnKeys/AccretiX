@@ -6,14 +6,20 @@
 
 #pragma once
 
-#include <hpx/hpx.hpp>
-#include <hpx/mutex.hpp>
-#include <hpx/serialization/set.hpp>
+#include <hpx/config.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/serialization.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include "model/kv_store_stats.hpp"
 #include "model/session_parts_store.hpp"
-
-#include "session_parts.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -26,10 +32,10 @@ namespace agents {
 
     namespace server {
 
-        // The KV store (docs/kv-store.md): the parts of the
-        // model's KV cache for every conversation, from its first turn, on
-        // the host. The model's locality sends it a part after every step of
-        // a session; when a session's cache is lost (evicted, or with the
+        // The KV store (docs/kv-store.md): the parts of the model's KV
+        // cache for every conversation, from its first turn, on the host.
+        // The model's locality sends it a part after every step of a
+        // session; when a session's cache is lost (evicted, or with the
         // model's locality), the model imports the session's parts again.
         //
         // Only the current owner writes: a model claims the store when it
@@ -137,8 +143,7 @@ namespace agents {
                 this->get_id(), std::move(part), owner);
         }
 
-        // The session's parts, in order, for engine::import_parts. Empty for
-        // a session the store doesn't have.
+        // see session_parts_store::parts
         hpx::future<std::vector<session_part>> parts(
             std::string session_id) const
         {
@@ -146,7 +151,7 @@ namespace agents {
                 this->get_id(), std::move(session_id));
         }
 
-        // where the session's tokens end, 0 for an unknown session
+        // see session_parts_store::end
         hpx::future<std::uint32_t> end(std::string session_id) const
         {
             return hpx::async<server::kv_store::end_action>(
@@ -163,6 +168,7 @@ namespace agents {
                 this->get_id(), std::move(session_id), owner);
         }
 
+        // how much the store holds, see kv_store_stats
         hpx::future<kv_store_stats> stats() const
         {
             return hpx::async<server::kv_store::stats_action>(this->get_id());

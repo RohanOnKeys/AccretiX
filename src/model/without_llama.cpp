@@ -1,0 +1,49 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The language model in a build without llama.cpp (without
+// ACCRETIX_WITH_LLAMA): it can't be created, so that the model component
+// needs no case of its own for such a build.
+
+#include "model/language_model.hpp"
+
+#include "agents/conversation.hpp"
+#include "model/language_model_options.hpp"
+
+#include <stdexcept>
+
+namespace agents {
+
+    namespace {
+
+        [[noreturn]] void no_llama()
+        {
+            throw std::runtime_error("this program is built without llama.cpp, "
+                                     "see ACCRETIX_WITH_LLAMA");
+        }
+    }    // namespace
+
+    struct language_model::impl
+    {
+    };
+
+    language_model::language_model(language_model_options const&)
+    {
+        no_llama();
+    }
+
+    language_model::~language_model() = default;
+
+    tool_call language_model::next_call(conversation const&)
+    {
+        no_llama();
+    }
+
+    void language_model::end(conversation const&)
+    {
+        no_llama();
+    }
+}    // namespace agents

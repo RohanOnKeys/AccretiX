@@ -8,10 +8,16 @@
 
 #include <hpx/modules/format.hpp>
 
+// llama.cpp: llama_token
+#include "llama.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
+#include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -21,15 +27,6 @@ namespace agents {
 
     namespace {
 
-        // the hash of the tokens before `prefix_hash`'s position, continued
-        // over the first `n` tokens of `part`
-        std::uint64_t continue_hash(std::uint64_t prefix_hash,
-            session_part const& part, std::uint32_t n)
-        {
-            return session_fnv1a(part.payload.data(),
-                4 * static_cast<std::size_t>(n), prefix_hash);
-        }
-
         [[noreturn]] void refuse(
             session_part_header const& h, std::string const& why)
         {
@@ -38,26 +35,30 @@ namespace agents {
                 h.session_id, why));
         }
 
+        // the bytes of the payloads of the parts from `first` on
         std::size_t parts_bytes(
             std::vector<session_part> const& parts, std::size_t first = 0)
         {
-            std::size_t n = 0;
-            std::for_each(parts.begin() + static_cast<std::ptrdiff_t>(first),
-                parts.end(),
-                [&](session_part const& p) { n += p.payload.size(); });
-            return n;
+            return std::transform_reduce(
+                parts.begin() + static_cast<std::ptrdiff_t>(first), parts.end(),
+                std::size_t(0), std::plus<>(),
+                [](session_part const& p) { return p.payload.size(); });
         }
     }    // namespace
 
     std::uint64_t session_parts_store::tokens_hash_before(
         session const& s, std::uint32_t at)
     {
-        // the part that holds position `at`, or the one that ends there
+        // the part that holds position `at`, or the one that ends there:
+        // the hash of the tokens before it, continued over its tokens before
+        // `at`, which begin its payload
         auto const it = std::find_if(s.begin(), s.end(),
             [&](session_part const& p) { return at <= p.header.to; });
-        auto const& part = *it;
-        return continue_hash(
-            part.header.prefix_hash, part, at - part.header.from);
+        session_part const& part = *it;
+        return session_fnv1a(part.payload.data(),
+            sizeof(llama_token) *
+                static_cast<std::size_t>(at - part.header.from),
+            part.header.prefix_hash);
     }
 
     session_parts_store::added session_parts_store::add(session_part part)
@@ -133,18 +134,18 @@ namespace agents {
         auto const holder = std::find_if(s.begin(), s.end(),
             [&](session_part const& p) { return h.from < p.header.to; });
         auto const at = static_cast<std::size_t>(holder - s.begin());
-        std::vector<session_part> head;
+        std::optional<session_part> head;
         if (holder->header.from < h.from)
         {
-            head.push_back(session_part_head(*holder, h.from));
+            head = session_part_head(*holder, h.from);
         }
 
         payload_bytes_ -= parts_bytes(s, at);
         s.erase(holder, s.end());
-        if (!head.empty())
+        if (head)
         {
-            payload_bytes_ += head.front().payload.size();
-            s.push_back(std::move(head.front()));
+            payload_bytes_ += head->payload.size();
+            s.push_back(std::move(*head));
         }
         payload_bytes_ += part.payload.size();
         s.push_back(std::move(part));
@@ -175,10 +176,9 @@ namespace agents {
 
     std::size_t session_parts_store::part_count() const noexcept
     {
-        std::size_t n = 0;
-        std::for_each(sessions_.begin(), sessions_.end(),
-            [&](auto const& s) { n += s.second.size(); });
-        return n;
+        return std::transform_reduce(sessions_.begin(), sessions_.end(),
+            std::size_t(0), std::plus<>(),
+            [](auto const& s) { return s.second.size(); });
     }
 
     void session_parts_store::erase(std::string const& session_id)

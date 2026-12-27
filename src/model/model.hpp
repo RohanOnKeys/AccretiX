@@ -4,19 +4,27 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The model that all agents share. It is a component on one locality, and agents
-// ask it from anywhere. As it stays where it is, requests take the direct way,
-// other than messages to agents (see hub.cpp).
-//
-// This model follows a script. It stands in for a language model, so that
-// everything else can be tested with the same result each time. A real one has
-// to offer the same interface.
+// The model that all agents share: a component on one locality, which agents
+// ask from anywhere. It is either a script (scripts.hpp), which stands in for
+// a language model, so that everything else can be tested with the same
+// result each time, or a language model in the HPX engine of llama.cpp
+// (language_model.hpp), if the program was built with it. Both offer the
+// same interface.
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/config.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include "agents/conversation.hpp"
+#include "model/language_model_options.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -27,59 +35,38 @@
 
 namespace agents {
 
-    // What a model does: look at the conversation, and choose the next call of
-    // a tool. The script knows no more than a real model does: the text of the
-    // question, and the earlier steps with their results.
-    tool_call choose_next_call(conversation const& c);
-
     class language_model;    // see language_model.hpp
 
     namespace server {
 
-        // The model that all agents share. It is either the scripted
-        // replacement (choose_next_call), or a language model in the HPX
-        // engine of llama.cpp, if the program was built with it.
+        // The model that all agents share.
         //
         // It supports migration, so that it can be created with
-        // hpx::named_target: its id is managed on locality 0, wherever it
-        // lives, and the agents keep it when the model moves (to the card)
-        // or is replaced. Moving it isn't implemented yet.
+        // hpx::named_target, which keeps its id on locality 0 wherever it
+        // lives. A model that is lost with its locality is replaced by a new
+        // one with a new id (see kept_model in hub.hpp).
         struct model
           : hpx::components::migration_support<
                 hpx::components::component_base<model>>
         {
             model() = default;
 
+            // The script
+            //
             // \param places    the number of requests it works on at the same
             //                  time, the others wait
             // \param think_us  how long it thinks about each one, in
             //                  microseconds
             model(std::size_t places, std::int64_t think_us);
 
-            // A language model instead of the script, if the program was
-            // built with llama.cpp (ACCRETIX_WITH_LLAMA)
-            //
-            // \param path     the model, a GGUF file
-            // \param places   the number of requests it decodes together
-            // \param threads  the number of llama.cpp's compute threads
-            // \param grammar  whether the replies follow the grammar of the
-            //                 template
-            // \param sessions whether the cache of each conversation is
-            //                 kept between its steps
-            // \param kept     the conversations whose caches are kept
-            //                 beyond the places
-            // \param prefix_stats  a file for the measurement of the prefill
-            //                 that sessions save; empty: none
-            // \param kv_unified whether all conversations share one cache
-            //                 instead of one stream for each sequence
-            // \param kv_cells the cells of the cache in all; 0: 4096 for
-            //                 each sequence
-            // \param kv_store the KV store (kv_store.hpp) that gets a part
-            //                 of each conversation's cache after each step
-            //                 (a model with a store serves one hub, see
-            //                 create_hub) and restores the conversations
-            //                 this model doesn't know; invalid: none. Needs
-            //                 sessions.
+            // A language model instead of the script. Throws if the program
+            // was built without llama.cpp (ACCRETIX_WITH_LLAMA). Works on
+            // options.places requests at the same time.
+            explicit model(language_model_options const& options);
+
+            // The same, with the options one by one: the path, places,
+            // threads, grammar, sessions, kept, prefix_stats, kv_unified,
+            // kv_cells and kv_store of language_model_options
             model(std::string const& path, std::size_t places, int threads,
                 bool grammar, bool sessions, std::size_t kept,
                 std::string const& prefix_stats, bool kv_unified,
@@ -94,8 +81,8 @@ namespace agents {
             tool_call ask(conversation const& c);
 
             // The conversation has its outcome, the hub won't ask for it
-            // again: the language model's KV store forgets it. Nothing for
-            // the script.
+            // again: the language model forgets it (language_model::end).
+            // Nothing for the script.
             void end(conversation const& c);
 
             // how many requests it has answered so far
@@ -137,6 +124,8 @@ namespace agents {
         {
             return hpx::async<server::model::end_action>(this->get_id(), c);
         }
+
+        // waits for the answer
         std::size_t get_requests() const
         {
             return hpx::async<server::model::get_requests_action>(
