@@ -13,10 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <stdexcept>
 #include <string>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 // A layout is seven 32-bit integers without padding: HPX copies it as it

@@ -133,9 +133,15 @@ if(ACCRETIX_WITH_LLAMA)
   add_moved_test(kv_store kv_store)
 
   # The calls of tools that models write without the tags of their chat template
-  # (model/untagged_call.hpp)
+  # (model/reply_parsing.hpp)
   add_unit_test(
     untagged_call untagged_call LIBRARIES accretix_agents llama-hpx-engine
+  )
+
+  # The reading of a reply that isn't valid JSON, against the regular
+  # expressions of what it accepts
+  add_unit_test(
+    reply_scanner reply_scanner LIBRARIES accretix_agents llama-hpx-engine
   )
 endif()
 

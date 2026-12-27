@@ -16,7 +16,7 @@
 
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
-#include "model/plate_script.hpp"
+#include "model/scripts.hpp"
 #include "tensix/setup.hpp"
 #include "tools/tools.hpp"
 
