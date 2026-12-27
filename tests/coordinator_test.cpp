@@ -19,7 +19,7 @@
 #include "agents/heat_agents.hpp"
 #include "agents/router.hpp"
 #include "agents/services.hpp"
-#include "model/model.hpp"
+#include "model/scripts.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -149,6 +149,16 @@ namespace {
 
         // it can't ask itself
         HPX_TEST(d.find_tool("ask_coordinator_agent") == nullptr);
+
+        // a question the script doesn't know, which ends after the plate's
+        // start: it gives up
+        conversation const cut{d.kind(),
+            "A rod has its ends at 0 and 100, the rest starts at 0. A plate "
+            "has its edges at 100, the rest starts at 20",
+            {}};
+        tool_call const gives_up = choose_next_call(cut);
+        HPX_TEST_EQ(gives_up.name, std::string("answer"));
+        HPX_TEST(gives_up.arguments == std::vector<double>{0.0});
     }
 }    // namespace
 

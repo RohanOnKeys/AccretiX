@@ -1,0 +1,66 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include <hpx/modules/naming_base.hpp>
+
+#include <cstddef>
+#include <string>
+
+namespace agents {
+
+    // How the language model (language_model.hpp) is set up. An aggregate,
+    // so that HPX can serialize it without further code (for at most 15
+    // members).
+    struct language_model_options
+    {
+        // the model, a GGUF file
+        std::string path;
+
+        // A file for a measurement of the prefill that sessions save, one
+        // line for each request; empty: none. A model that is created again
+        // appends to it.
+        std::string prefix_stats;
+
+        // The KV store (kv_store.hpp) that gets a part of each conversation's
+        // cache after each step, and that restores the conversations this
+        // model doesn't know; invalid: none. Needs sessions. The store knows
+        // a conversation by its kind, number and question, so a model with a
+        // store serves one hub (see create_hub).
+        hpx::id_type kv_store;
+
+        // the number of requests the engine decodes together, at least 1
+        std::size_t places = 0;
+
+        // The conversations whose caches are kept beyond the places: the
+        // engine has places + kept sequences, of which at most places
+        // decode at a time. At most llama.cpp's 256 sequences in all, fewer
+        // kept ones otherwise.
+        std::size_t kept = 0;
+
+        // the cells of the cache in all; 0: 4096 for each sequence
+        std::size_t kv_cells = 0;
+
+        // the number of llama.cpp's compute threads
+        int threads = 0;
+
+        // whether the replies follow the grammar of the template, which
+        // allows only valid calls
+        bool grammar = false;
+
+        // whether the cache of each conversation is kept between its steps
+        bool sessions = true;
+
+        // Whether all conversations share one cache, in which each can grow
+        // as long as there are free cells, instead of a stream of kv_cells /
+        // sequences cells for each sequence. A request whose prompt and reply
+        // don't fit next to the others makes the engine evict conversations
+        // that don't decode, least recently used first; with the KV store
+        // each goes there first and its next request imports it.
+        bool kv_unified = false;
+    };
+}    // namespace agents

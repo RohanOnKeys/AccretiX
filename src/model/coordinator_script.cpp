@@ -4,52 +4,72 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include "model/coordinator_script.hpp"
+#include "model/scripts.hpp"
 
+#include <hpx/modules/format.hpp>
+
+#include "agents/conversation.hpp"
 #include "model/find_numbers.hpp"
+#include "model/script_support.hpp"
 
 #include <cmath>
 #include <cstddef>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace agents {
 
     namespace {
 
-        // a number of a question, all of which are whole
-        std::string text(double const value)
-        {
-            return std::to_string(std::lround(value));
-        }
-
+        // The questions for the other agents, in the words their scripts
+        // know. The numbers of the questions are all whole.
         std::string rod_reads(double const point, double const step)
         {
-            return "What is the temperature of point " + text(point) +
-                " after " + text(step) + " steps?";
+            return hpx::util::format(
+                "What is the temperature of point {} after {} steps?",
+                std::lround(point), std::lround(step));
         }
 
         std::string plate_reads(
             double const row, double const column, double const step)
         {
-            return "What is the temperature at row " + text(row) + ", column " +
-                text(column) + " after " + text(step) + " steps?";
+            return hpx::util::format(
+                "What is the temperature at row {}, column {} after {} steps?",
+                std::lround(row), std::lround(column), std::lround(step));
+        }
+
+        std::string rod_reaches(double const temperature)
+        {
+            return hpx::util::format(
+                "After how many steps does the middle reach {} degrees?",
+                std::lround(temperature));
+        }
+
+        std::string plate_reaches(
+            double const row, double const column, double const temperature)
+        {
+            return hpx::util::format(
+                "After how many steps does row {}, column {} reach {} degrees?",
+                std::lround(row), std::lround(column),
+                std::lround(temperature));
         }
     }    // namespace
 
     tool_call choose_next_coordinator_call(conversation const& c)
     {
         // "A rod has ... starts at 0. A plate has ... starts at 20. <question>"
-        std::string const& q = c.question;
-        std::string const last = "the rest starts at ";
+        std::string_view const q = c.question;
         std::size_t const plate = q.find("A plate has");
-        std::size_t const end = q.rfind(last);
-        if (plate == std::string::npos || end == std::string::npos)
-            return {"answer", {0}};
-        std::size_t const question = q.find(". ", end) + 2;
+        std::size_t const last = q.rfind("the rest starts at ");
+        if (plate == std::string_view::npos || last == std::string_view::npos)
+            return detail::give_up();
+        std::size_t const end = q.find(". ", last);
+        if (end == std::string_view::npos)
+            return detail::give_up();
+        std::size_t const question = end + 2;
 
-        std::string ask_rod = q.substr(0, plate);
-        std::string ask_plate = q.substr(plate, question - plate);
+        std::string ask_rod(q.substr(0, plate));
+        std::string ask_plate(q.substr(plate, question - plate));
 
         // "After 200 steps, how many degrees warmer is point 5 of the rod than
         // row 5, column 10 of the plate?"
@@ -78,14 +98,12 @@ namespace agents {
                      "row #, column # of the plate");
             t.size() == 3)
         {
-            ask_rod += "After how many steps does the middle reach " +
-                text(t[0]) + " degrees?";
-            ask_plate += "After how many steps does row " + text(t[1]) +
-                ", column " + text(t[2]) + " reach " + text(t[0]) + " degrees?";
+            ask_rod += rod_reaches(t[0]);
+            ask_plate += plate_reaches(t[1], t[2], t[0]);
         }
         else
         {
-            return {"answer", {0}};
+            return detail::give_up();
         }
 
         switch (c.steps.size())
@@ -95,7 +113,7 @@ namespace agents {
         case 1:
             return {"ask_plate_agent", {}, {ask_plate}};
         default:
-            return {"answer", {c.steps[0].result - c.steps[1].result}};
+            return detail::answer(c.steps[0].result - c.steps[1].result);
         }
     }
 }    // namespace agents

@@ -5,7 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The calls of tools that models write without the tags of their chat
-// template (model/untagged_call.hpp): where the JSON objects of a reply are,
+// template (model/reply_parsing.hpp): where the JSON objects of a reply are,
 // the forms of calls that are taken, and the replies that stay no call. The
 // texts are those that Qwen3-0.6B and Qwen3-1.7B wrote for the rod's
 // questions, and variations of them.
@@ -13,7 +13,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include "agents/definition.hpp"
-#include "model/untagged_call.hpp"
+#include "model/reply_parsing.hpp"
 
 #include <cstddef>
 #include <string>

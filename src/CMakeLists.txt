@@ -57,6 +57,7 @@ add_library(
   model/model.cpp
   model/plate_script.cpp
   model/rod_script.cpp
+  model/scripts.cpp
   tools/tools.cpp
 )
 
@@ -84,15 +85,25 @@ if(ACCRETIX_WITH_TENSIX)
   target_link_libraries(accretix_agents PUBLIC accretix_tensix)
 endif()
 
-# the language model, see language_model.hpp
+# The language model, see language_model.hpp, and its KV store. Without
+# llama.cpp, the language model can't be created (model/without_llama.cpp).
 if(ACCRETIX_WITH_LLAMA)
   target_sources(
     accretix_agents
-    PRIVATE model/language_model.cpp model/kv_store.cpp
-            model/session_parts_store.cpp model/untagged_call.cpp
+    PRIVATE model/chat_prompt.cpp
+            model/engine_setup.cpp
+            model/kv_link.cpp
+            model/kv_store.cpp
+            model/language_model.cpp
+            model/prefix_stats.cpp
+            model/prompt_tokens.cpp
+            model/reply_parsing.cpp
+            model/session_parts_store.cpp
   )
   target_compile_definitions(accretix_agents PUBLIC ACCRETIX_HAVE_LLAMA)
   target_link_libraries(accretix_agents PRIVATE llama-hpx-engine)
+else()
+  target_sources(accretix_agents PRIVATE model/without_llama.cpp)
 endif()
 
 # The kinds of agents for heat conduction: the rod, the plate and the

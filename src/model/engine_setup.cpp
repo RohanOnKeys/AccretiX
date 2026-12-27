@@ -1,0 +1,121 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include "model/engine_setup.hpp"
+
+#include <hpx/modules/format.hpp>
+
+#include "model/language_model_options.hpp"
+
+// llama.cpp: the model and its chat templates, and its HPX engine
+#include "chat.h"
+#include "common.h"
+#include "engine.h"
+#include "llama-cpp.h"
+#include "llama.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+
+namespace agents::detail {
+
+    namespace {
+
+        // llama.cpp's backend is set up once per process
+        void init_llama()
+        {
+            static std::once_flag once;
+            std::call_once(once, [] {
+                common_init();
+                llama_backend_init();
+            });
+        }
+
+        // The cells of the cache for each sequence, if the options don't
+        // give the cells in all, and the room in a batch for each place
+        constexpr std::int32_t tokens_per_sequence = 4096;
+    }    // namespace
+
+    llama_setup::llama_setup(language_model_options const& options)
+    {
+        // llama.cpp's limit (256): the conversations beyond it are evicted
+        // from their sequences as without kept ones
+        std::size_t const max_sequences = llama_max_parallel_sequences();
+        if (options.places == 0 || options.places > max_sequences)
+        {
+            throw std::invalid_argument(hpx::util::format(
+                "the language model needs 1 to {} places, not {}",
+                max_sequences, options.places));
+        }
+
+        init_llama();
+
+        model_.reset(llama_model_load_from_file(
+            options.path.c_str(), llama_model_default_params()));
+        if (!model_)
+        {
+            throw std::runtime_error(
+                hpx::util::format("can't load the model {}", options.path));
+        }
+
+        // The context of an agent grows with each step: room for
+        // tokens_per_sequence tokens each, unless the options give the
+        // cells in all. A request is decoded as a whole, so the batch has
+        // to hold the prompts of all places. The sequences beyond the
+        // places only keep the caches of conversations between their
+        // steps: no more than places requests decode at a time, as
+        // model::ask lets only so many in.
+        auto const places = static_cast<std::int32_t>(options.places);
+        sequences_ = static_cast<std::int32_t>(options.places +
+            (std::min) (options.kept, max_sequences - options.places));
+        batch_tokens_ = places * tokens_per_sequence;
+
+        // The cache has a stream of n_ctx / n_seq_max cells for each
+        // sequence, or, unified, one stream of n_ctx cells that all
+        // sequences share. Either is allocated as a whole here.
+        if (options.kv_cells > std::numeric_limits<std::uint32_t>::max())
+        {
+            throw std::invalid_argument(hpx::util::format(
+                "the language model's cache can't have {} cells",
+                options.kv_cells));
+        }
+        llama_context_params params = llama_context_default_params();
+        params.n_ctx = options.kv_cells != 0 ?
+            static_cast<std::uint32_t>(options.kv_cells) :
+            static_cast<std::uint32_t>(sequences_ * tokens_per_sequence);
+        params.kv_unified = options.kv_unified;
+        params.n_batch = static_cast<std::uint32_t>(batch_tokens_);
+        params.n_seq_max = static_cast<std::uint32_t>(sequences_);
+        params.n_threads = options.threads;
+        params.n_threads_batch = options.threads;
+        context_.reset(llama_init_from_model(model_.get(), params));
+        if (!context_)
+        {
+            throw std::runtime_error(hpx::util::format(
+                "can't create a context for {}", options.path));
+        }
+
+        vocab_ = llama_model_get_vocab(model_.get());
+        templates_ = common_chat_templates_init(model_.get(), "");
+    }
+
+    engine_options llama_setup::make_engine_options() const
+    {
+        engine_options options;
+        options.lib.ctx = context_.get();
+        options.lib.vocab = vocab_;
+        options.lib.n_vocab = llama_vocab_n_tokens(vocab_);
+        options.lib.batch_capacity = batch_tokens_;
+        options.lib.n_seq_max = sequences_;
+        options.lib.initial_idle_slots = sequences_;
+        options.lib.keep_alive = true;
+        return options;
+    }
+}    // namespace agents::detail

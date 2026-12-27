@@ -4,11 +4,16 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/hpx.hpp>
-#include <hpx/mutex.hpp>
-
 #include "model/kv_store.hpp"
 
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/distribution_policies.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/synchronization.hpp>
+
+#include "model/kv_store_stats.hpp"
 #include "model/session_parts_store.hpp"
 
 #include <cstddef>

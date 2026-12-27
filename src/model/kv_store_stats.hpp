@@ -6,7 +6,8 @@
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/config.hpp>
+#include <hpx/modules/naming_base.hpp>
 
 #include <cstddef>
 #include <cstdint>

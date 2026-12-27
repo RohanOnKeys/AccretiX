@@ -1,0 +1,476 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include "model/reply_parsing.hpp"
+
+#include <hpx/modules/format.hpp>
+
+#include "agents/conversation.hpp"
+#include "agents/definition.hpp"
+
+// llama.cpp's chat templates, its JSON (nlohmann::ordered_json), and the PEG
+// parser of its chat templates
+#include "chat.h"
+#include "json.h"
+#include "peg-parser.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstddef>
+#include <exception>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace agents {
+
+    namespace {
+
+        // The JSON objects of a text that are not inside another valid one,
+        // in their order, found by the JSON grammar of llama.cpp's PEG
+        // parser, the one its chat parsers use for tagged calls. At each '{'
+        // it tries an object: a valid one is taken, and the search goes on
+        // after it; one that the text ends in (the parser needs more input)
+        // ends the search, as what follows is inside it; at one that isn't
+        // JSON, such as {"value": 1 - 2}, the search goes on at the next '{',
+        // also inside it.
+        std::vector<common_json> json_objects(std::string_view const text)
+        {
+            // built once: parsing doesn't change it
+            static common_peg_arena const grammar = build_peg_parser(
+                [](common_peg_parser_builder& p) { return p.json_object(); });
+
+            // the parser's context and common_json take a std::string
+            std::string const input(text);
+            std::vector<common_json> objects;
+            for (std::size_t start = input.find('{');
+                start != std::string::npos;)
+            {
+                // A context of its own for each try, as it collects what
+                // the parser found. Lenient, as for a reply that is still
+                // being generated: where the text ends inside an object,
+                // the parser needs more input; otherwise it would fail
+                // there, and the search would go on inside the object.
+                common_peg_parse_context context(
+                    input, COMMON_PEG_PARSE_FLAG_LENIENT);
+                common_peg_parse_result const result =
+                    grammar.parse(context, start);
+                if (result.need_more_input())
+                    break;
+                if (result.fail())
+                {
+                    start = input.find('{', start + 1);
+                    continue;
+                }
+
+                // the grammar's JSON is valid for common_json as well
+                common_json object = common_json::parse_no_throw(
+                    input.substr(start, result.end - start));
+                if (object.is_object())
+                    objects.push_back(std::move(object));
+                start = input.find('{', result.end);
+            }
+            return objects;
+        }
+
+        // the tool whose parameters are exactly the names of the object, if
+        // it is the only one: {"value": 152} for the answer
+        tool const* by_parameters(
+            common_json const& object, definition const& d)
+        {
+            auto const fits = [&object](tool const& t) {
+                return t.parameters.size() == object.size() &&
+                    std::ranges::all_of(t.parameters, [&](parameter const& p) {
+                        return object.contains(p.name);
+                    });
+            };
+            auto const found = std::ranges::find_if(d.tools, fits);
+            if (found == d.tools.end())
+                return nullptr;
+
+            // two tools with the same parameters: it could be either
+            if (std::find_if(std::next(found), d.tools.end(), fits) !=
+                d.tools.end())
+            {
+                return nullptr;
+            }
+            return &*found;
+        }
+
+        // Whether the object could be the result of a tool that the model
+        // repeats: one name, which is that of the results of a tool. The
+        // answer's results are no such case: an answer that is taken ends
+        // the agent, and the model sees only the error of another one.
+        bool looks_like_result(common_json const& object, definition const& d)
+        {
+            if (object.size() != 1)
+                return false;
+            std::string const name = object.begin().key();
+            return std::ranges::any_of(d.tools, [&name](tool const& t) {
+                return std::string_view(t.name) != "answer" &&
+                    name == t.result_name;
+            });
+        }
+
+        // The call of the forms 2 and 3 (see find_untagged_call) in the
+        // object, if it has one
+        std::optional<untagged_call> loose_call(
+            common_json const& object, definition const& d)
+        {
+            if (object.empty() || looks_like_result(object, d))
+                return std::nullopt;
+
+            // form 2: the arguments alone
+            tool const* const by_arguments = by_parameters(object, d);
+
+            // form 3: the name of a tool with one parameter, and its value
+            tool const* by_name = nullptr;
+            common_json arguments = common_json::object();
+            if (object.size() == 1)
+            {
+                std::string const name = object.begin().key();
+                common_json const& value = object.at(name);
+                tool const* const t = d.find_tool(name);
+                if (t != nullptr && t->parameters.size() == 1 &&
+                    (value.is_number() || value.is_string()))
+                {
+                    by_name = t;
+                    arguments[t->parameters.front().name] = value;
+                }
+            }
+
+            // Taken only if it fits one tool. A name that is a tool with one
+            // parameter, and the parameter of another, could be either.
+            if (by_arguments != nullptr && by_name != nullptr &&
+                by_arguments != by_name)
+            {
+                return std::nullopt;
+            }
+            if (by_arguments != nullptr)
+                return untagged_call{by_arguments->name, object.dump()};
+            if (by_name != nullptr)
+                return untagged_call{by_name->name, arguments.dump()};
+            return std::nullopt;
+        }
+
+        // The call of form 1 (see find_untagged_call) in the object, if it
+        // has one. Its name may be empty.
+        std::optional<untagged_call> named_form_call(common_json const& object)
+        {
+            if (!object.contains("name") || !object.at("name").is_string() ||
+                !object.contains("arguments") ||
+                !object.at("arguments").is_object())
+            {
+                return std::nullopt;
+            }
+            return untagged_call{object.at("name").get<std::string>(),
+                object.at("arguments").dump()};
+        }
+
+        // The first of the calls in the objects, with the number of them
+        template <typename CallIn>
+        untagged_call first_and_count(
+            std::vector<common_json> const& objects, CallIn&& call_in)
+        {
+            untagged_call result;
+            for (common_json const& object : objects)
+            {
+                std::optional<untagged_call> call = call_in(object);
+                if (!call)
+                    continue;
+                if (result.calls == 0)
+                {
+                    result.name = std::move(call->name);
+                    result.arguments = std::move(call->arguments);
+                }
+                ++result.calls;
+            }
+            return result;
+        }
+
+        // A number of the arguments, or not a number if there is none
+        double to_number(common_json const& value)
+        {
+            if (value.is_number())
+                return value.get<double>();
+            if (value.is_string())
+            {
+                // models sometimes quote numbers
+                try
+                {
+                    return std::stod(value.get<std::string>());
+                }
+                catch (std::exception const&)
+                {
+                }
+            }
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+
+        // The call with the arguments that the model gave, in the order of the
+        // parameters, see parse_reply
+        tool_call from_arguments(tool const& t, std::string const& text)
+        {
+            common_json arguments = common_json::parse_no_throw(text);
+            if (!arguments.is_object())
+                arguments = common_json::object();
+
+            tool_call call{t.name, {}};
+            for (parameter const& p : t.parameters)
+            {
+                common_json const value = arguments.contains(p.name) ?
+                    arguments.at(p.name) :
+                    common_json();
+                if (!p.is_text())
+                    call.arguments.push_back(to_number(value));
+                else if (value.is_string())
+                    call.texts.push_back(value.get<std::string>());
+                else
+                    call.texts.emplace_back();
+            }
+            return call;
+        }
+
+        // A scanner for the parts of a reply that isn't valid JSON. Each
+        // skip_ function returns what follows the part it reads; one that
+        // returns an optional returns nothing if the text doesn't start with
+        // its part.
+        //
+        // It doesn't use std::regex: that of libstdc++ calls itself for each
+        // character, which takes much of the stack of an HPX thread.
+
+        // white space, as \s of std::regex
+        bool is_space(char const c)
+        {
+            return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
+                c == '\f' || c == '\r';
+        }
+
+        bool is_digit(char const c)
+        {
+            return c >= '0' && c <= '9';
+        }
+
+        std::string_view skip_spaces(std::string_view const text)
+        {
+            return text.substr(static_cast<std::size_t>(
+                std::ranges::find_if_not(text, is_space) - text.begin()));
+        }
+
+        std::string_view skip_digits(std::string_view const text)
+        {
+            return text.substr(static_cast<std::size_t>(
+                std::ranges::find_if_not(text, is_digit) - text.begin()));
+        }
+
+        // a number: -?\d+(\.\d+)?
+        std::optional<std::string_view> skip_number(std::string_view text)
+        {
+            if (text.starts_with('-'))
+                text.remove_prefix(1);
+            if (text.empty() || !is_digit(text.front()))
+                return std::nullopt;
+            text = skip_digits(text);
+            if (text.size() >= 2 && text[0] == '.' && is_digit(text[1]))
+                text = skip_digits(text.substr(1));
+            return text;
+        }
+
+        // "<name>"\s*:\s*, the beginning of a value with that name
+        // The value of a number (-?\d+(\.\d+)?), or not a number if a
+        // double can't hold it
+        double to_double(std::string_view const number)
+        {
+            double value = 0;
+            if (std::from_chars(
+                    number.data(), number.data() + number.size(), value)
+                    .ec != std::errc())
+            {
+                return std::numeric_limits<double>::quiet_NaN();
+            }
+            return value;
+        }
+
+        std::optional<std::string_view> skip_name(
+            std::string_view text, std::string_view const name)
+        {
+            if (!text.starts_with('"') || !text.substr(1).starts_with(name) ||
+                !text.substr(1 + name.size()).starts_with('"'))
+            {
+                return std::nullopt;
+            }
+            text = skip_spaces(text.substr(name.size() + 2));
+            if (!text.starts_with(':'))
+                return std::nullopt;
+            return skip_spaces(text.substr(1));
+        }
+
+        // The arguments of a reply that isn't valid JSON, see parse_reply.
+        // Texts stay empty.
+        tool_call from_expressions(tool const& t, std::string_view const text)
+        {
+            tool_call call{t.name, {}};
+            for (parameter const& p : t.parameters)
+            {
+                if (p.is_text())
+                    call.texts.emplace_back();
+                else
+                    call.arguments.push_back(detail::evaluate(text, p.name));
+            }
+            return call;
+        }
+
+    }    // namespace
+
+    namespace detail {
+
+        double evaluate(
+            std::string_view const text, std::string_view const name)
+        {
+            double const missing = std::numeric_limits<double>::quiet_NaN();
+            std::string const quoted = hpx::util::format(R"("{})", name);
+            for (std::size_t at = text.find(quoted); at != std::string::npos;
+                at = text.find(quoted, at + 1))
+            {
+                std::optional<std::string_view> const value =
+                    skip_name(text.substr(at), name);
+                std::optional<std::string_view> const after =
+                    value ? skip_number(*value) : std::nullopt;
+                if (!after)
+                    continue;
+                double const a =
+                    to_double(value->substr(0, value->size() - after->size()));
+
+                // \s*[-+*/]\s* and the second number, if they follow
+                std::string_view const op = skip_spaces(*after);
+                if (op.empty() || op.find_first_of("-+*/") != 0)
+                    return a;
+                std::string_view const second = skip_spaces(op.substr(1));
+                std::optional<std::string_view> const end = skip_number(second);
+                if (!end)
+                    return a;
+                double const b =
+                    to_double(second.substr(0, second.size() - end->size()));
+                switch (op.front())
+                {
+                case '+':
+                    return a + b;
+                case '-':
+                    return a - b;
+                case '*':
+                    return a * b;
+                default:
+                    return b != 0 ? a / b : missing;
+                }
+            }
+            return missing;
+        }
+
+        std::vector<std::string_view> named_tools(std::string_view const text)
+        {
+            constexpr std::string_view key = R"("name")";
+            std::vector<std::string_view> names;
+            for (std::size_t at = text.find(key); at != std::string::npos;)
+            {
+                std::optional<std::string_view> const value =
+                    skip_name(text.substr(at), "name");
+                std::string_view const name = value && value->starts_with('"') ?
+                    value->substr(1) :
+                    std::string_view();
+                std::size_t const length = static_cast<std::size_t>(
+                    std::ranges::find_if_not(name,
+                        [](char const c) {
+                            return (c >= 'a' && c <= 'z') || c == '_';
+                        }) -
+                    name.begin());
+                if (length == 0 || !name.substr(length).starts_with('"'))
+                {
+                    at = text.find(key, at + 1);
+                    continue;
+                }
+                names.push_back(name.substr(0, length));
+
+                // the next one after this one, as they don't overlap
+                at = text.find(key,
+                    static_cast<std::size_t>(name.data() - text.data()) +
+                        length + 1);
+            }
+            return names;
+        }
+    }    // namespace detail
+
+    untagged_call find_untagged_call(
+        std::string_view const text, definition const& d)
+    {
+        std::vector<common_json> const objects = json_objects(text);
+
+        // form 1, the call as the template writes it, takes precedence,
+        // then the forms 2 and 3
+        if (untagged_call tagged = first_and_count(objects, named_form_call);
+            tagged.calls != 0)
+        {
+            return tagged;
+        }
+        return first_and_count(objects,
+            [&d](common_json const& object) { return loose_call(object, d); });
+    }
+
+    parsed_reply parse_reply(definition const& d, common_chat_session& session,
+        common_chat_input const& reply)
+    {
+        common_chat_msg message;
+        try
+        {
+            message = session.finish(reply);
+        }
+        catch (std::exception const&)
+        {
+            // Not a valid call. If it names a tool, it is a call of that
+            // tool, see parse_reply in the header: the model sees the error
+            // of an argument that isn't a number, and can give the number
+            // itself.
+            std::vector<std::string_view> const names =
+                detail::named_tools(reply.text);
+            std::size_t const calls = (std::max) (std::size_t(1), names.size());
+            if (!names.empty())
+            {
+                if (tool const* t = d.find_tool(names.front()))
+                    return {from_expressions(*t, reply.text), calls};
+            }
+            return {{}, calls};
+        }
+
+        std::string name;
+        std::string arguments;
+        std::size_t calls = message.tool_calls.size();
+        if (!message.tool_calls.empty())
+        {
+            name = message.tool_calls.front().name;
+            arguments = message.tool_calls.front().arguments;
+        }
+        else
+        {
+            // Without a call that is taken from the text, the reply isn't
+            // one.
+            untagged_call untagged = find_untagged_call(message.content, d);
+            calls = untagged.calls;
+            if (untagged.name.empty())
+                return {{}, calls};
+            name = std::move(untagged.name);
+            arguments = std::move(untagged.arguments);
+        }
+
+        tool const* t = d.find_tool(name);
+        if (t == nullptr)
+            return {{name, {}}, calls};
+        return {from_arguments(*t, arguments), calls};
+    }
+}    // namespace agents
