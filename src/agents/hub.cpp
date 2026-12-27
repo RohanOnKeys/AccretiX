@@ -951,26 +951,37 @@ namespace agents {
         hub const h = create_hub(first.m, with_model);
         kept.serve(h, first.generation);
 
-        std::vector<hpx::future<outcome>> answers;
+        std::vector<hpx::shared_future<outcome>> answers;
         answers.reserve(questions.size());
         std::transform(questions.begin(), questions.end(),
-            std::back_inserter(answers),
-            [&](std::string const& question) { return h.ask(question, kind); });
+            std::back_inserter(answers), [&](std::string const& question) {
+                return h.ask(question, kind).share();
+            });
 
-        // Waits for the answers in turn, and kills the model's locality once
-        // so many are there
+        // Counts the answers as they come, not in the order of the questions
+        // (they are answered at the same time), and kills the model's
+        // locality once so many are there
         bool killed = false;
         std::size_t answered = 0;
-        for (auto& answer : answers)
+        std::vector<hpx::shared_future<outcome>> open = answers;
+        while (!open.empty())
         {
-            answer.wait();
-            ++answered;
-            if (!killed && kill_model_after != 0 &&
-                answered >= kill_model_after)
-            {
-                killed = kept.kill();
-            }
-            kill_state.answered(answered);
+            hpx::wait_any(open);
+            auto const done = std::partition(open.begin(), open.end(),
+                [](hpx::shared_future<outcome> const& answer) {
+                    return !answer.is_ready();
+                });
+            std::for_each(
+                done, open.end(), [&](hpx::shared_future<outcome> const&) {
+                    ++answered;
+                    if (!killed && kill_model_after != 0 &&
+                        answered >= kill_model_after)
+                    {
+                        killed = kept.kill();
+                    }
+                    kill_state.answered(answered);
+                });
+            open.erase(done, open.end());
         }
 
         h.finish().get();
@@ -980,7 +991,9 @@ namespace agents {
         outcomes.reserve(answers.size());
         std::transform(answers.begin(), answers.end(),
             std::back_inserter(outcomes),
-            [](hpx::future<outcome>& answer) { return answer.get(); });
+            [](hpx::shared_future<outcome> const& answer) {
+                return answer.get();
+            });
         return outcomes;
     }
 
