@@ -61,14 +61,12 @@ namespace agents {
             session_parts_store::added add_part(
                 session_part part, std::uint64_t owner);
             std::vector<session_part> parts(std::string session_id) const;
-            std::uint32_t end(std::string session_id) const;
             void erase(std::string session_id, std::uint64_t owner);
             kv_store_stats stats() const;
 
             HPX_DEFINE_COMPONENT_ACTION(kv_store, claim)
             HPX_DEFINE_COMPONENT_ACTION(kv_store, add_part)
             HPX_DEFINE_COMPONENT_ACTION(kv_store, parts)
-            HPX_DEFINE_COMPONENT_ACTION(kv_store, end)
             HPX_DEFINE_COMPONENT_ACTION(kv_store, erase)
             HPX_DEFINE_COMPONENT_ACTION(kv_store, stats)
 
@@ -151,13 +149,6 @@ namespace agents {
                 this->get_id(), std::move(session_id));
         }
 
-        // see session_parts_store::end
-        hpx::future<std::uint32_t> end(std::string session_id) const
-        {
-            return hpx::async<server::kv_store::end_action>(
-                this->get_id(), std::move(session_id));
-        }
-
         // Forgets a session, when its conversation has ended. It takes no
         // more parts until the next claim. The future holds an error for an
         // earlier owner epoch, and the session stays.
@@ -186,8 +177,6 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::kv_store::add_part_action, agents_kv_store_add_part_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::kv_store::parts_action, agents_kv_store_parts_action)
-HPX_REGISTER_ACTION_DECLARATION(
-    agents::server::kv_store::end_action, agents_kv_store_end_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::kv_store::erase_action, agents_kv_store_erase_action)
 HPX_REGISTER_ACTION_DECLARATION(

@@ -158,12 +158,14 @@ namespace agents {
             // lost, until locality 0 has created the next one
             model_in_use get();
 
-            // Waits until there is a model of a later generation than the
-            // given one, if the locality of that one is about to be lost or
-            // gone (see started_localities::wait_until_unusable). Returns
-            // false at once for a model without a locality of its own, and
-            // after the wait if its locality still answers.
-            bool wait_for_next(
+            // For a call to the given model that failed: whether to ask
+            // again. If the model's locality is lost, waits until there is a
+            // model of a later generation. If supervision only suspected the
+            // locality and has heard from it again, the same model goes on.
+            // Returns false at once for a model without a locality of its
+            // own, and after a wait if its locality was never suspected (see
+            // started_localities::wait_for_fate).
+            bool wait_to_ask_again(
                 model_in_use const& used, started_localities const& started);
 
             // The next model; an empty one: the model is lost, the next one

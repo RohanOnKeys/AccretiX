@@ -95,9 +95,6 @@ namespace agents {
         // for a session the store doesn't have.
         std::vector<session_part> parts(std::string const& session_id) const;
 
-        // where the session's tokens end, 0 for an unknown session
-        std::uint32_t end(std::string const& session_id) const;
-
         // Forget a session, when its conversation has ended
         void erase(std::string const& session_id);
 

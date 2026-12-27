@@ -320,7 +320,7 @@ namespace agents {
                 catch (hpx::exception const& e)
                 {
                     if (is_refused_question(e) ||
-                        !models.wait_for_next(used, options.started))
+                        !models.wait_to_ask_again(used, options.started))
                     {
                         throw;
                     }
@@ -571,13 +571,16 @@ namespace agents {
         });
     }
 
-    bool detail::current_model::wait_for_next(
+    bool detail::current_model::wait_to_ask_again(
         model_in_use const& used, started_localities const& started)
     {
-        if (!used.where || !started || !started.wait_until_unusable(used.where))
+        if (!used.where || !started)
             return false;
-        wait_after(used.generation);
-        return true;
+        locality_fate const fate =
+            started.wait_for_fate(used.where, wait_until::settled);
+        if (fate == locality_fate::gone)
+            wait_after(used.generation);
+        return fate != locality_fate::answers;
     }
 
     void detail::current_model::replace(
@@ -801,9 +804,10 @@ namespace agents {
                 // (see kept_model): then the next agent asks the next
                 // model, once locality 0 has created it.
                 bool const agent_lost = where && options.started &&
-                    options.started.wait_until_unusable(where);
+                    options.started.wait_for_fate(
+                        where, wait_until::suspected) != locality_fate::answers;
                 if (!agent_lost)
-                    models.wait_for_next(used, options.started);
+                    models.wait_to_ask_again(used, options.started);
             }
         }
 
@@ -1379,7 +1383,8 @@ namespace agents {
 
             // An error that doesn't come from the loss of the hub's locality
             // belongs to the one who asked, for instance a wrong kind
-            if (!options.started.wait_until_unusable(where))
+            if (options.started.wait_for_fate(where, wait_until::suspected) ==
+                locality_fate::answers)
                 std::rethrow_exception(error);
 
             // The new hub starts the work of the lost one over, so its agents

@@ -463,6 +463,17 @@ if(ACCRETIX_WITH_TENSIX AND HPX_TENSIX_TTSIM_LIBRARY)
   )
 endif()
 
+# Supervision suspects the model's locality of being lost, but it goes on: the
+# questions go on with the same model
+add_test(
+  NAME demo.model_paused
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/model_paused_test.py"
+    $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+    --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
+)
+set_tests_properties(demo.model_paused PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
 # The agents over MCP: a client that shares no code with the server asks all
 # questions of a file at the same time
 if(ACCRETIX_WITH_MCP)
