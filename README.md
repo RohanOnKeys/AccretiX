@@ -84,7 +84,7 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/rod.cpp`](src/agents/rod.cpp), [`src/agents/plate.cpp`](src/agents/plate.cpp) | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
 | [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question about both into questions for the rod and the plate |
 | [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with these kinds |
-| [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools |
+| [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools and the simulations of the plate's |
 | [`src/tensix/choosing_executor.hpp`](src/tensix/choosing_executor.hpp), [`src/tensix/setup.cpp`](src/tensix/setup.cpp) | the choice of the side for each call, and the pools of Tensix cores with their options |
 | [`src/tensix/run_simulation.hpp`](src/tensix/run_simulation.hpp) | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
 | [`src/model/model.cpp`](src/model/model.cpp) | the model as a component with a limited number of places: a scripted replacement, or a language model |
@@ -304,7 +304,7 @@ On the card's nodes (2026-12-20, the riscv64 build, as root): the localities ran
 
 Without Tensix cores, `--tensix=off` has to be given on the nodes, as `card` is the default there.
 
-One Tensix core against one X280 core of the same node, for the rod (`tests/tensix/rod_crossover --card`, 2000 steps):
+One Tensix core against one X280 core of the same node, for the rod (`tests/tensix/rod_crossover --card`, 2000 steps; measured on 2026-12-20, when the kernel still copied all points at each step):
 
 | points | Tensix core | cycles a point and step | X280 core | Tensix / X280 |
 |---|---|---|---|---|

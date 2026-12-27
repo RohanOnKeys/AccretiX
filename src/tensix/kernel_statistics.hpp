@@ -29,7 +29,6 @@
 
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -51,7 +50,19 @@ namespace agents::tensix {
         failed,      // failed on the Tensix side, ran on the CPUs
         forced,      // the Tensix side, as the application asked for it
     };
-    inline constexpr std::size_t num_reasons = 5;
+
+    // their numbers, for arrays with an element for each
+    inline constexpr std::size_t num_sides =
+        static_cast<std::size_t>(side::tensix) + 1;
+    inline constexpr std::size_t num_reasons =
+        static_cast<std::size_t>(reason::forced) + 1;
+
+    // Where a call runs, and why
+    struct choice
+    {
+        side where;
+        reason why;
+    };
 
     // A kernel of a program, and a size of its work: what the times are kept
     // for
@@ -73,24 +84,32 @@ namespace agents::tensix {
             // the mean time of a call on each side, in seconds, and the
             // number of calls it is taken from (with exponential weights after
             // the first ones, so that it follows changes)
-            std::array<double, 2> mean{};
-            std::array<std::size_t, 2> calls{};
+            std::array<double, num_sides> mean{};
+            std::array<std::size_t, num_sides> calls{};
 
             // all measured calls of this kernel and size
             std::size_t all = 0;
         };
 
-        times get(kernel_key const& k) const;
-        void add_time(kernel_key const& k, side s, double seconds);
-        void count(side s, reason r);
-
         // calls in all, [side][reason]
-        std::array<std::array<std::size_t, num_reasons>, 2> counts() const;
+        using counts_type =
+            std::array<std::array<std::size_t, num_reasons>, num_sides>;
+
+        times get(kernel_key const& k) const;
+
+        // Counts a call, and measures it. A call after a failure isn't
+        // measured: it would count the time of the failure for the CPUs.
+        //
+        // \param c        where it ran, and why
+        // \param seconds  the time it took
+        void record(kernel_key const& k, choice const& c, double seconds);
+
+        counts_type counts() const;
 
     private:
         mutable hpx::spinlock mtx_;
         std::map<kernel_key, times> times_;
-        std::array<std::array<std::size_t, num_reasons>, 2> counts_{};
+        counts_type counts_{};
     };
 
     // The statistics of this locality
@@ -121,14 +140,6 @@ namespace agents::tensix {
             return {program,
                 hpx::tensix::experimental::call_kernel<F>::operation,
                 size_of(work_of(f))};
-        }
-
-        inline double seconds_since(
-            std::chrono::steady_clock::time_point const start)
-        {
-            return std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - start)
-                .count();
         }
     }    // namespace detail
 }    // namespace agents::tensix

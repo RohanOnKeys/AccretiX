@@ -17,7 +17,6 @@
 #include "tensix/choosing_executor.hpp"
 #include "tensix/kernel_statistics.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -73,9 +72,8 @@ namespace {
         }
     };
 
-    using counts_type = std::array<std::array<std::size_t, num_reasons>, 2>;
-
-    std::size_t calls(counts_type const& before, side const s, reason const r)
+    std::size_t calls(kernel_statistics::counts_type const& before,
+        side const s, reason const r)
     {
         auto const now = this_locality_statistics().counts();
         auto const i = static_cast<std::size_t>(s);

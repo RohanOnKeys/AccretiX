@@ -4,7 +4,11 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/ini.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include "agents/agent_factory.hpp"
@@ -26,24 +30,10 @@
 
 namespace agents {
 
-    bool parameter::is_text() const
-    {
-        return std::string_view(type) == "string";
-    }
-
-    agent_kind definition::kind() const
-    {
-        return {name, version};
-    }
-
     tool const* definition::find_tool(std::string_view const name) const
     {
-        for (tool const& t : tools)
-        {
-            if (name == t.name)
-                return &t;
-        }
-        return nullptr;
+        auto const it = std::ranges::find(tools, name, &tool::name);
+        return it == tools.end() ? nullptr : &*it;
     }
 
     tool answer_tool()
@@ -88,7 +78,7 @@ namespace agents {
             std::string_view const prefix = agent_plugin_prefix;
             for (auto const& [name, section] : plugins->get_sections())
             {
-                if (name.compare(0, prefix.size(), prefix) != 0)
+                if (!name.starts_with(prefix))
                     continue;
 
                 // A disabled plugin has no factory: its kind isn't there. The
@@ -107,18 +97,19 @@ namespace agents {
                 definition const& d = factory->get_definition();
                 if (name.substr(prefix.size()) != d.name)
                 {
-                    throw std::runtime_error("the plugin '" + name +
-                        "' has the agent '" + d.name +
-                        "', which needs the plugin name '" +
-                        std::string(prefix) + d.name + "'");
+                    throw std::runtime_error(hpx::util::format(
+                        "the plugin '{}' has the agent '{}', which needs the "
+                        "plugin name '{}{}'",
+                        name, d.name, agent_plugin_prefix, d.name));
                 }
                 // The router's name is taken: the hub and the model would
                 // take such an agent's conversation for the router's.
                 if (std::string_view(d.name) == router_name)
                 {
-                    throw std::runtime_error("the plugin '" + name +
-                        "' has the agent '" + d.name +
-                        "', a name the routing has (router.hpp)");
+                    throw std::runtime_error(hpx::util::format(
+                        "the plugin '{}' has the agent '{}', a name the "
+                        "routing has (router.hpp)",
+                        name, d.name));
                 }
                 kinds.definitions.push_back(&d);
                 kinds.factories.emplace(d.name, std::move(factory));
@@ -159,37 +150,35 @@ namespace agents {
         auto const it = factories.find(kind.name);
         if (it == factories.end())
         {
-            throw std::runtime_error(
-                "this program can't create agents '" + kind.name + "'");
+            throw std::runtime_error(hpx::util::format(
+                "this program can't create agents '{}'", kind.name));
         }
         return *it->second;
     }
 
     definition const* find_definition(std::string_view const name)
     {
-        for (definition const* d : all_definitions())
-        {
-            if (name == d->name)
-                return d;
-        }
-        return nullptr;
+        auto const& all = all_definitions();
+        auto const it = std::ranges::find(all, name, &definition::name);
+        return it == all.end() ? nullptr : *it;
     }
 
     definition const& get_definition(agent_kind const& kind)
     {
-        definition const* d = kind.name == router_definition().name ?
+        definition const* const d = kind.name == router_name ?
             &router_definition() :
             find_definition(kind.name);
         if (d == nullptr)
         {
             throw std::runtime_error(
-                "this program has no agent '" + kind.name + "'");
+                hpx::util::format("this program has no agent '{}'", kind.name));
         }
         if (d->version != kind.version)
         {
-            throw std::runtime_error("the agent '" + kind.name +
-                "' has version " + std::to_string(kind.version) +
-                ", but this program has version " + std::to_string(d->version));
+            throw std::runtime_error(hpx::util::format(
+                "the agent '{}' has version {}, but this program has version "
+                "{}",
+                kind.name, kind.version, d->version));
         }
         return *d;
     }
@@ -201,17 +190,15 @@ namespace agents {
         s.call = std::move(call);
 
         // not a number or infinite: no tool can use that
-        for (double const value : s.call.arguments)
+        if (!std::ranges::all_of(s.call.arguments,
+                [](double const value) { return std::isfinite(value); }))
         {
-            if (!std::isfinite(value))
-            {
-                s.error = "an argument is not a number";
-                return s;
-            }
+            s.error = "an argument is not a number";
+            return s;
         }
 
         // empty is what a model has left out
-        if (std::any_of(s.call.texts.begin(), s.call.texts.end(),
+        if (std::ranges::any_of(s.call.texts,
                 [](std::string const& text) { return text.empty(); }))
         {
             s.error = "a text is missing";
@@ -220,18 +207,18 @@ namespace agents {
 
         // the right number of texts and of numbers
         auto const fits = [&s](tool const& t) {
-            auto const texts =
-                static_cast<std::size_t>(std::count_if(t.parameters.begin(),
-                    t.parameters.end(), std::mem_fn(&parameter::is_text)));
+            auto const texts = static_cast<std::size_t>(
+                std::ranges::count_if(t.parameters, &parameter::is_text));
             return s.call.texts.size() == texts &&
                 s.call.arguments.size() == t.parameters.size() - texts;
         };
 
-        tool const* t = d.find_tool(s.call.name);
+        tool const* const t = d.find_tool(s.call.name);
         if (t == nullptr || !fits(*t))
         {
-            s.error = "there is no tool " + s.call.name +
-                " with this number of arguments";
+            s.error = hpx::util::format(
+                "there is no tool {} with this number of arguments",
+                s.call.name);
             return s;
         }
 

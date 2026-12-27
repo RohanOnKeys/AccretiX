@@ -12,8 +12,8 @@ find_package(HPX REQUIRED)
 
 option(ACCRETIX_WITH_TESTS "Run the demonstrator as tests with ctest" ON)
 
-# A language model through the HPX engine of llama.cpp (stage 2), from the
-# branch hpx-engine of TheHPXProject/llama.cpp: either built from its sources in
+# A language model through the HPX engine of llama.cpp, from the branch
+# hpx-engine of TheHPXProject/llama.cpp: either built from its sources in
 # LLAMA_CPP_DIR, or, if LLAMA_CPP_DIR is empty, an installed one found with
 # find_package (llama-hpx-engine_DIR or CMAKE_PREFIX_PATH)
 option(ACCRETIX_WITH_LLAMA "Use a language model through llama.cpp" OFF)
@@ -86,9 +86,8 @@ if(ACCRETIX_WITH_LLAMA)
   endif()
 endif()
 
-# The tools on the Tensix cores of a Tenstorrent card (stage 4): needs HPX with
-# the module async_tensix (HPX_WITH_TENSIX) and the compiler for the Tensix
-# cores (sfpi)
+# The tools on the Tensix cores of a Tenstorrent card: needs HPX with the module
+# async_tensix (HPX_WITH_TENSIX) and the compiler for the Tensix cores (sfpi)
 option(ACCRETIX_WITH_TENSIX "Run the tools on Tensix cores too" OFF)
 
 if(ACCRETIX_WITH_TENSIX)

@@ -305,7 +305,7 @@ add_demo_test(
 )
 set(demo_questions)
 
-# The tools on Tensix cores (stage 4)
+# The tools on Tensix cores
 if(ACCRETIX_WITH_TENSIX)
   add_subdirectory(tensix)
 endif()

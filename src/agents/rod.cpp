@@ -13,7 +13,6 @@
 
 #include "tools/simulation.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -21,15 +20,15 @@ namespace agents {
 
     namespace {
 
-        // The rods that the agent has simulated, in the order of their numbers
-        // (see simulated in tool_arguments.hpp)
-        std::vector<rod> get_rods(conversation const& c)
+        // The texts of the tools below have these numbers
+        static_assert(rod_points == 21 && rod_steps == 2000);
+
+        // The rod of a call of run_simulation. The simulation computes in
+        // float, see simulation.hpp.
+        rod make_rod(std::vector<double> const& a)
         {
-            return simulated(c, [](std::vector<double> const& a) {
-                // the simulation computes in float, see simulation.hpp
-                return rod{static_cast<float>(a[0]), static_cast<float>(a[1]),
-                    static_cast<float>(a[2])};
-            });
+            return {static_cast<float>(a[0]), static_cast<float>(a[1]),
+                static_cast<float>(a[2])};
         }
 
         // Nothing is calculated yet, the rod only gets a number. The same rod
@@ -37,22 +36,17 @@ namespace agents {
         // when they are needed.
         void run_simulation(conversation const& c, step& s, services&)
         {
-            s.result = static_cast<double>(get_rods(c).size());
+            s.result = next_result(c);
         }
 
         void read_value(conversation const& c, step& s, services& available)
         {
             auto const& a = s.call.arguments;
-            auto const rods = get_rods(c);
-            if (!is_index(a[0], rods.size()))
-                s.error = "there is no such result";
-            else if (!is_index(a[1], rod_points))
-                s.error = "there is no such point";
-            else if (!is_index(a[2], rod_steps + 1))
-                s.error = "there is no such step";
-            else
+            auto const* const simulation = find_simulation(c, s);
+            if (simulation != nullptr && check_point(s, a[1], rod_points) &&
+                check_step(s, a[2], rod_steps))
             {
-                value_at const kernel{rods[static_cast<std::size_t>(a[0])],
+                value_at const kernel{make_rod(*simulation),
                     static_cast<std::uint32_t>(a[1]),
                     static_cast<std::uint32_t>(a[2])};
                 s.result = available.kernels.run(kernel, s);
@@ -65,14 +59,10 @@ namespace agents {
         void find_step(conversation const& c, step& s, services& available)
         {
             auto const& a = s.call.arguments;
-            auto const rods = get_rods(c);
-            if (!is_index(a[0], rods.size()))
-                s.error = "there is no such result";
-            else if (!is_index(a[1], rod_points))
-                s.error = "there is no such point";
-            else
+            auto const* const simulation = find_simulation(c, s);
+            if (simulation != nullptr && check_point(s, a[1], rod_points))
             {
-                first_step const kernel{rods[static_cast<std::size_t>(a[0])],
+                first_step const kernel{make_rod(*simulation),
                     static_cast<std::uint32_t>(a[1]), static_cast<float>(a[2])};
                 set_found_step(s, available.kernels.run(kernel, s));
             }
@@ -83,39 +73,39 @@ namespace agents {
     // of different models can be compared.
     definition const& rod_definition()
     {
-        static definition const rod = {"rod", 1,
-            "Answers questions about the temperatures along something long and "
-            "thin, such as a rod, whose two ends, left and right, keep their "
-            "temperature. A point has one number. How warm a point is after "
-            "some steps, and when it reaches a temperature.",
-
-            "You answer questions about a heated rod. Use one tool at a "
-            "time. First run a simulation, then read values from its result, "
-            "then call answer. Never guess a temperature.",
-
-            {{"run_simulation",
-                 "Simulates a heated rod with points 0 to 20. The two ends "
-                 "keep their temperature. Returns the id of the result.",
-                 {{"left", "number", "temperature of point 0"},
-                     {"right", "number", "temperature of point 20"},
-                     {"initial", "number",
-                         "temperature of all other points at step 0"}},
-                 "result", -1, &run_simulation},
-                {"read_value",
-                    "Reads the temperature of one point at one time step from "
-                    "a result.",
-                    {{"result", "integer", "id of the result"},
+        static definition const rod = {
+            .name = "rod",
+            .version = 1,
+            .description =
+                "Answers questions about the temperatures along something "
+                "long and thin, such as a rod, whose two ends, left and "
+                "right, keep their temperature. A point has one number. How "
+                "warm a point is after some steps, and when it reaches a "
+                "temperature.",
+            .instructions =
+                "You answer questions about a heated rod. Use one tool at a "
+                "time. First run a simulation, then read values from its "
+                "result, then call answer. Never guess a temperature.",
+            .tools = {{"run_simulation",
+                          "Simulates a heated rod with points 0 to 20. The two "
+                          "ends keep their temperature. Returns the id of the "
+                          "result.",
+                          {{"left", "number", "temperature of point 0"},
+                              {"right", "number", "temperature of point 20"},
+                              initial_parameter},
+                          "result", -1, &run_simulation},
+                {"read_value", read_value_text,
+                    {result_parameter,
                         {"point", "integer", "0 to 20, the middle is 10"},
                         {"step", "integer", "time step, 0 to 2000"}},
                     "temperature", 2, &read_value},
-                {"find_step",
-                    "Finds the first time step at which one point of a result "
-                    "reaches a temperature.",
-                    {{"result", "integer", "id of the result"},
+                {"find_step", find_step_text,
+                    {result_parameter,
                         {"point", "integer", "0 to 20, the middle is 10"},
-                        {"temperature", "number", "the temperature to reach"}},
+                        temperature_parameter},
                     "step", -1, &find_step},
-                answer_tool()}};
+                answer_tool()},
+        };
         return rod;
     }
 }    // namespace agents
