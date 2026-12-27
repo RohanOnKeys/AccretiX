@@ -19,34 +19,46 @@
 
 namespace agents {
 
-    // Runs the kernels of the tools (simulation.hpp), and records in the step
-    // where each one ran.
+    // the simulations of the plate, see plate.hpp
+    struct plate_value_at;
+    struct plate_first_step;
+
+    // Runs the kernels of the rod (simulation.hpp) and the simulations of the
+    // plate (plate.hpp), and records in the step where each one ran.
     //
-    // Built with Tensix cores (ACCRETIX_HAVE_TENSIX), it runs them through a
-    // choosing_executor, on a Tensix core of this locality where the hint
-    // chooses one. It takes the core at its first call from the pool of the
-    // locality, and keeps it until it is destroyed: an agent holds it in a
-    // member that isn't serialized, so the core goes back to the pool when the
-    // agent moves. Without a free core it tries again at the next call; a core
-    // that failed is given up, and the next call takes another one.
+    // Built with Tensix cores (ACCRETIX_HAVE_TENSIX), each one runs on a Tensix
+    // core of this locality or on its CPUs, as tools_hint chooses. The cores
+    // come from the pool of the locality:
+    // - The rod's kernels run through a choosing_executor. It takes a core at
+    //   the first call, and keeps it until the kernel_runner is destroyed: an
+    //   agent holds that in a member that isn't serialized, so the core goes
+    //   back to the pool when the agent moves. Without a free core it tries
+    //   again at the next call; a core that failed is given up, and the next
+    //   call takes another one.
+    // - A simulation of the plate has a core for itself, from its first to its
+    //   last step (tensix::run_simulation).
     //
-    // Without Tensix cores, the kernels run here.
+    // Without Tensix cores, all of them run here.
     class ACCRETIX_EXPORT kernel_runner
     {
     public:
         kernel_runner();
         ~kernel_runner();
 
-        // A copy has no core: cores aren't shared between agents
-        kernel_runner(kernel_runner const&);
+        // Can't be copied: cores aren't shared between agents
         kernel_runner(kernel_runner&&) noexcept;
-        kernel_runner& operator=(kernel_runner const&);
         kernel_runner& operator=(kernel_runner&&) noexcept;
 
         float run(value_at const& k, step& s);
         found_step run(first_step const& k, step& s);
 
+        float run(plate_value_at const& simulation, step& s);
+        found_step run(plate_first_step const& simulation, step& s);
+
     private:
+        template <typename Kernel>
+        auto run_kernel(Kernel const& k, step& s);
+
         struct executor;    // the choosing_executor, if it has been made
         std::unique_ptr<executor> executor_;
     };

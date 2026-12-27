@@ -15,7 +15,7 @@
 #include "agents/conversation.hpp"
 #include "agents/definition.hpp"
 
-#include <hpx/functional/function.hpp>
+#include <hpx/modules/functional.hpp>
 
 #include <string>
 

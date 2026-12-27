@@ -6,7 +6,7 @@
 
 // The Tensix cores of a locality: the options, the pool of cores that each
 // locality sets up from them when it starts, and the counts of the pools for
-// the hub. Only with ACCRETIX_WITH_TENSIX.
+// the program. Only built with the option ACCRETIX_WITH_TENSIX.
 //
 // Every locality has a pool of its own (the module async_tensix's core_pool),
 // also those that hpxrun.py starts and in which hpx_main doesn't run: it is set
@@ -15,7 +15,7 @@
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/program_options.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,8 @@
 
 namespace agents::tensix {
 
-    // --tensix, --tensix-cores, --tensix-node
+    // --tensix, --tensix-cores and --tensix-node, which start_locality reads,
+    // and --expect-tensix, which the program checks at its end
     hpx::program_options::options_description command_line_options();
 
     // For hpx::init_params: sets up the pool of this locality from its command
@@ -38,8 +39,8 @@ namespace agents::tensix {
     // Whether every call should run on the Tensix side (--tensix=...,always)
     bool force_tensix();
 
-    // The options of this file as given, to pass them on to the localities
-    // that the host starts
+    // The options that start_locality reads, as given, to pass them on to the
+    // localities that the host starts
     std::vector<std::string> options_to_pass_on(
         hpx::program_options::variables_map const& vm);
 

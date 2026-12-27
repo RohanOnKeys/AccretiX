@@ -7,7 +7,6 @@
 // Registers the kinds of agents of this library as plugins of HPX, so that the
 // runtime finds them when it starts (see agent_factory.hpp).
 
-#include <hpx/hpx.hpp>
 #include <hpx/modules/plugin_factories.hpp>
 
 #include "agents/agent_factory.hpp"

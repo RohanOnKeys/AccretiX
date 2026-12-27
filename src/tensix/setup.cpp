@@ -4,23 +4,34 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/async_tensix.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/program_options.hpp>
+#include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/timing.hpp>
 
 #include "tensix/setup.hpp"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,27 +43,31 @@ namespace agents::tensix {
 
         // The settings of this locality, written once by start_locality
         // before any agent runs here
-        std::atomic<bool> force{false};
+        bool force = false;
         std::string where_text = "off";
-        std::chrono::steady_clock::time_point pool_start;
+        hpx::chrono::high_resolution_timer pool_timer;    // since its setup
 
-        // The columns of the Tensix cores, in translated coordinates. Each of
-        // the four nodes of a card takes three of them, 30 cores: then no node
-        // takes a core of another, and nothing has to be arranged across the
-        // card. All rows of a column are tried before the next column.
+        // The columns of the Tensix cores, in translated coordinates. Each node
+        // of a card takes three of them, 30 cores: then no node takes a core of
+        // another, and nothing has to be arranged across the card. All rows of
+        // a column are tried before the next column.
         constexpr std::array<unsigned, 12> columns = {
             1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14};
         constexpr unsigned first_row = 2;
         constexpr unsigned last_row = 11;
 
+        constexpr int num_nodes = 4;
+        constexpr std::size_t columns_per_node = columns.size() / num_nodes;
+
         std::vector<std::pair<unsigned, unsigned>> share_of(
             std::size_t const node)
         {
             std::vector<std::pair<unsigned, unsigned>> share;
-            for (std::size_t c = 3 * node; c != 3 * node + 3; ++c)
+            for (unsigned const x : std::span(columns).subspan(
+                     node * columns_per_node, columns_per_node))
             {
                 for (unsigned y = first_row; y <= last_row; ++y)
-                    share.emplace_back(columns[c], y);
+                    share.emplace_back(x, y);
             }
             return share;
         }
@@ -64,10 +79,11 @@ namespace agents::tensix {
         {
             if (value == "auto")
                 return std::nullopt;
-            if (value.size() == 1 && value[0] >= '0' && value[0] <= '3')
+            if (value.size() == 1 && value[0] >= '0' &&
+                value[0] < '0' + num_nodes)
                 return static_cast<std::size_t>(value[0] - '0');
-            throw std::invalid_argument(
-                "--tensix-node: 0 to 3 or auto, not " + value);
+            throw std::invalid_argument(hpx::util::format(
+                "--tensix-node: 0 to 3 or auto, not {}", value));
         }
 
         // --tensix: card, off, or ttsim=<libttsim_bh.so>, each with an
@@ -75,12 +91,10 @@ namespace agents::tensix {
         htx::pool_options parse(std::string value, std::size_t const cores,
             std::optional<std::size_t> const node)
         {
-            std::string const always = ",always";
-            if (value.size() > always.size() &&
-                value.compare(
-                    value.size() - always.size(), always.size(), always) == 0)
+            constexpr std::string_view always = ",always";
+            if (value.size() > always.size() && value.ends_with(always))
             {
-                force.store(true, std::memory_order_relaxed);
+                force = true;
                 value.resize(value.size() - always.size());
             }
 
@@ -90,16 +104,17 @@ namespace agents::tensix {
             {
                 options.where = htx::pool_options::kind::card;
             }
-            else if (value.rfind("ttsim=", 0) == 0)
+            else if (constexpr std::string_view ttsim = "ttsim=";
+                value.starts_with(ttsim))
             {
                 options.where = htx::pool_options::kind::ttsim;
-                options.ttsim_library = value.substr(6);
+                options.ttsim_library = value.substr(ttsim.size());
             }
             else if (value != "off")
             {
-                throw std::invalid_argument(
-                    "--tensix: card, off or ttsim=<libttsim_bh.so>, not " +
-                    value);
+                throw std::invalid_argument(hpx::util::format(
+                    "--tensix: card, off or ttsim=<libttsim_bh.so>, not {}",
+                    value));
             }
 
             // Which node this is, only the card can tell, and only a locality
@@ -113,7 +128,7 @@ namespace agents::tensix {
             return options;
         }
 
-        // What the hub asks every locality for at the end
+        // What collect_pool_reports asks every locality for
         pool_report local_pool_report()
         {
             pool_report r;
@@ -129,9 +144,7 @@ namespace agents::tensix {
                 r.retired = c.retired;
                 r.leased_seconds = c.leased_seconds;
                 r.kernel_cycles = c.kernel_cycles;
-                r.seconds = std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() - pool_start)
-                                .count();
+                r.seconds = pool_timer.elapsed();
             }
             return r;
         }
@@ -163,8 +176,8 @@ namespace agents::tensix {
              "the Tensix cores of the tools' kernels: card (the card this "
              "Linux runs on, the default on its nodes), ttsim=<libttsim_bh.so> "
              "(a simulated card for each locality), or off (the default "
-             "elsewhere); with \",always\" every call runs on the Tensix side, "
-             "otherwise on the faster side so far")
+             R"(elsewhere); with ",always" every call runs on the Tensix )"
+             "side, otherwise on the faster side so far")
             ("tensix-cores", value<std::size_t>()->default_value(4),
              "the most Tensix cores the pool of a locality takes at a time; "
              "on the card at most the 30 of the node's share")
@@ -202,12 +215,12 @@ namespace agents::tensix {
             where_text = options.where == htx::pool_options::kind::card ?
                 "card" :
                 "ttsim";
-            pool_start = std::chrono::steady_clock::now();
+            pool_timer.restart();
             htx::set_local_pool(std::make_shared<htx::core_pool>(options));
         }
         catch (std::exception const& e)
         {
-            where_text = std::string("none: ") + e.what();
+            where_text = hpx::util::format("none: {}", e.what());
             std::fprintf(stderr, "locality %u: no Tensix cores: %s\n",
                 hpx::get_locality_id(), e.what());
         }
@@ -222,25 +235,28 @@ namespace agents::tensix {
 
     bool force_tensix()
     {
-        return force.load(std::memory_order_relaxed);
+        return force;
     }
 
     std::vector<std::string> options_to_pass_on(
         hpx::program_options::variables_map const& vm)
     {
-        return {"--tensix=" + vm["tensix"].as<std::string>(),
-            "--tensix-cores=" +
-                std::to_string(vm["tensix-cores"].as<std::size_t>()),
+        return {
+            hpx::util::format("--tensix={}", vm["tensix"].as<std::string>()),
+            hpx::util::format(
+                "--tensix-cores={}", vm["tensix-cores"].as<std::size_t>()),
             // as given: with auto, each locality finds its own node
-            "--tensix-node=" + vm["tensix-node"].as<std::string>()};
+            hpx::util::format(
+                "--tensix-node={}", vm["tensix-node"].as<std::string>())};
     }
 
     std::vector<pool_report> collect_pool_reports()
     {
         std::vector<hpx::future<pool_report>> asked;
-        for (hpx::id_type const& l : hpx::find_all_localities())
-            asked.push_back(
-                hpx::async<agents_tensix_local_pool_report_action>(l));
+        std::ranges::transform(hpx::find_all_localities(),
+            std::back_inserter(asked), [](hpx::id_type const& l) {
+                return hpx::async<agents_tensix_local_pool_report_action>(l);
+            });
 
         // A locality that is gone, or about to go, doesn't hold up the rest
         auto const until =
@@ -248,18 +264,14 @@ namespace agents::tensix {
         std::vector<pool_report> reports;
         for (auto& f : asked)
         {
-            if (f.wait_until(until) != hpx::future_status::ready ||
-                f.has_exception())
+            if (f.wait_until(until) == hpx::future_status::ready &&
+                !f.has_exception())
             {
-                continue;
+                reports.push_back(f.get());
             }
-            reports.push_back(f.get());
         }
 
-        std::sort(reports.begin(), reports.end(),
-            [](pool_report const& a, pool_report const& b) {
-                return a.locality < b.locality;
-            });
+        std::ranges::sort(reports, {}, &pool_report::locality);
         return reports;
     }
 }    // namespace agents::tensix

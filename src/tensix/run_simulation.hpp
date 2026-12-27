@@ -9,23 +9,22 @@
 //
 // This is choosing_executor for more than one kernel: the data stays on one
 // side, so the side is chosen once, by the same hints and the same statistics.
-// The time is that of everything that the choice costs: taking the core, copying
-// the data, and all steps.
+// The time is that of everything that the choice costs: taking the core,
+// copying the data, and all steps.
 
 #pragma once
 
-#include <hpx/execution.hpp>
 #include <hpx/modules/async_tensix.hpp>
 #include <hpx/modules/compute_local.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/tensix_algorithms.hpp>
+#include <hpx/modules/timing.hpp>
 
 #include "tensix/choosing_executor.hpp"
 #include "tensix/kernel_statistics.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 namespace agents::tensix {
@@ -58,13 +57,10 @@ namespace agents::tensix {
 
         kernel_statistics& stats = this_locality_statistics();
         choice c = hint(stats.get(key));
-        auto start = std::chrono::steady_clock::now();
+        hpx::chrono::high_resolution_timer timer;
 
         auto const done = [&](result_type const& r) {
-            // the time after a failure would count for the CPUs
-            if (c.why != reason::failed)
-                stats.add_time(key, c.where, detail::seconds_since(start));
-            stats.count(c.where, c.why);
+            stats.record(key, c, timer.elapsed());
             return ran<result_type>{r, c};
         };
 
@@ -78,7 +74,7 @@ namespace agents::tensix {
             if (cores.targets.empty())
             {
                 c = {side::cpus, reason::no_cores};
-                start = std::chrono::steady_clock::now();
+                timer.restart();
             }
             else
             {

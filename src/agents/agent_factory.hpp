@@ -23,10 +23,13 @@
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/distribution_policies.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/ini.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/plugin_factories.hpp>
-#include <hpx/preprocessor/cat.hpp>
-#include <hpx/preprocessor/expand.hpp>
+#include <hpx/modules/preprocessor.hpp>
+#include <hpx/modules/runtime_components.hpp>
 
 #include "agents/agent.hpp"
 #include "agents/conversation.hpp"
@@ -157,11 +160,8 @@ struct hpx::traits::plugin_config_data<agents::agent_factory<Definition, Agent>>
         definition_function, ::agents::server::agent, name)                    \
     /**/
 
-// The same for a kind with a component of its own
-//
-// Not tried yet: no kind has a component of its own so far, and nothing shows
-// that a component registered in a plugin library is created on the started
-// localities. The first such kind needs a test that does.
+// The same for a kind with a component of its own. No kind of AccretiX has one,
+// so no test creates such a component on a started locality.
 //
 // The plugin name is pasted with ## by ACCRETIX_REGISTER_AGENT_ and by HPX's
 // macros, and an argument that is pasted isn't expanded first. The inner

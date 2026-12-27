@@ -35,7 +35,10 @@ namespace agents {
         char const* description;
 
         // whether it takes a text, otherwise it takes a number
-        ACCRETIX_EXPORT bool is_text() const;
+        bool is_text() const
+        {
+            return std::string_view(type) == "string";
+        }
     };
 
     // A tool: what the model reads about it, and the function that runs it.
@@ -93,7 +96,10 @@ namespace agents {
         bool coordinates = false;
 
         // The name and the version, for the conversations of new agents
-        ACCRETIX_EXPORT agent_kind kind() const;
+        agent_kind kind() const
+        {
+            return {name, version};
+        }
 
         // The tool with this name, or nullptr
         ACCRETIX_EXPORT tool const* find_tool(std::string_view name) const;
@@ -110,9 +116,8 @@ namespace agents {
 
     // The definition of an agent, or that of the routing (router.hpp). Throws
     // std::runtime_error if this program has none with this name, or has it in
-    // another version. The hub doesn't catch that (it isn't an hpx::exception),
-    // as a new agent on another locality wouldn't help: it ends the program with
-    // this message.
+    // another version. The hub refuses a question for such an agent (see
+    // is_refused_question in hub.hpp).
     ACCRETIX_EXPORT definition const& get_definition(agent_kind const& kind);
 
     // Runs the tool that the model has asked for, and returns the step with its

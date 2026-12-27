@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include <hpx/allocator_support/default_init_allocator.hpp>
+#include <hpx/modules/allocator_support.hpp>
 
 #include <vector>
 
