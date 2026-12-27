@@ -17,15 +17,14 @@
 
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
+#include "agents/questions.hpp"
 #include "agents/router.hpp"
 #include "agents/services.hpp"
 #include "model/scripts.hpp"
 
 #include <cmath>
 #include <cstddef>
-#include <fstream>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -33,38 +32,6 @@
 using namespace agents;
 
 namespace {
-
-    struct task
-    {
-        std::string question;
-        double answer = 0;
-        double accepted_error = 0;
-        double rod = 0;
-        double plate = 0;
-    };
-
-    std::vector<task> read_tasks(std::string const& file)
-    {
-        std::vector<task> tasks;
-        std::ifstream in(file);
-        task next;
-        for (std::string line; std::getline(in, line); /**/)
-        {
-            // the partial answers are in the comment before the question
-            if (line[0] == '#')
-            {
-                std::istringstream(line.substr(1)) >> next.rod >> next.plate;
-                continue;
-            }
-            std::size_t const a = line.find('|');
-            std::size_t const b = line.find('|', a + 1);
-            next.question = line.substr(0, a - 1);
-            next.answer = std::stod(line.substr(a + 1));
-            next.accepted_error = std::stod(line.substr(b + 1));
-            tasks.push_back(next);
-        }
-        return tasks;
-    }
 
     // what an agent does, with the scripted model
     conversation run(definition const& d, std::string const& question,
@@ -90,11 +57,16 @@ namespace {
         });
     }
 
-    void test_questions(std::vector<task> const& tasks)
+    void test_questions(std::vector<known_question> const& tasks)
     {
         HPX_TEST_EQ(tasks.size(), std::size_t(12));
-        for (task const& t : tasks)
+        for (known_question const& t : tasks)
         {
+            HPX_TEST_EQ(t.kind, std::string(coordinator_definition().name));
+            HPX_TEST_EQ(t.parts.size(), std::size_t(2));
+            if (t.parts.size() != 2)
+                continue;
+
             // the model gives it to the coordinator
             conversation const routing = route(t.question, &choose_next_call);
             HPX_TEST(get_decision(routing) == &coordinator_definition());
@@ -106,14 +78,14 @@ namespace {
             HPX_TEST(c.is_done());
             if (!c.is_done())
                 continue;
-            HPX_TEST_LTE(std::abs(c.answer() - t.answer), t.accepted_error);
+            HPX_TEST_LTE(std::abs(c.answer() - t.right), t.error);
 
-            // both agents were asked once
+            // both agents were asked once, first the one for the rod
             HPX_TEST_EQ(c.steps.size(), std::size_t(3));
             HPX_TEST_EQ(c.steps[0].call.name, std::string("ask_rod_agent"));
             HPX_TEST_EQ(c.steps[1].call.name, std::string("ask_plate_agent"));
-            HPX_TEST_LTE(std::abs(c.steps[0].result - t.rod), 0.01);
-            HPX_TEST_LTE(std::abs(c.steps[1].result - t.plate), 0.01);
+            HPX_TEST_LTE(std::abs(c.steps[0].result - t.parts[0]), 0.01);
+            HPX_TEST_LTE(std::abs(c.steps[1].result - t.parts[1]), 0.01);
         }
     }
 
@@ -164,7 +136,7 @@ namespace {
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
-    test_questions(read_tasks(vm["questions"].as<std::string>()));
+    test_questions(read_questions(vm["questions"].as<std::string>()));
     test_errors();
     return hpx::finalize();
 }

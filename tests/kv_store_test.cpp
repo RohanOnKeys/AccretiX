@@ -7,9 +7,9 @@
 // The KV store as a component: parts added and read back through its
 // actions, a refused part as an error at the sender, owner epochs and erased
 // sessions, and the store moving to every other locality with its sessions
-// and its owner. The moves need more than one
-// locality: the test kv_store_moved runs it with hpxrun.py on 2, and it
-// prints to how many other localities it moved the store.
+// and its owner. The moves need more than one locality: the test
+// kv_store_moved runs it with hpxrun.py on 2, and it prints to how many other
+// localities it moved the store.
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_main.hpp>
@@ -21,79 +21,21 @@
 #include "session_parts.h"
 #include "synthetic_parts.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iostream>
 #include <string>
-#include <utility>
 #include <vector>
 
 using added = agents::session_parts_store::added;
+using synthetic::continue_tokens;
+using synthetic::hold;
 using synthetic::make_part;
 using synthetic::make_tokens;
+using synthetic::same_parts;
 
 namespace {
-
-    bool same_parts(
-        std::vector<session_part> const& a, std::vector<session_part> const& b)
-    {
-        return a.size() == b.size() &&
-            std::equal(a.begin(), a.end(), b.begin(),
-                [](session_part const& x, session_part const& y) {
-                    return x.header.session_id == y.header.session_id &&
-                        x.header.from == y.header.from &&
-                        x.header.to == y.header.to &&
-                        x.header.prefix_hash == y.header.prefix_hash &&
-                        x.payload == y.payload;
-                });
-    }
-
-    // the store's parts of `id`, merged, equal the part made for all of
-    // `tokens`
-    bool holds(agents::kv_store const& store, std::string const& id,
-        std::vector<llama_token> const& tokens)
-    {
-        std::vector<session_part> const parts = store.parts(id).get();
-        if (parts.empty())
-            return false;
-        session_part const merged = session_parts_merge(parts);
-        session_part const whole =
-            make_part(tokens, 0, static_cast<std::uint32_t>(tokens.size()), id);
-        return merged.header.to == whole.header.to &&
-            merged.payload == whole.payload;
-    }
-
-    // whether the store refuses the part, as an error at the sender
-    bool add_refused(agents::kv_store const& store, session_part part,
-        std::uint64_t const owner)
-    {
-        try
-        {
-            store.add_part(std::move(part), owner).get();
-            return false;
-        }
-        catch (std::exception const&)
-        {
-            return true;
-        }
-    }
-
-    // whether the store refuses to erase the session
-    bool erase_refused(agents::kv_store const& store, std::string const& id,
-        std::uint64_t const owner)
-    {
-        try
-        {
-            store.erase(id, owner).get();
-            return false;
-        }
-        catch (std::exception const&)
-        {
-            return true;
-        }
-    }
 
     // a conversation of two turns, the second one trimmed
     void fill(agents::kv_store const& store, std::string const& id,
@@ -104,9 +46,7 @@ namespace {
             added::appended);
         HPX_TEST(store.add_part(make_part(tokens, 10, 15, id), owner).get() ==
             added::appended);
-        tokens.resize(12);
-        for (llama_token x : make_tokens(8, 500))
-            tokens.push_back(x);
+        tokens = continue_tokens(tokens, 12, 8, 500);
         HPX_TEST(store.add_part(make_part(tokens, 12, 20, id), owner).get() ==
             added::truncated);
     }
@@ -119,12 +59,14 @@ namespace {
         std::vector<llama_token> t;
         fill(store, "a", t, owner);
         HPX_TEST_EQ(store.end("a").get(), 20u);
-        HPX_TEST(holds(store, "a", t));
+        HPX_TEST(hold(store.parts("a").get(), t, "a"));
 
         // a gap: refused at the sender, the session unchanged
         std::vector<session_part> const before = store.parts("a").get();
-        HPX_TEST(add_refused(
-            store, make_part(make_tokens(40, 1), 30, 35, "a"), owner));
+        HPX_TEST_THROW(
+            store.add_part(make_part(make_tokens(40, 1), 30, 35, "a"), owner)
+                .get(),
+            std::exception);
         HPX_TEST(same_parts(store.parts("a").get(), before));
 
         agents::kv_store_stats const s = store.stats().get();
@@ -147,8 +89,10 @@ namespace {
         std::vector<llama_token> const t = make_tokens(10, 100);
 
         // nobody has claimed it yet
-        HPX_TEST(add_refused(store, make_part(t, 0, 10, "a"), 0));
-        HPX_TEST(add_refused(store, make_part(t, 0, 10, "a"), 1));
+        HPX_TEST_THROW(
+            store.add_part(make_part(t, 0, 10, "a"), 0).get(), std::exception);
+        HPX_TEST_THROW(
+            store.add_part(make_part(t, 0, 10, "a"), 1).get(), std::exception);
 
         std::uint64_t const first = store.claim().get();
         HPX_TEST(store.add_part(make_part(t, 0, 5, "a"), first).get() ==
@@ -158,15 +102,17 @@ namespace {
         // session stays as it was
         std::uint64_t const second = store.claim().get();
         HPX_TEST(second > first);
-        HPX_TEST(add_refused(store, make_part(t, 5, 10, "a"), first));
-        HPX_TEST(erase_refused(store, "a", first));
+        HPX_TEST_THROW(store.add_part(make_part(t, 5, 10, "a"), first).get(),
+            std::exception);
+        HPX_TEST_THROW(store.erase("a", first).get(), std::exception);
         HPX_TEST_EQ(store.end("a").get(), 5u);
         HPX_TEST(store.add_part(make_part(t, 5, 10, "a"), second).get() ==
             added::appended);
 
         // erased: a part still on its way is refused, also one from 0
         store.erase("a", second).get();
-        HPX_TEST(add_refused(store, make_part(t, 0, 10, "a"), second));
+        HPX_TEST_THROW(store.add_part(make_part(t, 0, 10, "a"), second).get(),
+            std::exception);
         HPX_TEST_EQ(store.end("a").get(), 0u);
 
         // other sessions go on
@@ -193,8 +139,10 @@ namespace {
         std::uint64_t const owner = store.claim().get();
         std::vector<llama_token> t;
         fill(store, "b", t, owner);
-        HPX_TEST(add_refused(
-            store, make_part(make_tokens(40, 1), 30, 35, "b"), owner));
+        HPX_TEST_THROW(
+            store.add_part(make_part(make_tokens(40, 1), 30, 35, "b"), owner)
+                .get(),
+            std::exception);
         std::vector<session_part> const before = store.parts("b").get();
 
         // A part larger than HPX's zero-copy threshold (8 KB): its payload
@@ -202,7 +150,7 @@ namespace {
         std::vector<llama_token> const big = make_tokens(2000, 1000);
         HPX_TEST(store.add_part(make_part(big, 0, 2000, "big"), owner).get() ==
             added::appended);
-        HPX_TEST(holds(store, "big", big));
+        HPX_TEST(hold(store.parts("big").get(), big, "big"));
 
         // an erased session, which stays erased after the moves
         std::vector<llama_token> const c = make_tokens(10, 900);
@@ -216,8 +164,7 @@ namespace {
         HPX_TEST(
             hpx::get_colocation_id(store.get_id()).get() == hpx::find_here());
         HPX_TEST(same_parts(store.parts("b").get(), before));
-        for (llama_token x : make_tokens(5, 700))
-            t.push_back(x);
+        t = continue_tokens(t, 20, 5, 700);
         HPX_TEST(store.add_part(make_part(t, 20, 25, "b"), owner).get() ==
             added::appended);
 
@@ -225,9 +172,10 @@ namespace {
             store.get_id(), there)
             .get();
         HPX_TEST(hpx::get_colocation_id(store.get_id()).get() == there);
-        HPX_TEST(holds(store, "b", t));
-        HPX_TEST(holds(store, "big", big));
-        HPX_TEST(add_refused(store, make_part(c, 0, 10, "c"), owner));
+        HPX_TEST(hold(store.parts("b").get(), t, "b"));
+        HPX_TEST(hold(store.parts("big").get(), big, "big"));
+        HPX_TEST_THROW(store.add_part(make_part(c, 0, 10, "c"), owner).get(),
+            std::exception);
         agents::kv_store_stats const s = store.stats().get();
         HPX_TEST_EQ(s.parts, std::size_t(5));
         HPX_TEST_EQ(s.added, std::size_t(6));

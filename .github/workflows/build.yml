@@ -4,11 +4,13 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Builds the demonstrator and runs its tests, in the image with HPX and the HPX
-# engine of llama.cpp that the workflow "HPX engine image" of
-# TheHPXProject/llama.cpp (branch hpx-engine) builds. Built twice: without and
-# with the language model; the tests run the build without it, they need no
-# model file.
+# Builds the demonstrator in three ways, and runs the tests of each: without and
+# with the language model (job "build"), and with the tools on Tensix cores (job
+# "tensix").
+#
+# CMake leaves out the tests whose needs aren't met, for instance without the
+# simulator of the Tensix cores. So before the tests run, the number of tests
+# that ctest has is checked against a minimum, to be raised with new tests.
 
 name: Build
 
@@ -22,6 +24,8 @@ permissions:
   packages: read
 
 jobs:
+  # In the image with HPX and the HPX engine of llama.cpp that the workflow "HPX
+  # engine image" of TheHPXProject/llama.cpp (branch hpx-engine) builds
   build:
     runs-on: ubuntu-latest
 
@@ -51,6 +55,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 39
         ctest --test-dir build --output-on-failure
 
     # A small language model for the tests that need a real one: Qwen3-0.6B
@@ -73,9 +78,9 @@ jobs:
         fi
         echo "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031  $f" | sha256sum -c
 
-    # the language model through the engine installed in the image; its tests
-    # add those of the KV store (session_parts_store, kv_store, kv_store_moved),
-    # which use synthetic parts, and those with the test model (demo.model.*)
+    # The language model through the engine installed in the image. This adds the
+    # tests of the KV store and of the replies, which need no model, and those
+    # with the test model (demo.model.*).
     - name: Configure with the language model
       shell: bash
       run: |
@@ -91,15 +96,15 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -cE 'kv_store|session_parts_store')" -ge 3
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 46
         test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 2
         ctest --test-dir build-llama --output-on-failure
 
   # The demonstrator with the tools' kernels on Tensix cores, simulated: in the
   # image with HPX built with the modules of hpx-blackhole-modules, sfpi and
   # ttsim, built by its workflow "Tensix images" (public, no credentials). The
-  # module's setup finds ttsim through TTSIM_ROOT of the image, and the tests
-  # run every demonstrator test also with Tensix cores.
+  # module's setup finds ttsim through TTSIM_ROOT of the image. The tests run
+  # most of the demonstrator's tests also with Tensix cores (demo.tensix.*).
   tensix:
     runs-on: ubuntu-latest
     container: ghcr.io/thehpxproject/hpx-tensix:latest
@@ -118,9 +123,9 @@ jobs:
       run: |
         cmake --build build -j 4
 
-    # without the simulator, the tests with Tensix cores would be missing
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 21
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 76
+        test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 37
         ctest --test-dir build --output-on-failure

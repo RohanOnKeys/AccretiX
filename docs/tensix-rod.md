@@ -139,7 +139,7 @@ With ttsim (`HPX_TENSIX_TTSIM_LIBRARY`), each locality simulates a card of its o
 - `tensix.agent_stop`: a stopped agent gives back its Tensix core;
 - `demo.tensix.*`: the demonstrator's tests again, with agents moved, parked, lost and killed with their locality, each with `--expect-tensix`, which fails a run whose kernels didn't run where it asks; and runs that ask for the Tensix side for every call (`--expect-tensix=all`: calls run on the CPUs only if no core was free or a Tensix call failed, and at least one ran on a Tensix core), with the share of another node, with 16 agents on 2 cores, with the 16 x 16 plates and with both kinds of agents.
 
-The tests use ttsim only. In ttsim each locality simulates a card of its own, so the tests check that a core is reset, and not the lock between two programs of a node; that was checked on the card. CI runs the tests of `tests/tensix` in a job of its own. On the card the demonstrator has been run by hand on the nodes with `--tensix=card` ([README](../README.md#on-tensix-cores)); started from the host it is still open ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)). `rod_crossover --card` measures the crossover.
+The tests use ttsim only. In ttsim each locality simulates a card of its own, so the tests check that a core is reset, and not the lock between two programs of a node; that was checked on the card. CI builds with the Tensix cores in a job of its own, and runs all tests there. On the card the demonstrator has been run by hand on the nodes with `--tensix=card` ([README](../README.md#on-tensix-cores)); started from the host it is still open ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)). `rod_crossover --card` measures the crossover.
 
 ## Not covered here
 

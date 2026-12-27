@@ -19,28 +19,20 @@
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
 #include "model/model.hpp"
+#include "test_helpers.hpp"
 
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <string>
 
-namespace {
+using agents::test::new_model;
 
-    agents::conversation new_conversation()
-    {
-        // the script needs about ten steps for this kind of question
-        return {agents::rod_definition().kind(),
-            "The left end has 90 degrees, the right end 0, and the rest starts "
-            "at 0. After how many steps does the middle reach 20 degrees?",
-            {}};
-    }
+namespace {
 
     agents::agent new_agent(agents::model const& m)
     {
-        return hpx::new_<agents::agent>(
-            hpx::find_here(), new_conversation(), m.get_id());
+        return agents::test::new_rod_agent(m, agents::test::search_question);
     }
 
     double finish(agents::agent const& a)
@@ -50,20 +42,6 @@ namespace {
             c = a.do_step().get();
         HPX_TEST(c.is_done());
         return c.is_done() ? c.answer() : -1;
-    }
-
-    template <typename F>
-    bool throws(F&& f)
-    {
-        try
-        {
-            f();
-        }
-        catch (std::exception const&)
-        {
-            return true;
-        }
-        return false;
     }
 
     // An agent saved after any number of steps, and lost then
@@ -101,15 +79,15 @@ namespace {
             agents::agent_base(new_agent(m).get_id()).save().get();
         ++s.kind.version;
         s.data.clear();
-        HPX_TEST(throws([&] { agents::restore_agent(s, m.get_id()).get(); }));
+        HPX_TEST_THROW(
+            agents::restore_agent(s, m.get_id()).get(), std::exception);
     }
 
     // Saving doesn't wait for a step, stopping does
     void test_while_working()
     {
         // a model that thinks for 200 ms
-        agents::model const slow = hpx::new_<agents::model>(
-            hpx::find_here(), std::size_t(1), std::int64_t(200000));
+        agents::model const slow = new_model(200000);
         agents::agent const a = new_agent(slow);
         agents::agent_base const base(a.get_id());
 
@@ -125,7 +103,7 @@ namespace {
         HPX_TEST_EQ(step.get().steps.size(), std::size_t(1));
 
         // no more steps, but the state is there
-        HPX_TEST(throws([&] { a.do_step().get(); }));
+        HPX_TEST_THROW(a.do_step().get(), std::exception);
         HPX_TEST_EQ(
             agents::from_saved_state<agents::conversation>(base.save().get())
                 .steps.size(),
@@ -152,7 +130,7 @@ namespace {
 
         agents::saved_state const s = base.save().get();
         base.stop().get();
-        HPX_TEST(throws([&] { a.do_step().get(); }));
+        HPX_TEST_THROW(a.do_step().get(), std::exception);
 
         agents::agent const again = agents::restore_agent(s, m.get_id());
         HPX_TEST_EQ(finish(again), expected);
@@ -161,8 +139,7 @@ namespace {
 
 int main()
 {
-    agents::model const m = hpx::new_<agents::model>(
-        hpx::find_here(), std::size_t(4), std::int64_t(0));
+    agents::model const m = new_model();
 
     test_save(m);
     test_other_version(m);

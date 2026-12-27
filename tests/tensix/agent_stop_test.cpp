@@ -9,47 +9,29 @@
 // pool of one core and the scripted model.
 
 #include <hpx/hpx.hpp>
-#include <hpx/hpx_init.hpp>
-#include <hpx/modules/async_tensix.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "agents/agent.hpp"
 #include "agents/agent_base.hpp"
 #include "agents/conversation.hpp"
-#include "agents/definition.hpp"
-#include "agents/heat_agents.hpp"
 #include "model/model.hpp"
+#include "tensix/setup.hpp"
+#include "test_helpers.hpp"
+#include "ttsim.hpp"
 
 #include <cstddef>
-#include <cstdint>
-#include <memory>
 #include <string>
-#include <utility>
 
-namespace htx = hpx::tensix::experimental;
-
-namespace agents::tensix {
-
-    // The tools ask this for each kernel. In place of the one of setup.cpp,
-    // which looks at the options of the demonstrator: here, all kernels run on
-    // the Tensix core, if the agent has one.
-    bool force_tensix()
-    {
-        return true;
-    }
-}    // namespace agents::tensix
+using agents::test::new_model;
+using agents::test::ttsim_pool;
 
 namespace {
 
+    // the script reads one value for this question, so the second step runs a
+    // kernel
     agents::agent new_agent(agents::model const& m)
     {
-        // the script reads one value, so the second step runs a kernel
-        agents::conversation c{agents::rod_definition().kind(),
-            "The left end has 50 degrees, the right end 0, and the rest starts "
-            "at 0. What is the temperature of point 10 after 200 steps?",
-            {}};
-        return hpx::new_<agents::agent>(
-            hpx::find_here(), std::move(c), m.get_id());
+        return agents::test::new_rod_agent(m, agents::test::point_question);
     }
 
     // Simulates the rod and reads a value. Returns where the kernel ran.
@@ -64,60 +46,37 @@ namespace {
 
     void test_stop(std::string const& ttsim)
     {
-        htx::pool_options options;
-        options.where = htx::pool_options::kind::ttsim;
-        options.ttsim_library = ttsim;
-        options.share = {{1, 2}};
-        options.max_cores = 1;
-        htx::set_local_pool(std::make_shared<htx::core_pool>(options));
+        // every kernel runs on the Tensix core, if the agent has one
+        agents::tensix::set_force_tensix(true);
+        ttsim_pool const pool(ttsim, {{1, 2}});
 
-        {
-            agents::model const m = hpx::new_<agents::model>(
-                hpx::find_here(), std::size_t(4), std::int64_t(0));
+        agents::model const m = new_model();
 
-            agents::agent const first = new_agent(m);
-            HPX_TEST(read_value(first) == agents::kernel_side::tensix);
+        agents::agent const first = new_agent(m);
+        HPX_TEST(read_value(first) == agents::kernel_side::tensix);
 
-            // the first agent has the only core
-            agents::agent const second = new_agent(m);
-            HPX_TEST(read_value(second) == agents::kernel_side::cpus);
+        // the first agent has the only core
+        agents::agent const second = new_agent(m);
+        HPX_TEST(read_value(second) == agents::kernel_side::cpus);
 
-            // The first agent still exists, but has given back the core
-            agents::agent_base(first.get_id()).stop().get();
-            agents::agent const third = new_agent(m);
-            HPX_TEST(read_value(third) == agents::kernel_side::tensix);
+        // The first agent still exists, but has given back the core
+        agents::agent_base(first.get_id()).stop().get();
+        agents::agent const third = new_agent(m);
+        HPX_TEST(read_value(third) == agents::kernel_side::tensix);
 
-            // and has nothing left to give back
-            agents::agent_base(first.get_id()).stop().get();
-            HPX_TEST_EQ(htx::get_local_pool()->counts().leases, std::size_t(2));
-            HPX_TEST_EQ(
-                htx::get_local_pool()->counts().retired, std::size_t(0));
+        // and has nothing left to give back
+        agents::agent_base(first.get_id()).stop().get();
+        HPX_TEST_EQ(pool->counts().leases, std::size_t(2));
+        HPX_TEST_EQ(pool->counts().retired, std::size_t(0));
 
-            agents::agent_base(third.get_id()).stop().get();
-        }
-
-        // the pool stops its core here, on this HPX thread
-        htx::set_local_pool(nullptr);
+        agents::agent_base(third.get_id()).stop().get();
     }
 }    // namespace
 
-int hpx_main(hpx::program_options::variables_map& vm)
-{
-    test_stop(vm["ttsim"].as<std::string>());
-    return hpx::finalize();
-}
-
 int main(int argc, char* argv[])
 {
-    hpx::program_options::options_description desc("agent_stop_test");
-    // clang-format off
-    desc.add_options()
-        ("ttsim", hpx::program_options::value<std::string>()->required(),
-         "libttsim_bh.so");
-    // clang-format on
-
-    hpx::init_params params;
-    params.desc_cmdline = desc;
-    HPX_TEST_EQ(hpx::init(hpx_main, argc, argv, params), 0);
-    return hpx::util::report_errors();
+    return agents::test::run_ttsim_test(
+        argc, argv, [](hpx::program_options::variables_map const& vm) {
+            test_stop(vm["ttsim"].as<std::string>());
+        });
 }

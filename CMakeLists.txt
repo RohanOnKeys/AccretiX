@@ -7,7 +7,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(accretix CXX)
 
-# HPX with the distributed runtime, a parcelport, and the component storage
+# HPX with the distributed runtime, a parcelport, supervision, and the
+# components component_storage and process
 find_package(HPX REQUIRED)
 
 option(ACCRETIX_WITH_TESTS "Run the demonstrator as tests with ctest" ON)
@@ -38,49 +39,25 @@ if(ACCRETIX_WITH_LLAMA)
       )
     endif()
 
-    # only the library, the common part and the engine
-    set(LLAMA_BUILD_COMMON
-        ON
-        CACHE BOOL "" FORCE
+    # Only the library, the common part and the engine. llama.cpp's compute
+    # threads are HPX threads (GGML_HPX): they share the cores with the agents
+    # instead of competing with them.
+    foreach(option LLAMA_BUILD_COMMON LLAMA_BUILD_TOOLS
+                   LLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE GGML_HPX
     )
-    set(LLAMA_BUILD_TOOLS
-        ON
-        CACHE BOOL "" FORCE
+      set(${option}
+          ON
+          CACHE BOOL "" FORCE
+      )
+    endforeach()
+    foreach(option LLAMA_BUILD_SERVER LLAMA_BUILD_EXAMPLES LLAMA_BUILD_TESTS
+                   LLAMA_CURL LLAMA_OPENSSL GGML_OPENMP
     )
-    set(LLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE
-        ON
-        CACHE BOOL "" FORCE
-    )
-    set(LLAMA_BUILD_SERVER
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    set(LLAMA_BUILD_EXAMPLES
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    set(LLAMA_BUILD_TESTS
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    set(LLAMA_CURL
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    set(LLAMA_OPENSSL
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    # llama.cpp's compute threads are HPX threads: they share the cores with the
-    # agents instead of competing with them
-    set(GGML_OPENMP
-        OFF
-        CACHE BOOL "" FORCE
-    )
-    set(GGML_HPX
-        ON
-        CACHE BOOL "" FORCE
-    )
+      set(${option}
+          OFF
+          CACHE BOOL "" FORCE
+      )
+    endforeach()
 
     add_subdirectory("${LLAMA_CPP_DIR}" llama.cpp EXCLUDE_FROM_ALL)
   endif()

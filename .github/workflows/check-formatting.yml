@@ -27,7 +27,7 @@ jobs:
         pipx install clang-format==20.1.8
         clang-format --version
         shopt -s globstar
-        clang-format -i src/**/*.cpp src/**/*.hpp
+        clang-format -i {src,tests}/**/*.{cpp,hpp}
         git diff --exit-code
 
   cmake-format:

@@ -16,35 +16,19 @@
 
 #include <hpx/modules/testing.hpp>
 
-#include <algorithm>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 using agents::session_parts_store;
+using synthetic::continue_tokens;
+using synthetic::hold;
 using synthetic::make_part;
 using synthetic::make_tokens;
+using synthetic::same_parts;
 
 namespace {
-
-    // the store's parts of "s", merged, equal the part made for all of
-    // `tokens`
-    bool holds(session_parts_store const& store,
-        std::vector<llama_token> const& tokens)
-    {
-        auto const parts = store.parts("s");
-        if (parts.empty())
-            return tokens.empty();
-        session_part const merged = session_parts_merge(parts);
-        session_part const whole =
-            make_part(tokens, 0, static_cast<std::uint32_t>(tokens.size()));
-        return merged.header.to == whole.header.to &&
-            merged.payload == whole.payload;
-    }
 
     std::size_t bytes_of(
         session_parts_store const& store, std::vector<std::string> const& ids)
@@ -55,19 +39,6 @@ namespace {
                 n += p.payload.size();
         return n;
     }
-
-    bool refused(session_parts_store& store, session_part part)
-    {
-        try
-        {
-            store.add(std::move(part));
-            return false;
-        }
-        catch (std::runtime_error const&)
-        {
-            return true;
-        }
-    }
 }    // namespace
 
 int main()
@@ -76,80 +47,88 @@ int main()
     session_parts_store store;
 
     // the first turns of a conversation
-    std::vector<llama_token> t = make_tokens(15, 100);
+    std::vector<llama_token> const t = make_tokens(15, 100);
     HPX_TEST(store.add(make_part(t, 0, 10)) == added::appended);
     HPX_TEST(store.add(make_part(t, 10, 15)) == added::appended);
     HPX_TEST_EQ(store.end("s"), 15u);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(2));
-    HPX_TEST(holds(store, t));
+    HPX_TEST(hold(store.parts("s"), t));
 
     // a trimmed history: the next turn keeps 12 tokens, inside the last part
-    std::vector<llama_token> t2(t.begin(), t.begin() + 12);
-    for (llama_token x : make_tokens(8, 500))
-        t2.push_back(x);
+    std::vector<llama_token> const t2 = continue_tokens(t, 12, 8, 500);
     HPX_TEST(store.add(make_part(t2, 12, 20)) == added::truncated);
     HPX_TEST_EQ(store.end("s"), 20u);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(3));
-    HPX_TEST(holds(store, t2));
+    HPX_TEST(hold(store.parts("s"), t2));
 
     // cut back exactly at the end of a part: that part stays whole
-    std::vector<llama_token> t3(t2.begin(), t2.begin() + 10);
-    for (llama_token x : make_tokens(15, 900))
-        t3.push_back(x);
+    std::vector<llama_token> const t3 = continue_tokens(t2, 10, 15, 900);
     HPX_TEST(store.add(make_part(t3, 10, 25)) == added::truncated);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(2));
-    HPX_TEST(holds(store, t3));
+    HPX_TEST(hold(store.parts("s"), t3));
 
     // cut back inside the first part
-    std::vector<llama_token> t4(t3.begin(), t3.begin() + 4);
-    for (llama_token x : make_tokens(6, 1300))
-        t4.push_back(x);
+    std::vector<llama_token> const t4 = continue_tokens(t3, 4, 6, 1300);
     HPX_TEST(store.add(make_part(t4, 4, 10)) == added::truncated);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(2));
-    HPX_TEST(holds(store, t4));
+    HPX_TEST(hold(store.parts("s"), t4));
     HPX_TEST_EQ(store.payload_bytes(), bytes_of(store, {"s"}));
 
-    // refused parts leave the session as it was
+    // what the store refuses leaves the session as it was
     std::vector<session_part> const before = store.parts("s");
-    auto const unchanged = [&] {
-        auto const now = store.parts("s");
-        return now.size() == before.size() &&
-            std::equal(now.begin(), now.end(), before.begin(),
-                [](session_part const& a, session_part const& b) {
-                    return a.payload == b.payload &&
-                        a.header.from == b.header.from &&
-                        a.header.to == b.header.to;
-                });
-    };
-    std::vector<llama_token> t5 = t4;
-    for (llama_token x : make_tokens(30, 2000))
-        t5.push_back(x);
-    HPX_TEST(refused(store, make_part(t5, 12, 20)));    // a gap: ends at 10
-    std::vector<llama_token> other = make_tokens(20, 3000);
-    HPX_TEST(refused(store, make_part(other, 8, 12)));    // another history
-    HPX_TEST(refused(store, make_part(t5, 10, 14, "s", 8)));    // model
+    std::vector<llama_token> const t5 = continue_tokens(t4, 10, 30, 2000);
+
+    // A gap: the session ends at 10. The hash of the tokens before the part
+    // doesn't match either, so the text tells which check refused it.
+    try
+    {
+        store.add(make_part(t5, 12, 20));
+        HPX_TEST(false);
+    }
+    catch (std::runtime_error const& e)
+    {
+        HPX_TEST(std::string(e.what()).find("a part is missing") !=
+            std::string::npos);
+    }
+
+    // another history
+    std::vector<llama_token> const other = make_tokens(20, 3000);
+    HPX_TEST_THROW(store.add(make_part(other, 8, 12)), std::runtime_error);
+
+    // another model, and another layout
+    HPX_TEST_THROW(
+        store.add(make_part(t5, 10, 14, "s", 8)), std::runtime_error);
     session_kv_layout wide = synthetic::layout();
     wide.head_dim_k = 8;
-    HPX_TEST(refused(store, make_part(t5, 10, 14, "s", 7, wide)));    // layout
+    HPX_TEST_THROW(
+        store.add(make_part(t5, 10, 14, "s", 7, wide)), std::runtime_error);
+
+    // a wrong checksum
     session_part corrupt = make_part(t5, 10, 14);
     corrupt.payload.back() ^= 1;
-    HPX_TEST(refused(store, corrupt));    // checksum
+    HPX_TEST_THROW(store.add(corrupt), std::runtime_error);
+
+    // a hash of tokens before position 0
     session_part bad_start = make_part(t5, 0, 4);
     bad_start.header.prefix_hash ^= 1;
     session_part_seal(bad_start);
-    HPX_TEST(refused(store, bad_start));    // tokens before position 0
-    HPX_TEST(unchanged());
-    HPX_TEST(refused(store, make_part(t5, 4, 8, "unknown")));    // no session
+    HPX_TEST_THROW(store.add(bad_start), std::runtime_error);
+
+    HPX_TEST(same_parts(store.parts("s"), before));
+
+    // a session the store doesn't have
+    HPX_TEST_THROW(
+        store.add(make_part(t5, 4, 8, "unknown")), std::runtime_error);
     HPX_TEST_EQ(store.sessions(), std::size_t(1));
 
     // a second session beside the first, then the first starts over
-    std::vector<llama_token> u = make_tokens(9, 4000);
+    std::vector<llama_token> const u = make_tokens(9, 4000);
     HPX_TEST(store.add(make_part(u, 0, 9, "u")) == added::appended);
     HPX_TEST_EQ(store.sessions(), std::size_t(2));
     HPX_TEST(store.add(make_part(other, 0, 6)) == added::started_over);
     HPX_TEST_EQ(store.parts("s").size(), std::size_t(1));
-    HPX_TEST(holds(
-        store, std::vector<llama_token>(other.begin(), other.begin() + 6)));
+    HPX_TEST(hold(store.parts("s"),
+        std::vector<llama_token>(other.begin(), other.begin() + 6)));
     HPX_TEST_EQ(store.payload_bytes(), bytes_of(store, {"s", "u"}));
 
     store.erase("s");

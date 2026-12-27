@@ -12,6 +12,7 @@
 
 #include "session_parts.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
@@ -80,4 +81,42 @@ namespace synthetic {
         return t;
     }
 
+    // The first `keep` of the tokens, then n new ones from `first` on: the
+    // history of a conversation that goes on after position `keep`
+    inline std::vector<llama_token> continue_tokens(
+        std::vector<llama_token> tokens, std::size_t keep, std::size_t n,
+        llama_token first)
+    {
+        std::vector<llama_token> const more = make_tokens(n, first);
+        tokens.resize(keep);
+        tokens.insert(tokens.end(), more.begin(), more.end());
+        return tokens;
+    }
+
+    // Whether the parts of the session `id`, merged, equal the part made for
+    // all of the tokens
+    inline bool hold(std::vector<session_part> const& parts,
+        std::vector<llama_token> const& tokens, std::string const& id = "s")
+    {
+        if (parts.empty())
+            return tokens.empty();
+        session_part const merged = session_parts_merge(parts);
+        session_part const whole =
+            make_part(tokens, 0, static_cast<std::uint32_t>(tokens.size()), id);
+        return merged.header.to == whole.header.to &&
+            merged.payload == whole.payload;
+    }
+
+    inline bool same_parts(
+        std::vector<session_part> const& a, std::vector<session_part> const& b)
+    {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+            [](session_part const& x, session_part const& y) {
+                return x.header.session_id == y.header.session_id &&
+                    x.header.from == y.header.from &&
+                    x.header.to == y.header.to &&
+                    x.header.prefix_hash == y.header.prefix_hash &&
+                    x.payload == y.payload;
+            });
+    }
 }    // namespace synthetic
