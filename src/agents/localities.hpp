@@ -123,9 +123,9 @@ namespace agents {
             struct tokens;    // the tokens of occupy(), with their holders
 
             // Both are shared with callbacks that may run after this object
-            // has ended. Every function takes a copy of data_ first: the
-            // state stays valid while the function runs, even if this object
-            // is destroyed in the meantime.
+            // has ended. A function that may suspend takes a copy of data_
+            // first: the state stays valid while it runs, even if this
+            // object is destroyed in the meantime.
             std::shared_ptr<data> data_;
             std::shared_ptr<tokens> tokens_;
         };

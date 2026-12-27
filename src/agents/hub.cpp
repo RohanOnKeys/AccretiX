@@ -94,7 +94,7 @@ namespace agents {
         {
             // The references that find_symbols returns end with the map
             auto const names = hpx::agas::find_symbols(
-                hpx::launch::sync, agent_names(hub) + "/*");
+                hpx::launch::sync, hpx::util::format("{}/*", agent_names(hub)));
             for (auto const& entry : names)
                 forget_name(entry.first);
             return names.size();
@@ -583,7 +583,8 @@ namespace agents {
                     // Stands in for a locality that has ended. Only the hub
                     // gives up the agent, it isn't really gone, so there is
                     // nothing to wait for.
-                    o.reasons.emplace_back("the agent is lost (lose_every)");
+                    o.reasons.emplace_back(
+                        "the agent is lost: HPX(network_error)");
                     ++o.restored;
                     p = {};
                 }
@@ -967,8 +968,8 @@ namespace agents {
 
         // Ends the hub once it has answered all questions: an error of a
         // locality, for instance one that doesn't start, ends the program.
-        // Returns the requests to the model, which ends its service of a kept
-        // model.
+        // Also ends a kept model's service of this hub. Returns the requests
+        // to the model.
         std::size_t finish_hub(served_hub const& s, kept_model* const kept)
         {
             s.h.finish().get();

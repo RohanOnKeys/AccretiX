@@ -147,14 +147,14 @@ namespace agents {
             bool wait_for_next(
                 model_in_use const& used, started_localities const& started);
 
-            // Waits until the hub has a newer model than the given one
-            void wait_after(std::uint64_t generation);
-
             // The next model; an empty one: the model is lost, the next one
             // follows
             void replace(model const& m, hpx::id_type const& where);
 
         private:
+            // Waits until the hub has a newer model than the given one
+            void wait_after(std::uint64_t generation);
+
             hpx::mutex mtx;
             hpx::condition_variable changed;
             model_in_use current;

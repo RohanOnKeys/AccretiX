@@ -507,7 +507,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::string const file = vm["questions"].as<std::string>();
     auto const tasks = read_tasks(file);
     if (tasks.empty())
-        return stop("no questions in " + file);
+        return stop(hpx::util::format("no questions in {}", file));
 
     // The kinds of agents are plugins (agents/agent_factory.hpp). Without
     // them, for instance in a copy of the program without lib/hpx, there is
@@ -523,7 +523,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::string const kind = vm["kind"].as<std::string>();
     agents::definition const* const definition = agents::find_definition(kind);
     if (definition == nullptr && kind != "auto")
-        return stop("there are no agents of the kind '" + kind + "'");
+        return stop(
+            hpx::util::format("there are no agents of the kind '{}'", kind));
 
     if (std::string const why = check_options(vm); !why.empty())
         return stop(why);

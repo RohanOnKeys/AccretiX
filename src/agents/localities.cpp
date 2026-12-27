@@ -10,6 +10,7 @@
 #include <hpx/modules/supervision.hpp>
 #include <hpx/supervision_dispatch.hpp>
 
+#include "agents/futures.hpp"
 #include "agents/localities.hpp"
 
 #include <algorithm>
@@ -602,18 +603,19 @@ namespace agents {
             host = options.hosts[d->next_host++ % options.hosts.size()];
         }
         std::string const where = host.empty() ? "this machine" : host;
-        // d keeps the options alive: the task may outlast this call
-        hpx::future<process::child> launched =
-            hpx::async([d, host, arguments = std::move(arguments)]() {
-                locality_options const& o = d->options;
+        // The task may outlast this call and this object: it has copies of
+        // what it needs
+        hpx::future<process::child> launched = hpx::async(
+            [host, program = options.program, ssh_options = options.ssh_options,
+                arguments = std::move(arguments)]() {
                 if (host.empty())
                 {
                     return process::launch_connecting_locality(
-                        o.program, arguments);
+                        program, arguments);
                 }
                 return process::launch_connecting_locality(
-                    process::on_host(host, hpx::process::ssh(o.ssh_options)),
-                    o.program, arguments);
+                    process::on_host(host, hpx::process::ssh(ssh_options)),
+                    program, arguments);
             });
 
         if (launched.wait_until(deadline) != hpx::future_status::ready)
@@ -762,8 +764,7 @@ namespace agents {
                 "agents::started_localities::when_gone",
                 "the locality wasn't started here");
         }
-        return gone.then(hpx::launch::sync,
-            [](hpx::shared_future<hpx::id_type> const& f) { return f.get(); });
+        return unshare(gone);
     }
 
     bool server::started_localities::wait_until_unusable(
