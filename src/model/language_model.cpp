@@ -61,8 +61,13 @@ namespace agents {
     {
         explicit impl(language_model_options const& options);
 
-        // ends once the requests that are left are done
         ~impl();
+
+        // see language_model::stop
+        void stop();
+
+        // Hands a request to the engine. Throws once it was stopped.
+        hpx::future<request_result> submit(submit_request request);
 
         // The router asks once for each question: its cache isn't kept, nor
         // the texts of its replies.
@@ -90,6 +95,12 @@ namespace agents {
         // the engine, and the HPX task that runs it
         std::optional<engine> decoder;
         hpx::future<void> running;
+
+        // The engine never answers a request that it gets after its shutdown.
+        // The mutex keeps the two in order: requests that are accepted come
+        // before the shutdown, and are still answered.
+        hpx::mutex stop_mutex;
+        bool stopped = false;
 
         // With sessions: the text of each reply of each agent's conversation,
         // by step, until the agent answers
@@ -125,15 +136,31 @@ namespace agents {
         running = hpx::async([this] { decoder->run(); });
     }
 
+    void language_model::impl::stop()
+    {
+        {
+            std::lock_guard<hpx::mutex> lock(stop_mutex);
+            if (decoder && !stopped)
+                decoder->request_shutdown();
+            stopped = true;
+        }
+        if (running.valid())
+            running.wait();
+    }
+
+    hpx::future<request_result> language_model::impl::submit(
+        submit_request request)
+    {
+        std::lock_guard<hpx::mutex> lock(stop_mutex);
+        if (stopped)
+            throw std::runtime_error("the language model was stopped");
+        return decoder->submit_request(std::move(request)).result;
+    }
+
     language_model::impl::~impl()
     {
-        if (decoder)
-        {
-            decoder->request_shutdown();
-            if (running.valid())
-                running.wait();
-            decoder.reset();
-        }
+        stop();
+        decoder.reset();
     }
 
     std::vector<detail::reply_text> language_model::impl::replies_of(
@@ -231,8 +258,7 @@ namespace agents {
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
-        request_result const result =
-            m.decoder->submit_request(std::move(request)).result.get();
+        request_result const result = m.submit(std::move(request)).get();
         if (m.prefix)
             m.prefix->record(key, c.steps.size(), prompt, result);
 
@@ -277,5 +303,10 @@ namespace agents {
                 "this model was created without a KV store");
         }
         impl_->store->replace(kv_store, generation);
+    }
+
+    void language_model::stop()
+    {
+        impl_->stop();
     }
 }    // namespace agents

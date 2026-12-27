@@ -52,4 +52,9 @@ namespace agents {
     {
         no_llama();
     }
+
+    void language_model::stop()
+    {
+        no_llama();
+    }
 }    // namespace agents

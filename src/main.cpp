@@ -47,11 +47,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -83,6 +85,121 @@ namespace {
             ->implicit_value(true);
     }
 
+    // Whether the hub or the model lives on a locality of its own: as the
+    // option says. Without it, both do if there is a language model: locality
+    // 0 then only starts and watches the others, as it can't be replaced, and
+    // the model needs cores of its own.
+    //
+    // With localities of hpxrun.py the default is off: the hub places agents
+    // on the localities that locality 0 has started once there are any (see
+    // hub_options::started), so those of hpxrun.py would get none.
+    bool lives_apart(
+        hpx::program_options::variables_map const& vm, char const* option)
+    {
+        if (vm.count(option) != 0)
+            return vm[option].as<bool>();
+        return !vm["model-file"].as<std::string>().empty() &&
+            hpx::get_initial_num_localities() == 1;
+    }
+
+    bool model_apart(hpx::program_options::variables_map const& vm)
+    {
+        return lives_apart(vm, "model-locality");
+    }
+
+    // --serve-mcp needs the hub on locality 0, for now
+    bool hub_apart(hpx::program_options::variables_map const& vm)
+    {
+        return lives_apart(vm, "hub-locality") &&
+            (vm.count("hub-locality") != 0 ||
+                vm["serve-mcp"].as<std::string>().empty());
+    }
+
+    // The HPX worker threads that the language model needs where it lives,
+    // see locality_options::own_locality. 0 for the scripted model.
+    std::size_t model_threads(hpx::program_options::variables_map const& vm)
+    {
+        if (vm["model-file"].as<std::string>().empty())
+            return 0;
+        return static_cast<std::size_t>(
+            (std::max) (vm["model-threads"].as<int>(), 1));
+    }
+
+    // How the locality of the hub or the model is started. It runs on one of
+    // the --hosts only if its option is given: hosts for agents may be too
+    // small for a language model.
+    agents::locality_options::own_locality own_locality_from(
+        hpx::program_options::variables_map const& vm, char const* option,
+        bool const has_model)
+    {
+        return {.threads = (std::max) (vm["locality-threads"].as<std::size_t>(),
+                    has_model ? model_threads(vm) : 0),
+            .on_hosts = vm.count(option) != 0 &&
+                !split(vm["hosts"].as<std::string>()).empty()};
+    }
+
+    agents::locality_options::own_locality hub_locality_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        return own_locality_from(vm, "hub-locality", !model_apart(vm));
+    }
+
+    agents::locality_options::own_locality model_locality_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        return own_locality_from(vm, "model-locality", true);
+    }
+
+    // Whether the model runs on one of the --hosts
+    bool model_on_hosts(hpx::program_options::variables_map const& vm)
+    {
+        return model_apart(vm) ?
+            model_locality_from(vm).on_hosts :
+            hub_apart(vm) && hub_locality_from(vm).on_hosts;
+    }
+
+    // Warns if locality 0 and the localities of the hub and the model have more
+    // threads on this machine than it has processing units. The threads of a
+    // language model wait for each other, so each one that shares a core slows
+    // down all of them.
+    void warn_if_too_many_threads(hpx::program_options::variables_map const& vm)
+    {
+        if (model_threads(vm) == 0 || model_on_hosts(vm))
+            return;
+
+        std::size_t threads = hpx::get_num_worker_threads();
+        if (auto const hub = hub_locality_from(vm);
+            hub_apart(vm) && !hub.on_hosts)
+        {
+            threads += hub.threads;
+        }
+        if (model_apart(vm))
+            threads += model_locality_from(vm).threads;
+
+        unsigned int const units = hpx::threads::hardware_concurrency();
+        if (threads > units)
+        {
+            std::fprintf(stderr,
+                "warning: locality 0 and those of the hub and the model have "
+                "%zu threads on %u processing units, the model will be slow. "
+                "Use fewer --hpx:threads, --locality-threads or "
+                "--model-threads\n",
+                threads, units);
+        }
+    }
+
+    // The path of a file of the model as the model's locality sees it. HPX
+    // starts localities in the directory of the program, so on this machine a
+    // relative path has to become absolute here. One on a host is left alone.
+    std::string model_path(
+        hpx::program_options::variables_map const& vm, char const* option)
+    {
+        std::string const path = vm[option].as<std::string>();
+        if (path.empty() || model_on_hosts(vm))
+            return path;
+        return std::filesystem::absolute(path).string();
+    }
+
     // What doesn't work together, before anything is started. Returns why,
     // or nothing.
     std::string check_options(hpx::program_options::variables_map const& vm)
@@ -106,6 +223,8 @@ namespace {
         bool const model_file = !vm["model-file"].as<std::string>().empty();
         bool const started_for_agents = count("start-localities") != 0;
         bool const serve = !vm["serve-mcp"].as<std::string>().empty();
+        bool const model_is_apart = model_apart(vm);
+        bool const hub_is_apart = hub_apart(vm);
         bool const kills = count("kill-hub-after") != 0 ||
             count("kill-model-after") != 0 || count("kill-state-after") != 0;
 
@@ -120,25 +239,36 @@ namespace {
         std::array const needs = {
             need{"--model-file needs a build with ACCRETIX_WITH_LLAMA",
                 model_file, llama},
+            need{"--model-threads has to be at least 1",
+                model_file, vm["model-threads"].as<int>() >= 1},
+            need{"on locality 0 (--model-locality=0 --hub-locality=0), the "
+                 "language model needs at least as many HPX threads "
+                 "(--hpx:threads) as --model-threads",
+                model_file && !model_is_apart && !hub_is_apart,
+                hpx::get_num_worker_threads() >= model_threads(vm)},
+            need{"this machine has fewer processing units than "
+                 "--model-threads, and HPX refuses more threads",
+                model_file && !model_on_hosts(vm),
+                model_threads(vm) <= hpx::threads::hardware_concurrency()},
             need{"--serve-mcp needs a build with ACCRETIX_WITH_MCP",
                 serve, mcp},
             need{"--serve-mcp doesn't support --hub-locality yet",
-                serve, !on("hub-locality")},
+                serve, !hub_is_apart},
             need{"--serve-mcp has no question after which something is killed",
                 serve, !kills},
             need{"--model-kv-store needs --model-file and --model-sessions",
                 on("model-kv-store"), model_file && on("model-sessions")},
             need{"--kill-hub-after needs --hub-locality",
-                count("kill-hub-after") != 0, on("hub-locality")},
+                count("kill-hub-after") != 0, hub_is_apart},
             need{"--kill-model-after needs --model-locality",
-                count("kill-model-after") != 0, on("model-locality")},
+                count("kill-model-after") != 0, model_is_apart},
             need{"--state-locality needs --model-kv-store or --hub-locality",
                 on("state-locality"),
-                on("model-kv-store") || on("hub-locality")},
+                on("model-kv-store") || hub_is_apart},
             need{"--kill-state-after needs --state-locality, and "
                  "--model-locality or --hub-locality",
                 count("kill-state-after") != 0, on("state-locality") &&
-                    (on("model-locality") || on("hub-locality"))},
+                    (model_is_apart || hub_is_apart)},
             need{"--kill-every needs --start-localities",
                 count("kill-every") != 0, started_for_agents},
             need{"--leave-every needs --start-localities",
@@ -188,8 +318,9 @@ namespace {
                 vm["ssh-options"].as<std::string>());
             lo.ssh_options = ssh.get();
         }
-        lo.arguments.push_back(hpx::util::format(
-            "--hpx:threads={}", vm["locality-threads"].as<std::size_t>()));
+        lo.threads = vm["locality-threads"].as<std::size_t>();
+        lo.hub = hub_locality_from(vm);
+        lo.model = model_locality_from(vm);
         lo.start_timeout =
             std::chrono::seconds(vm["start-timeout"].as<std::size_t>());
 
@@ -221,8 +352,7 @@ namespace {
         hpx::program_options::variables_map const& vm)
     {
         std::size_t const start = vm["start-localities"].as<std::size_t>();
-        if (start == 0 && !vm["hub-locality"].as<bool>() &&
-            !vm["model-locality"].as<bool>() &&
+        if (start == 0 && !hub_apart(vm) && !model_apart(vm) &&
             !vm["state-locality"].as<bool>())
         {
             return {};
@@ -259,7 +389,7 @@ namespace {
         hpx::program_options::variables_map const& vm,
         hpx::id_type const& kv_store)
     {
-        std::string const file = vm["model-file"].as<std::string>();
+        std::string const file = model_path(vm, "model-file");
         std::size_t const places = vm["places"].as<std::size_t>();
         if (file.empty())
         {
@@ -271,7 +401,7 @@ namespace {
             };
         }
         return [options = agents::language_model_options{.path = file,
-                    .prefix_stats = vm["model-prefix-stats"].as<std::string>(),
+                    .prefix_stats = model_path(vm, "model-prefix-stats"),
                     .kv_store = kv_store,
                     .places = places,
                     .kept = model_kept(vm),
@@ -577,6 +707,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     if (std::string const why = check_options(vm); !why.empty())
         return stop(why);
+    warn_if_too_many_threads(vm);
 
     agents::hub_options options = hub_options_from(vm);
     agents::started_localities const started = start_localities(vm);
@@ -624,12 +755,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // The model on a locality of its own, which locality 0 replaces with a
     // new one on a new locality if it is lost
     std::optional<agents::kept_model> kept_apart;
-    if (vm["model-locality"].as<bool>())
+    if (model_apart(vm))
     {
         hpx::chrono::high_resolution_timer const timer;
         kept_apart.emplace(make_model, started);
         std::printf(
-            "started the model's locality in %.3f s\n", timer.elapsed());
+            "started the model's locality, with %zu threads, in %.3f s\n",
+            model_locality_from(vm).threads, timer.elapsed());
         std::fflush(stdout);    // the questions may take a long time
     }
 
@@ -656,7 +788,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     // The hub here, or on a locality of its own that is started again if it
     // is lost
-    bool const hub_locality = vm["hub-locality"].as<bool>();
+    bool const hub_locality = hub_apart(vm);
     hpx::chrono::high_resolution_timer const timer;
     agents::answered_questions const answered = hub_locality ?
         agents::answer_questions_apart(questions, all_kind, make_model, options,
@@ -773,18 +905,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const kinds_ok = t.wrong_kind + t.no_decision == 0;
     bool const hubs_ok = kill_hub_after == 0 || answered.hubs > 1;
     if (!hubs_ok)
-        std::fprintf(
-            stderr, "the hub's locality was to be killed, but wasn't\n");
+        std::fprintf(stderr,
+            "the hub's locality was to be killed and replaced, but wasn't\n");
     bool const models_ok = kill_model_after == 0 || models > 1;
     if (!models_ok)
     {
-        std::fprintf(
-            stderr, "the model's locality was to be killed, but wasn't\n");
+        std::fprintf(stderr,
+            "the model's locality was to be killed and replaced, but wasn't\n");
     }
     bool const stores_ok = kill_state.answers == 0 || stores > 1;
     if (!stores_ok)
-        std::fprintf(
-            stderr, "the state locality was to be killed, but wasn't\n");
+        std::fprintf(stderr,
+            "the state locality was to be killed and replaced, but wasn't\n");
     // A hub killed with questions open, and the conversation store: the new
     // hub has to continue some of them
     bool const continued_ok =
@@ -837,7 +969,8 @@ int main(int argc, char* argv[])
          "with ACCRETIX_WITH_LLAMA")
         ("model-threads", value<int>()->default_value(8),
          "the number of compute threads of the language model, which are "
-         "HPX threads: HPX needs at least as many worker threads")
+         "HPX threads: the model's locality gets at least as many worker "
+         "threads")
         ("model-grammar", flag(false),
          "whether the language model may only write valid calls of tools; "
          "it then can't write arithmetic into an argument, which it "
@@ -888,8 +1021,10 @@ int main(int argc, char* argv[])
          "further options of ssh for --hosts, for instance \"-F card.conf\"")
         ("remote-program", value<std::string>(),
          "path of this program on the hosts; default: the one running here")
-        ("locality-threads", value<std::size_t>()->default_value(4),
-         "number of threads of each started locality")
+        ("locality-threads",
+         value<std::size_t>()->default_value(locality_defaults.threads),
+         "number of threads of each started locality; the model's gets "
+         "--model-threads if that is more")
         ("start-timeout",
          value<std::size_t>()->default_value(static_cast<std::size_t>(
              locality_defaults.start_timeout.count())),
@@ -920,18 +1055,23 @@ int main(int argc, char* argv[])
          "0: the exit code doesn't depend on the answers, for tests with a "
          "small language model that check the rest (the KV store, the "
          "localities)")
-        ("hub-locality", flag(false),
-         "the hub, and the model unless --model-locality, live on a "
-         "locality of their own, which locality 0 starts, and starts again "
-         "if it is lost")
+        ("hub-locality", value<bool>()->implicit_value(true),
+         "the hub, and the model unless it has a locality of its own "
+         "(--model-locality), live on a locality of their own, which locality "
+         "0 starts, and starts again if it is lost. Default: on with "
+         "--model-file, unless hpxrun.py starts several localities or with "
+         "--serve-mcp. If given, the locality "
+         "runs on one of the --hosts, otherwise on this machine")
         ("kill-hub-after", value<std::size_t>()->default_value(0),
          "with --hub-locality: its locality is killed once so many questions "
          "have an answer, to test that a new hub answers the others")
-        ("model-locality", flag(false),
+        ("model-locality", value<bool>()->implicit_value(true),
          "the model lives on a locality of its own, which locality 0 starts, "
          "and replaces with a new model on a new locality if it is lost; "
          "with --hub-locality every hub uses it, so that it outlives a lost "
-         "hub")
+         "hub. Default: on with --model-file, unless hpxrun.py starts several "
+         "localities. If given, the locality runs on one of the --hosts, "
+         "otherwise on this machine")
         ("kill-model-after", value<std::size_t>()->default_value(0),
          "with --model-locality: its locality is killed once so many "
          "questions have an answer, to test that a new model answers the "
@@ -967,6 +1107,15 @@ int main(int argc, char* argv[])
     // setting, the default here, which --hpx:ini can change.
     params.cfg = {"hpx.agas.max_pending_refcnt_requests!=1",
         "hpx.expect_connecting_localities=1"};
+
+    // Locality 0 shares the machine with those that it starts, for the model,
+    // the stores and others, so by default it doesn't take all cores, as HPX
+    // would. HPX reads this variable where nothing else sets the number of
+    // threads: --hpx:threads, a configuration, or a batch job's number of
+    // cores. If it is set already, it stays.
+    unsigned int const threads =
+        std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    ::setenv("HPX_NUM_WORKER_THREADS", std::to_string(threads).c_str(), 0);
 
 #if defined(ACCRETIX_HAVE_TENSIX)
     // Every locality sets up its pool of Tensix cores when it starts, also

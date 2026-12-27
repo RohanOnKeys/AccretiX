@@ -360,7 +360,7 @@ namespace agents {
             // entry in locality 0's registry, which only a leave releases.
             hpx::supervision::joined_peer joined;
 
-            // false for a locality that gets no agents, like the hub's own
+            // false for a locality that alive() leaves out, like the hub's own
             bool for_agents = true;
 
             bool is_gone() const
@@ -588,7 +588,7 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer server::started_localities::start(
-        bool const for_agents, bool const here) const
+        locality_use const use) const
     {
         auto const d = data_;    // see data_
 
@@ -622,13 +622,20 @@ namespace agents {
 
         // It connects to this one, and runs hpx_main as well: there it
         // calls run_started_locality()
+        locality_options::own_locality how{.threads = options.threads,
+            .on_hosts = use == locality_use::agents};
+        if (use == locality_use::hub)
+            how = options.hub;
+        else if (use == locality_use::model)
+            how = options.model;
         std::vector<std::string> arguments = options.arguments;
+        arguments.push_back(hpx::util::format("--hpx:threads={}", how.threads));
         arguments.emplace_back("--hpx:connect");
 
         // launch_connecting_locality waits without a limit until the
         // locality has connected, so it runs in a task of its own
         std::string host;
-        if (!here && !options.hosts.empty())
+        if (how.on_hosts && !options.hosts.empty())
         {
             host = options.hosts[d->next_host++ % options.hosts.size()];
         }
@@ -636,7 +643,10 @@ namespace agents {
         // The task may outlast this call and this object: it has copies of
         // what it needs
         hpx::future<process::child> launched = hpx::async(
-            [host, program = options.program, ssh_options = options.ssh_options,
+            [host,
+                program = host.empty() ? hpx::util::get_executable_filename() :
+                                         options.program,
+                ssh_options = options.ssh_options,
                 arguments = std::move(arguments)]() {
                 if (host.empty())
                 {
@@ -747,7 +757,7 @@ namespace agents {
                 .child = std::move(child),
                 .on_gone = gone,
                 .joined = joined,
-                .for_agents = for_agents});
+                .for_agents = use == locality_use::agents});
         }
         return joined;
     }
@@ -1021,9 +1031,9 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer started_localities::start(
-        bool const for_agents, bool const here) const
+        locality_use const use) const
     {
-        return call<server::started_localities::start_action>(for_agents, here);
+        return call<server::started_localities::start_action>(use);
     }
 
     hpx::shared_future<hpx::id_type> started_localities::when_gone(

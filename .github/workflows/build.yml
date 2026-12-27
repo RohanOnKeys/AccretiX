@@ -96,8 +96,8 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 47
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 2
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 51
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 6
         ctest --test-dir build-llama --output-on-failure
 
   # The demonstrator with the tools' kernels on Tensix cores, simulated: in the

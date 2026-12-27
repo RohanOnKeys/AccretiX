@@ -80,6 +80,10 @@ namespace agents {
         // current one is ignored. Throws for a model without a KV store.
         void use_store(hpx::id_type const& kv_store, std::uint64_t generation);
 
+        // Ends the engine's task once the requests that are left are done.
+        // next_call throws after that.
+        void stop();
+
     private:
         struct impl;
         std::unique_ptr<impl> impl_;
