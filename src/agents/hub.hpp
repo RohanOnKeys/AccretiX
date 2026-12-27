@@ -4,8 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The hub runs on the host. It creates an agent for each question, asks it for
-// one step after the other, and collects the answers.
+// The hub creates an agent for each question, asks it for one step after the
+// other, and collects the answers. It runs on locality 0, or on a locality of
+// its own (answer_questions_apart).
 //
 // After each step it has a copy of the agent's state. So it can continue the
 // work with a new agent if one is lost, for instance because its locality has
@@ -15,7 +16,7 @@
 
 #include <hpx/hpx.hpp>
 #include <hpx/include/component_storage.hpp>
-#include <hpx/serialization/chrono.hpp>
+#include <hpx/modules/serialization.hpp>
 
 #include "agents/conversation.hpp"
 #include "agents/export_definitions.hpp"
@@ -65,10 +66,11 @@ namespace agents {
         std::chrono::seconds step_timeout{600};
 
         // The localities that locality 0 has started, see
-        // create_started_localities() in localities.hpp. If there are any,
-        // agents live only on those of them that are still there. Without
-        // any, on all other localities that HPX knows, for instance those of
-        // hpxrun.py.
+        // create_started_localities() in localities.hpp. If this is set,
+        // agents live only on those of them that were started for agents and
+        // are still there, or next to the hub while there are none. If it
+        // isn't, on all other localities that HPX knows, for instance those
+        // of hpxrun.py.
         started_localities started;
 
         // The locality of the model, if it lives on a started locality of
@@ -116,7 +118,8 @@ namespace agents {
     namespace detail {
 
         // The model of a hub as it is at some time, with its locality if it
-        // has one of its own, and how many models the hub had before
+        // has one of its own. The generation increases with every change of
+        // the model, also when it is lost (an empty model).
         struct model_in_use
         {
             model m;
@@ -135,6 +138,14 @@ namespace agents {
             // The model, waits while there is none: after its locality was
             // lost, until locality 0 has created the next one
             model_in_use get();
+
+            // Waits until there is a model of a later generation than the
+            // given one, if the locality of that one is about to be lost or
+            // gone (see started_localities::wait_until_unusable). Returns
+            // false at once for a model without a locality of its own, and
+            // after the wait if its locality still answers.
+            bool wait_for_next(
+                model_in_use const& used, started_localities const& started);
 
             // Waits until the hub has a newer model than the given one
             void wait_after(std::uint64_t generation);
@@ -171,6 +182,19 @@ namespace agents {
                     [](hpx::future<void> const& b) { return b.has_value(); });
                 background.push_back(std::move(f));
             }
+
+            // Waits for all of it, and throws its first error
+            void wait_background()
+            {
+                std::vector<hpx::future<void>> all;
+                {
+                    std::lock_guard<hpx::mutex> l(mtx);
+                    all = std::exchange(background, {});
+                }
+                hpx::wait_all(all);
+                for (hpx::future<void>& f : all)
+                    f.get();
+            }
         };
     }    // namespace detail
 
@@ -183,7 +207,7 @@ namespace agents {
         // It is a component, so that it can live on any locality and that
         // agents can ask it as well. It supports migration, so that it can be
         // created with hpx::named_target: its id is managed on locality 0,
-        // and outlives the hub's locality. Moving it comes later.
+        // and outlives the hub's locality.
         struct hub
           : hpx::components::migration_support<
                 hpx::components::component_base<hub>>
@@ -197,7 +221,7 @@ namespace agents {
 
             // see the client below
             hpx::future<outcome> ask(std::string question, agent_kind kind,
-                question_key key, std::uint64_t number);
+                question_key key, std::uint64_t given);
             void finish();
             void replace_model(agents::model m, hpx::id_type where);
 
@@ -209,6 +233,12 @@ namespace agents {
             // Takes no more questions, and waits until the open ones count
             // as answered
             void close_and_wait();
+
+            // The life of an agent, from the question to the answer. One HPX
+            // thread runs this for each question, and is suspended most of
+            // the time. self: this hub's id, for the agents.
+            outcome answer(std::string const& question, agent_kind const& kind,
+                std::uint64_t number, hpx::id_type const& self);
 
             // What a hub consists of. The threads that answer the questions
             // use it until the question counts as answered, which finish()
@@ -225,9 +255,7 @@ namespace agents {
                 // component (its id is managed on locality 0, see
                 // named_target), and lives on locality 0 as well, so that
                 // parked agents outlive the hub's locality; it only holds
-                // their bytes, and runs no code of them. (A storage is
-                // created with hpx::new_: given the id of a locality, its
-                // client constructor doesn't create one anymore.)
+                // their bytes, and runs no code of them.
                 hpx::components::component_storage const storage;
 
                 detail::shared_state shared;
@@ -341,13 +369,8 @@ namespace agents {
     hub create_hub(model const& m, hub_options const& options,
         hpx::id_type const& where = hpx::find_here());
 
-    // Lets a hub answer all questions, and waits until it is done. The outcomes
-    // have the same order as the questions.
-    //
-    // \param kind  of all agents. Empty: the model decides for each question
-    std::vector<outcome> answer_questions(
-        std::vector<std::string> const& questions, agent_kind const& kind,
-        model const& m, hub_options const& options);
+    // Creates a model on the given locality
+    using model_maker = std::function<model(hpx::id_type const&)>;
 
     // A model on a started locality of its own, so that the hub's locality
     // and the model's are lost independently. Lives on locality 0: creates
@@ -361,8 +384,7 @@ namespace agents {
     public:
         // \param make     creates the model on the given locality
         // \param started  the started localities, on locality 0
-        kept_model(std::function<model(hpx::id_type const&)> make,
-            started_localities const& started);
+        kept_model(model_maker make, started_localities const& started);
 
         // Stops watching the model's locality
         ~kept_model();
@@ -371,7 +393,8 @@ namespace agents {
         kept_model& operator=(kept_model const&) = delete;
 
         // The model and its locality. Waits while its locality is lost,
-        // until the next model is there.
+        // until the next model is there. The generation counts the models
+        // created by this kept model; it differs from that of the hub.
         detail::model_in_use get() const;
 
         // The hub that gets the next model; generation: that of the model
@@ -395,39 +418,31 @@ namespace agents {
         hpx::future<void> watching_;
     };
 
+    // What the hubs did with the questions
+    struct answered_questions
+    {
+        std::vector<outcome> outcomes;    // in the order of the questions
+        std::size_t hubs = 1;             // how many hubs were created
+        std::size_t requests = 0;         // to the models that weren't lost
+        std::size_t released = 0;         // agents of lost hubs
+    };
+
+    // Lets a hub here answer all questions, and waits until it is done.
+    //
+    // \param kind  of all agents. Empty: the model decides for each question
+    answered_questions answer_questions(
+        std::vector<std::string> const& questions, agent_kind const& kind,
+        model const& m, hub_options const& options);
+
     // The same with a kept model: the hub gets the model of kept, and the
     // next one once its locality is lost.
     //
     // \param kill_model_after  for tests: kills the model's locality once
     //                          this many answers are there, once. 0: never
-    std::vector<outcome> answer_questions(
+    answered_questions answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         kept_model& kept, hub_options const& options,
         std::size_t kill_model_after = 0);
-
-    // The names under which locality 0 keeps the references to the agents of
-    // a hub: /0/accretix/hub-<id of the hub>/<number of the question>. The
-    // hub itself holds no reference, only unmanaged ids, so nothing of its
-    // agents is lost with its locality: HPX can't give back the credits of a
-    // lost locality, and the agents would live for good.
-    std::string agent_names(hpx::id_type const& hub);
-
-    // Releases the agents of a hub that was lost, by removing their names.
-    // Returns how many there were.
-    std::size_t release_agents(hpx::id_type const& hub);
-
-    // How many names of agents are left, of all hubs. 0 once all hubs have
-    // finished, or their agents were released.
-    std::size_t count_agent_names();
-
-    // What answer_questions_apart() did
-    struct answers_apart
-    {
-        std::vector<outcome> outcomes;    // in the order of the questions
-        std::size_t hubs = 0;             // how many hubs were started
-        std::size_t requests = 0;         // to the models that weren't lost
-        std::size_t released = 0;         // agents of lost hubs
-    };
 
     // Lets a hub on a locality of its own answer all questions, so that
     // nothing of the hub, the model and the connection to the outside can
@@ -436,11 +451,9 @@ namespace agents {
     //
     // If that locality is lost, locality 0 starts a new one, with a new model
     // and hub, and asks the questions that have no answer yet again. Their
-    // work starts over: the agents of the lost hub are released (until the
-    // conversation store, step 21a3 of PLAN.md, with which the new hub goes
-    // on with them). A question's number is its index
-    // plus 1 on every hub, so that a new model finds its conversation in the
-    // KV store.
+    // work starts over: the agents of the lost hub are released. A question's
+    // number is its index plus 1 on every hub, so that a new model finds its
+    // conversation in the KV store.
     //
     // \param make_model     creates the model on the given locality
     // \param options        options.started has to refer to the started
@@ -453,11 +466,16 @@ namespace agents {
     // \param kill_model_after  for tests, with kept: kills the model's
     //                       locality once this many answers are there,
     //                       once. 0: never
-    answers_apart answer_questions_apart(
+    answered_questions answer_questions_apart(
         std::vector<std::string> const& questions, agent_kind const& kind,
-        std::function<model(hpx::id_type const&)> const& make_model,
-        hub_options const& options, std::size_t kill_after = 0,
-        kept_model* kept = nullptr, std::size_t kill_model_after = 0);
+        model_maker const& make_model, hub_options const& options,
+        std::size_t kill_after = 0, kept_model* kept = nullptr,
+        std::size_t kill_model_after = 0);
+
+    // How many names of agents are left, of all hubs: locality 0 keeps the
+    // only reference to each agent under a name (see hub.cpp). 0 once all
+    // hubs have finished, or their agents were released.
+    std::size_t count_agent_names();
 }    // namespace agents
 
 HPX_REGISTER_ACTION_DECLARATION(
