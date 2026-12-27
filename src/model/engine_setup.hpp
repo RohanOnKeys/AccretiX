@@ -1,0 +1,58 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#pragma once
+
+#include "model/language_model_options.hpp"
+
+// llama.cpp: the model and its chat templates, and its HPX engine
+#include "chat.h"
+#include "engine.h"
+#include "llama-cpp.h"
+#include "llama.h"
+
+#include <cstdint>
+
+namespace agents::detail {
+
+    // llama.cpp's model and its context, as the language model
+    // (language_model.hpp) needs them for the HPX engine of llama.cpp
+    class llama_setup
+    {
+    public:
+        // Loads the model, and creates a context with room for the places
+        // and the kept conversations of the options. Throws if it can't.
+        explicit llama_setup(language_model_options const& options);
+
+        llama_vocab const* vocab() const noexcept
+        {
+            return vocab_;
+        }
+
+        common_chat_templates const* templates() const noexcept
+        {
+            return templates_.get();
+        }
+
+        // The options of a long-running engine for this context, with a
+        // place for each request it decodes at the same time: the agents
+        // submit their requests while it runs
+        engine_options make_engine_options() const;
+
+    private:
+        // freed in the reverse order: the context before the model
+        common_chat_templates_ptr templates_;
+        llama_model_ptr model_;
+        llama_context_ptr context_;
+        llama_vocab const* vocab_ = nullptr;
+
+        // the tokens of a batch: the prompts of all places
+        std::int32_t batch_tokens_ = 0;
+
+        // the places and the kept conversations
+        std::int32_t sequences_ = 0;
+    };
+}    // namespace agents::detail

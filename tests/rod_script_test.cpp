@@ -14,7 +14,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include "agents/conversation.hpp"
-#include "model/rod_script.hpp"
+#include "model/scripts.hpp"
 
 #include <cstddef>
 #include <string>
