@@ -4,15 +4,22 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An agent works on one question. In each step it thinks (asks the model what to
-// do), acts (runs the tool), and remembers the result.
+// An agent works on one question. In each step it thinks (asks the model what
+// to do), acts (runs the tool), and remembers the result.
 //
 // It is a component that can migrate, as the localities on the card come and
 // go. It doesn't work on its own: the hub asks it for each step.
 
 #pragma once
 
-#include <hpx/hpx.hpp>
+#include <hpx/modules/actions.hpp>
+#include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/components.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/supervision_dispatch.hpp>
 
 #include "agents/agent_base.hpp"
@@ -41,15 +48,6 @@ namespace agents { namespace server {
             hpx::components::component_base<agent>, agent_base>;
 
     public:
-        // HPX has these twice: in agent_base for its actions, and in the
-        // implementation for those of this class. It doesn't choose, so
-        // this does, for do_step. Can go once abstract_migration_support
-        // has these lines itself.
-        using implementation = hpx::components::migration_support<
-            hpx::components::component_base<agent>>;
-        using implementation::decorate_action;
-        using implementation::was_object_migrated;
-
         agent() = default;
 
         // \param c  can contain steps already: the agent continues from
@@ -103,8 +101,8 @@ namespace agents { namespace server {
 
     private:
         // The conversation, which has the kind and the version of the
-        // agent as well. The model isn't saved: a later program has
-        // another one.
+        // agent as well. The model isn't saved: restore_agent gets the one
+        // to ask.
         saved_state do_save() const override;
 
         // gives back the Tensix core, once no step uses it any more
@@ -179,8 +177,8 @@ namespace agents {
     };
 
     // Creates an agent here again, from its saved state. It continues after the
-    // last step that was saved, and asks the given model. The agent gets
-    // ready with an exception if this program has none of this kind and version.
+    // last step that was saved, and asks the given model. The agent gets ready
+    // with an exception if this program has none of this kind and version.
     agent restore_agent(saved_state const& s, hpx::id_type const& model,
         hpx::id_type const& hub = hpx::invalid_id);
 }    // namespace agents

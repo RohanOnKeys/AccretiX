@@ -18,16 +18,13 @@
 #if defined(_WIN32) || defined(__WIN32__) || defined(WIN32)
 # define ACCRETIX_SYMBOL_EXPORT      __declspec(dllexport)
 # define ACCRETIX_SYMBOL_IMPORT      __declspec(dllimport)
-# define ACCRETIX_SYMBOL_INTERNAL    /* empty */
 #elif defined(__GNUC__)
 // also clang
 # define ACCRETIX_SYMBOL_EXPORT      __attribute__((visibility("default")))
 # define ACCRETIX_SYMBOL_IMPORT      __attribute__((visibility("default")))
-# define ACCRETIX_SYMBOL_INTERNAL    __attribute__((visibility("hidden")))
 #else
 # define ACCRETIX_SYMBOL_EXPORT      /* empty */
 # define ACCRETIX_SYMBOL_IMPORT      /* empty */
-# define ACCRETIX_SYMBOL_INTERNAL    /* empty */
 #endif
 
 // The library of the agents is built with ACCRETIX_AGENTS_EXPORTS defined (see

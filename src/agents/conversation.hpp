@@ -12,8 +12,6 @@
 
 #pragma once
 
-#include <hpx/hpx.hpp>
-
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -42,8 +40,8 @@ namespace agents {
         std::vector<std::string> texts = {};
     };
 
-    // Where the kernel of a tool ran (see tools.hpp): the tools run_simulation
-    // and answer have none, and neither has a call that isn't valid
+    // Where the kernel of a tool ran (see tools.hpp). none: the tool has no
+    // kernel (only read_value and find_step do), or the call wasn't valid.
     enum class kernel_side : std::uint8_t
     {
         none,

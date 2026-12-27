@@ -4,7 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The simulation that the agents explore: a heated rod. Both ends keep their
+// A simulation that the agents explore: a heated rod. Both ends keep their
 // temperature, and the heat spreads between them from step to step.
 //
 // It stands in for a real simulation. It is so small (some ten microseconds)
@@ -49,8 +49,9 @@ namespace agents {
     inline constexpr std::uint32_t rod_points = 21;
     inline constexpr std::uint32_t rod_steps = 2000;
 
-    // The most points of a rod on a Tensix core: two arrays of floats on the
-    // stack of its program, 8 KB, which the program's own frames share
+    // The most points of a rod on a Tensix core: two arrays of floats, 4 KB, on
+    // the stack of its program. The stack has 8 KB, for the program's own
+    // frames as well.
     inline constexpr std::uint32_t max_rod_points = 512;
 
     // What the result of a simulation depends on
@@ -85,12 +86,15 @@ namespace agents {
         constexpr std::uint32_t last = Points - 1;
 
         // the given temperatures: both ends at all steps, the rest at step 0
-        float u[Points];
-        float next[Points];
-        u[0] = next[0] = r.left;
-        u[last] = next[last] = r.right;
+        float a[Points];
+        float b[Points];
+        a[0] = b[0] = r.left;
+        a[last] = b[last] = r.right;
         for (std::uint32_t i = 1; i != last; ++i)
-            u[i] = r.initial;
+            a[i] = r.initial;
+
+        float* u = a;
+        float* next = b;
 
         for (std::uint32_t n = 0;; ++n)
         {
@@ -102,9 +106,9 @@ namespace agents {
             for (std::uint32_t i = 1; i != last; ++i)
                 next[i] = u[i] + k * (u[i - 1] - 2.0f * u[i] + u[i + 1]);
 
-            // a loop, not a call of memcpy: the Tensix cores have no library
-            for (std::uint32_t i = 1; i != last; ++i)
-                u[i] = next[i];
+            float* const old = u;
+            u = next;
+            next = old;
         }
     }
 
@@ -142,6 +146,31 @@ namespace agents {
         std::uint32_t found;    // 0 if the point doesn't reach the temperature
     };
 
+    namespace detail {
+
+        // Finds the first step at which a temperature is reached, from below or
+        // from above. Called with the temperature at each step, from step 0,
+        // until it returns true.
+        struct step_finder
+        {
+            float temperature;
+            bool rising = false;
+            found_step result = {0, 0};
+
+            bool operator()(std::uint32_t const step, float const value)
+            {
+                if (step == 0)
+                    rising = value <= temperature;
+                if (rising ? value >= temperature : value <= temperature)
+                {
+                    result = {step, 1};
+                    return true;
+                }
+                return false;
+            }
+        };
+    }    // namespace detail
+
     // The first step at which a point has reached a temperature, from below or
     // from above, for find_step, on a rod of Points points
     template <std::uint32_t Points>
@@ -153,19 +182,11 @@ namespace agents {
 
         found_step operator()() const
         {
-            found_step result{0, 0};
-            bool rising = false;
+            detail::step_finder finder{temperature};
             simulate<Points>(r, [&](std::uint32_t const n, float const* u) {
-                if (n == 0)
-                    rising = u[point] <= temperature;
-                if (rising ? u[point] >= temperature : u[point] <= temperature)
-                {
-                    result = {n, 1};
-                    return true;
-                }
-                return false;
+                return finder(n, u[point]);
             });
-            return result;
+            return finder.result;
         }
     };
 
@@ -186,8 +207,8 @@ namespace agents {
     // The kernels that the program for the Tensix cores serves, and that
     // tensix_executor accepts for this namespace: the tools' two, and value_at
     // on larger rods, for tests/tensix/rod_crossover.cpp, and the loop of the
-    // plate. One list for the namespace, so one program: tensix_executor refuses
-    // a kernel of agents that isn't in it, at compile time.
+    // plate. One list for the namespace, so one program: tensix_executor
+    // refuses a kernel of agents that isn't in it, at compile time.
     HPX_TENSIX_KERNELS(value_at, first_step, basic_value_at<64>,
         basic_value_at<256>, basic_value_at<max_rod_points>,
         hpx::tensix::experimental::algorithm<hpx::tensix::experimental::

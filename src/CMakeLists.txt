@@ -4,12 +4,11 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# The tools on the Tensix cores (stage 4): the kernels of the rod, compiled for
-# the Tensix cores and built into a library together with the choice of the side
-# and the pools of the localities. It is a shared library, as the program, the
-# library of the agents and the plugin library of the kinds all use the state of
-# the pools and of the kernel statistics, which must exist only once. The tests
-# of tests/tensix link it too.
+# The tools on the Tensix cores: the kernels of the rod and the plate, compiled
+# for them and built into a library together with the choice of the side and the
+# pools of the localities. It is a shared library, as the program and the
+# library of the agents both use the state of the pools and of the kernel
+# statistics, which must exist only once. The tests of tests/tensix link it too.
 if(ACCRETIX_WITH_TENSIX)
   add_library(
     accretix_tensix SHARED tensix/kernel_statistics.cpp tensix/setup.cpp
