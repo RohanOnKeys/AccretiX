@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -89,7 +90,8 @@ namespace agents {
             std::vector<hpx::supervision::joined_peer> alive() const;
             std::size_t started() const;
             std::size_t gone() const;
-            hpx::supervision::joined_peer start(bool for_agents) const;
+            hpx::supervision::joined_peer start(
+                bool for_agents, bool here) const;
             hpx::future<hpx::id_type> when_gone(
                 hpx::id_type const& locality) const;
             bool wait_until_unusable(hpx::id_type const& locality) const;
@@ -161,11 +163,16 @@ namespace agents {
         // calls through supervision need, see hpx::supervision::dispatch_work.
         //
         // \param for_agents  false: no agent is placed there, alive() leaves
-        //                    it out. For the hub's and the model's localities.
+        //                    it out. For the localities of the hub, the
+        //                    model and the KV store.
+        // \param here        on this machine, not on one of the hosts of the
+        //                    options. For the state locality, which stays on
+        //                    the host.
         //
         // Throws if that takes longer than the start_timeout of the options.
         // A locality that connects after that isn't used.
-        hpx::supervision::joined_peer start(bool for_agents = true) const;
+        hpx::supervision::joined_peer start(
+            bool for_agents = true, bool here = false) const;
 
         // The localities that were started for agents and are still there,
         // are not about to leave, and aren't suspected by supervision of being
@@ -237,6 +244,15 @@ namespace agents {
     // Creates the started localities, with none started yet, on this
     // locality. Call it on locality 0.
     started_localities create_started_localities(locality_options options);
+
+    // Watches what lives on a started locality of its own, without agents
+    // (the model with --model-locality, the KV store with --state-locality):
+    // each time that locality is gone, calls replace, which creates the next
+    // one on a new locality and returns that locality, until stopped is
+    // ready. Runs on locality 0, on an HPX thread of its own.
+    void watch_started_locality(started_localities const& started,
+        hpx::id_type where, hpx::shared_future<void> const& stopped,
+        std::function<hpx::id_type()> const& replace);
 
     // Runs on a locality that locality 0 has started, as its hpx_main: starts
     // the supervision, which locality 0 joins, and returns at once with the

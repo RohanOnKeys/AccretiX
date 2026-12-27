@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 HPX_REGISTER_COMPONENT(
@@ -28,6 +29,8 @@ HPX_REGISTER_ACTION(agents::server::model::ask_action, agents_model_ask_action)
 HPX_REGISTER_ACTION(agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
+HPX_REGISTER_ACTION(agents::server::model::use_kv_store_action,
+    agents_model_use_kv_store_action)
 
 namespace agents::server {
 
@@ -87,5 +90,16 @@ namespace agents::server {
     std::size_t model::get_requests() const
     {
         return requests_;
+    }
+
+    void model::use_kv_store(
+        hpx::id_type const& kv_store, std::uint64_t const generation)
+    {
+        if (!language_model_)
+        {
+            throw std::runtime_error(
+                "this model has no KV store: it is the scripted one");
+        }
+        language_model_->use_store(kv_store, generation);
     }
 }    // namespace agents::server

@@ -558,7 +558,7 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer server::started_localities::start(
-        bool const for_agents) const
+        bool const for_agents, bool const here) const
     {
         auto const d = data_;    // see data_
 
@@ -598,7 +598,7 @@ namespace agents {
         // launch_connecting_locality waits without a limit until the
         // locality has connected, so it runs in a task of its own
         std::string host;
-        if (!options.hosts.empty())
+        if (!here && !options.hosts.empty())
         {
             host = options.hosts[d->next_host++ % options.hosts.size()];
         }
@@ -1007,9 +1007,9 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer started_localities::start(
-        bool const for_agents) const
+        bool const for_agents, bool const here) const
     {
-        return call<server::started_localities::start_action>(for_agents);
+        return call<server::started_localities::start_action>(for_agents, here);
     }
 
     hpx::shared_future<hpx::id_type> started_localities::when_gone(
@@ -1075,5 +1075,20 @@ namespace agents {
     {
         // local_new: the options don't have to be serialized
         return hpx::local_new<server::started_localities>(std::move(options));
+    }
+
+    void watch_started_locality(started_localities const& started,
+        hpx::id_type where, hpx::shared_future<void> const& stopped,
+        std::function<hpx::id_type()> const& replace)
+    {
+        for (;;)
+        {
+            hpx::shared_future<hpx::id_type> const gone =
+                started.when_gone(where);
+            hpx::wait_any(gone, stopped);
+            if (stopped.is_ready())
+                return;
+            where = replace();
+        }
     }
 }    // namespace agents

@@ -267,4 +267,15 @@ namespace agents {
         if (m.store)
             m.store->end(key);
     }
+
+    void language_model::use_store(
+        hpx::id_type const& kv_store, std::uint64_t const generation)
+    {
+        if (!impl_->store)
+        {
+            throw std::invalid_argument(
+                "this model was created without a KV store");
+        }
+        impl_->store->replace(kv_store, generation);
+    }
 }    // namespace agents

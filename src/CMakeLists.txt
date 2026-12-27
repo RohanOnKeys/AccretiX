@@ -89,6 +89,7 @@ if(ACCRETIX_WITH_LLAMA)
     accretix_agents
     PRIVATE model/chat_prompt.cpp
             model/engine_setup.cpp
+            model/kept_kv_store.cpp
             model/kv_link.cpp
             model/kv_store.cpp
             model/language_model.cpp

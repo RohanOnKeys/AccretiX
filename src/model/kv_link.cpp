@@ -28,9 +28,9 @@
 namespace agents::detail {
 
     kv_link::kv_link(hpx::id_type const& store)
-      : store_(store)
-      , owner_(store_.claim().get())
     {
+        current_.store = kv_store(store);
+        current_.owner = current_.store.claim().get();
     }
 
     kv_link::~kv_link()
@@ -44,9 +44,9 @@ namespace agents::detail {
 
     void kv_link::connect(engine_options& options)
     {
-        options.lib.part_sink = [store = store_, owner = owner_](
-                                    session_part part) {
-            return store.add_part(std::move(part), owner)
+        options.lib.part_sink = [this](session_part part) {
+            claimed_store const to = current();
+            return to.store.add_part(std::move(part), to.owner)
                 .then([](hpx::future<session_parts_store::added>&& f) {
                     f.get();
                 });
@@ -78,7 +78,7 @@ namespace agents::detail {
             [&imported_here]() { imported_here.set_value(); });
         try
         {
-            std::vector<session_part> parts = store_.parts(key).get();
+            std::vector<session_part> parts = current().store.parts(key).get();
             if (parts.empty())
                 return;
             std::uint32_t const tokens = parts.back().header.to;
@@ -122,6 +122,39 @@ namespace agents::detail {
             std::lock_guard<hpx::mutex> lock(known_mutex_);
             known_.erase(key);
         }
-        store_.erase(key, owner_).get();
+
+        // A store that was replaced meanwhile has gone with its locality,
+        // and the next one has nothing of the conversation
+        claimed_store const from = current();
+        try
+        {
+            from.store.erase(key, from.owner).get();
+        }
+        catch (std::exception const&)
+        {
+            if (current().generation == from.generation)
+                throw;
+        }
+    }
+
+    void kv_link::replace(
+        hpx::id_type const& store, std::uint64_t const generation)
+    {
+        if (generation <= current().generation)
+            return;
+
+        // claimed without the lock, so that the calls to the current store
+        // don't wait for it
+        kv_store next(store);
+        std::uint64_t const owner = next.claim().get();
+        std::lock_guard<hpx::mutex> l(current_mutex_);
+        if (generation > current_.generation)
+            current_ = {std::move(next), owner, generation};
+    }
+
+    kv_link::claimed_store kv_link::current() const
+    {
+        std::lock_guard<hpx::mutex> l(current_mutex_);
+        return current_;
     }
 }    // namespace agents::detail

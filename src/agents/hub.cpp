@@ -822,41 +822,33 @@ namespace agents {
             }
         }
 
-        // Watches the model's locality on locality 0, and creates the next
-        // model once it is gone, until the kept model ends
-        void watch_model(std::shared_ptr<kept_model::shared> const& s)
+        // Creates the next model once the model's locality is gone (see
+        // watch_started_locality), and returns its locality
+        hpx::id_type replace_model(kept_model::shared& s)
         {
-            for (;;)
+            hpx::chrono::high_resolution_timer const timer;
+            hub served;
             {
-                hpx::shared_future<hpx::id_type> const gone =
-                    s->started.when_gone(s->where());
-                hpx::wait_any(gone, s->stopped);
-                if (s->stopped.is_ready())
-                    return;
-
-                hpx::chrono::high_resolution_timer const timer;
-                hub served;
-                {
-                    std::lock_guard<hpx::mutex> l(s->mtx);
-                    s->current.m = model();
-                    served = s->served;
-                }
-                tell(served, model(), hpx::invalid_id);
-
-                detail::model_in_use next = start_model(s->make, s->started);
-                {
-                    std::lock_guard<hpx::mutex> l(s->mtx);
-                    next.generation = s->current.generation + 1;
-                    s->current = next;
-                    ++s->created;
-                    served = s->served;
-                }
-                s->changed.notify_all();
-                tell(served, next.m, next.where);
-                std::printf("kept model: its locality was lost, the next "
-                            "model is there after %.3f s\n",
-                    timer.elapsed());
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                s.current.m = model();
+                served = s.served;
             }
+            tell(served, model(), hpx::invalid_id);
+
+            detail::model_in_use next = start_model(s.make, s.started);
+            {
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                next.generation = s.current.generation + 1;
+                s.current = next;
+                ++s.created;
+                served = s.served;
+            }
+            s.changed.notify_all();
+            tell(served, next.m, next.where);
+            std::printf("kept model: its locality was lost, the next "
+                        "model is there after %.3f s\n",
+                timer.elapsed());
+            return next.where;
         }
     }    // namespace
 
@@ -874,7 +866,10 @@ namespace agents {
         shared_->started = started;
         shared_->current = start_model(shared_->make, started);
         shared_->created = 1;
-        watching_ = hpx::async([s = shared_]() { watch_model(s); });
+        watching_ = hpx::async([s = shared_]() {
+            watch_started_locality(s->started, s->where(), s->stopped,
+                [&s]() { return replace_model(*s); });
+        });
     }
 
     kept_model::~kept_model()
@@ -981,16 +976,17 @@ namespace agents {
 
         // Asks the hub the questions with the given indexes; numbered: each
         // with its index plus 1 as its number (see hub_options::numbered)
-        std::vector<hpx::future<outcome>> ask_all(hub const& h,
+        std::vector<hpx::shared_future<outcome>> ask_all(hub const& h,
             std::vector<std::string> const& questions,
             std::vector<std::size_t> const& indexes, agent_kind const& kind,
             bool const numbered)
         {
-            std::vector<hpx::future<outcome>> answers;
+            std::vector<hpx::shared_future<outcome>> answers;
             answers.reserve(indexes.size());
             std::ranges::transform(
                 indexes, std::back_inserter(answers), [&](std::size_t const i) {
-                    return h.ask(questions[i], kind, {}, numbered ? i + 1 : 0);
+                    return h.ask(questions[i], kind, {}, numbered ? i + 1 : 0)
+                        .share();
                 });
             return answers;
         }
@@ -1004,13 +1000,45 @@ namespace agents {
         }
 
         // The outcomes of answers that are all ready
-        std::vector<outcome> collect(std::vector<hpx::future<outcome>>& answers)
+        std::vector<outcome> collect(
+            std::vector<hpx::shared_future<outcome>> const& answers)
         {
             std::vector<outcome> outcomes;
             outcomes.reserve(answers.size());
             std::ranges::transform(answers, std::back_inserter(outcomes),
-                [](hpx::future<outcome>& answer) { return answer.get(); });
+                [](hpx::shared_future<outcome> const& answer) {
+                    return answer.get();
+                });
             return outcomes;
+        }
+
+        // Calls on_ready with the index of each answer in the order the
+        // answers come, not in the order of the questions: they are answered
+        // at the same time, and the kills of the tests count them as they
+        // come
+        template <typename OnReady>
+        void for_each_when_ready(
+            std::vector<hpx::shared_future<outcome>> const& answers,
+            OnReady&& on_ready)
+        {
+            std::vector<std::size_t> pending = all_indexes(answers.size());
+            while (!pending.empty())
+            {
+                std::vector<hpx::shared_future<outcome>> open;
+                open.reserve(pending.size());
+                std::ranges::transform(pending, std::back_inserter(open),
+                    [&](std::size_t const j) { return answers[j]; });
+                // when_any doesn't throw for an answer that failed, as
+                // wait_any does: those are handled by on_ready
+                hpx::when_any(open).wait();
+
+                auto const done = std::ranges::stable_partition(
+                    pending, [&](std::size_t const j) {
+                        return !answers[j].is_ready();
+                    });
+                std::ranges::for_each(done, on_ready);
+                pending.erase(done.begin(), done.end());
+            }
         }
     }    // namespace
 
@@ -1037,22 +1065,24 @@ namespace agents {
     answered_questions answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         kept_model& kept, hub_options const& options,
-        std::size_t const kill_model_after)
+        std::size_t const kill_model_after,
+        kill_after_answers const& kill_state)
     {
         served_hub const s =
             create_served_hub(kept.get(), options, hpx::find_here(), &kept);
         auto answers =
             ask_all(s.h, questions, all_indexes(questions.size()), kind, false);
 
-        // Waits for the answers in turn, and kills the model's locality once
-        // so many are there
+        // Kills the localities of the model and the state once so many
+        // answers are there
         once_after kill_model{kill_model_after};
+        once_after kill_store{kill_state.answers};
         std::size_t answered = 0;
-        for (auto& answer : answers)
-        {
-            answer.wait();
-            kill_model(++answered, [&] { return kept.kill(); });
-        }
+        for_each_when_ready(answers, [&](std::size_t) {
+            ++answered;
+            kill_model(answered, [&] { return kept.kill(); });
+            kill_store(answered, kill_state.kill);
+        });
 
         answered_questions result;
         result.requests = finish_hub(s, &kept);
@@ -1070,7 +1100,8 @@ namespace agents {
         std::vector<std::string> const& questions, agent_kind const& kind,
         model_maker const& make_model, hub_options const& options,
         std::size_t const kill_after, kept_model* const kept,
-        std::size_t const kill_model_after)
+        std::size_t const kill_model_after,
+        kill_after_answers const& kill_state)
     {
         if (!options.started)
         {
@@ -1085,6 +1116,7 @@ namespace agents {
         std::size_t answered = 0;
         once_after kill_hub{kill_after};
         once_after kill_model{kill_model_after};
+        once_after kill_store{kill_state.answers};
 
         // A question has the same number on every hub, see hub_options
         hub_options numbered = options;
@@ -1112,14 +1144,12 @@ namespace agents {
             // hub with an error, as for any component that can migrate. The
             // other answers are kept.
             std::exception_ptr error;
-            for (std::size_t j = 0; j != answers.size(); ++j)
-            {
-                answers[j].wait();
+            for_each_when_ready(answers, [&](std::size_t const j) {
                 if (answers[j].has_exception())
                 {
                     if (!error)
                         error = answers[j].get_exception_ptr();
-                    continue;
+                    return;
                 }
 
                 outcomes[asked[j]] = answers[j].get();
@@ -1127,7 +1157,8 @@ namespace agents {
                 kill_hub(answered, [&] { return options.started.kill(where); });
                 if (kept != nullptr)
                     kill_model(answered, [&] { return kept->kill(); });
-            }
+                kill_store(answered, kill_state.kill);
+            });
 
             if (!error)
             {

@@ -1,0 +1,4 @@
+# question | right answer | accepted error
+The left end has 50 degrees, the right end 0, and the rest starts at 0. What is the temperature of point 10 after 200 steps? | 15.7614 | 0.01
+The left end has 70 degrees, the right end 30, and the rest starts at 0. What is the temperature of point 17 after 650 steps? | 35.4789 | 0.01
+The left end has 100 degrees, the right end 10, and the rest starts at 0. What is the temperature of point 5 after 800 steps? | 77.1464 | 0.01

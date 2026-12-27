@@ -418,6 +418,14 @@ namespace agents {
         hpx::future<void> watching_;
     };
 
+    // For tests: something to kill once so many questions have an answer
+    // (the state locality, see kept_kv_store)
+    struct kill_after_answers
+    {
+        std::size_t answers = 0;       // 0: never
+        std::function<bool()> kill;    // returns whether it killed it
+    };
+
     // What the hubs did with the questions
     struct answered_questions
     {
@@ -439,10 +447,12 @@ namespace agents {
     //
     // \param kill_model_after  for tests: kills the model's locality once
     //                          this many answers are there, once. 0: never
+    // \param kill_state       for tests: kills the state locality
     answered_questions answer_questions(
         std::vector<std::string> const& questions, agent_kind const& kind,
         kept_model& kept, hub_options const& options,
-        std::size_t kill_model_after = 0);
+        std::size_t kill_model_after = 0,
+        kill_after_answers const& kill_state = {});
 
     // Lets a hub on a locality of its own answer all questions, so that
     // nothing of the hub, the model and the connection to the outside can
@@ -466,11 +476,13 @@ namespace agents {
     // \param kill_model_after  for tests, with kept: kills the model's
     //                       locality once this many answers are there,
     //                       once. 0: never
+    // \param kill_state     for tests: kills the state locality
     answered_questions answer_questions_apart(
         std::vector<std::string> const& questions, agent_kind const& kind,
         model_maker const& make_model, hub_options const& options,
         std::size_t kill_after = 0, kept_model* kept = nullptr,
-        std::size_t kill_model_after = 0);
+        std::size_t kill_model_after = 0,
+        kill_after_answers const& kill_state = {});
 
     // How many names of agents are left, of all hubs: locality 0 keeps the
     // only reference to each agent under a name (see hub.cpp). 0 once all

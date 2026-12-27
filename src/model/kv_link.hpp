@@ -60,14 +60,31 @@ namespace agents::detail {
         // of its parts until the next claim. Throws if the store refuses.
         void end(std::string const& key);
 
+        // Claims the next store, and uses it from now on, see
+        // language_model::use_store. One that isn't newer than the current
+        // one is left alone: two replacements can arrive in the wrong order.
+        void replace(hpx::id_type const& store, std::uint64_t generation);
+
     private:
+        // the store, this model's owner epoch there, and which store it is
+        // (see kept_kv_store)
+        struct claimed_store
+        {
+            kv_store store;
+            std::uint64_t owner = 0;
+            std::uint64_t generation = 0;
+        };
+
+        // The store can be replaced at any time: every call takes a copy
+        claimed_store current() const;
+
         // the engine evicted the conversation, see connect
         void forget(std::string const& key);
 
         hpx::mutex known_mutex_;
         std::map<std::string, hpx::shared_future<void>> known_;
-        kv_store store_;
-        std::uint64_t owner_;
+        mutable hpx::mutex current_mutex_;
+        claimed_store current_;
         std::atomic<std::size_t> imported_{0};
         std::atomic<std::size_t> imported_tokens_{0};
         std::atomic<std::size_t> import_failed_{0};

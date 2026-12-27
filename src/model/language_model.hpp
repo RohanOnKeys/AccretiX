@@ -6,9 +6,12 @@
 
 #pragma once
 
+#include <hpx/modules/naming_base.hpp>
+
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 
+#include <cstdint>
 #include <memory>
 
 namespace agents {
@@ -67,6 +70,15 @@ namespace agents {
         // and takes none of its parts that are still on their way (a newer
         // owner keeps it). Throws if the store refuses.
         void end(conversation const& c);
+
+        // The next KV store, once the state locality with the current one
+        // is lost (see kept_kv_store): claims it and sends the parts there.
+        // Its sessions start empty, so the store refuses a part that
+        // doesn't start at 0, and the engine sends the session from its
+        // beginning with its next part; a conversation it can't import is
+        // prefilled. generation: the store's, one that isn't newer than the
+        // current one is ignored. Throws for a model without a KV store.
+        void use_store(hpx::id_type const& kv_store, std::uint64_t generation);
 
     private:
         struct impl;

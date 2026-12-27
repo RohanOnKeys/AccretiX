@@ -13,6 +13,7 @@
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 
+#include <cstdint>
 #include <stdexcept>
 
 namespace agents {
@@ -43,6 +44,11 @@ namespace agents {
     }
 
     void language_model::end(conversation const&)
+    {
+        no_llama();
+    }
+
+    void language_model::use_store(hpx::id_type const&, std::uint64_t)
     {
         no_llama();
     }
