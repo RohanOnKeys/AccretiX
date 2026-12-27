@@ -92,7 +92,8 @@ namespace agents {
             std::vector<hpx::supervision::joined_peer> alive() const;
             std::size_t started() const;
             std::size_t gone() const;
-            hpx::supervision::joined_peer start(bool for_agents) const;
+            hpx::supervision::joined_peer start(
+                bool for_agents, bool here) const;
             hpx::future<hpx::id_type> when_gone(
                 hpx::id_type const& locality) const;
             bool wait_until_unusable(hpx::id_type const& locality) const;
@@ -162,10 +163,14 @@ namespace agents {
         //
         // \param for_agents  false: no agent is placed there, alive() leaves
         //                    it out. For the hub's own locality.
+        // \param here        on this machine, not on one of the hosts of the
+        //                    options. For the state locality, which stays on
+        //                    the host.
         //
         // Throws if that takes longer than the start_timeout of the options.
         // A locality that connects after that isn't used.
-        hpx::supervision::joined_peer start(bool for_agents = true) const;
+        hpx::supervision::joined_peer start(
+            bool for_agents = true, bool here = false) const;
 
         // The localities that were started for agents and are still there,
         // are not about to leave, and aren't suspected by supervision of being

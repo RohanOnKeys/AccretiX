@@ -47,7 +47,7 @@ namespace agents {
         kept_kv_store& operator=(kept_kv_store const&) = delete;
 
         // The current store. Waits while the state locality is lost, until
-        // the next store is there.
+        // the next store is there; throws if it couldn't be created.
         in_use get() const;
 
         // The model that gets the next store; generation: that of the store

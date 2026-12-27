@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -809,6 +810,37 @@ namespace agents {
 
     namespace {
 
+        // Calls on_ready with the index of each answer in the order the
+        // answers come, not in the order of the questions: they are answered
+        // at the same time, and the kills of the tests count them as they
+        // come
+        template <typename OnReady>
+        void for_each_when_ready(
+            std::vector<hpx::shared_future<outcome>> const& answers,
+            OnReady&& on_ready)
+        {
+            std::vector<std::size_t> pending(answers.size());
+            std::iota(pending.begin(), pending.end(), std::size_t(0));
+            while (!pending.empty())
+            {
+                std::vector<hpx::shared_future<outcome>> open;
+                open.reserve(pending.size());
+                std::transform(pending.begin(), pending.end(),
+                    std::back_inserter(open),
+                    [&](std::size_t const j) { return answers[j]; });
+                // when_any doesn't throw for an answer that failed, as
+                // wait_any does: those are handled by on_ready
+                hpx::when_any(open).wait();
+
+                auto const done = std::stable_partition(
+                    pending.begin(), pending.end(), [&](std::size_t const j) {
+                        return !answers[j].is_ready();
+                    });
+                std::for_each(done, pending.end(), on_ready);
+                pending.erase(done, pending.end());
+            }
+        }
+
         // Creates a model on a newly started locality, which gets no agents
         detail::model_in_use start_model(
             std::function<model(hpx::id_type const&)> const& make,
@@ -958,31 +990,18 @@ namespace agents {
                 return h.ask(question, kind).share();
             });
 
-        // Counts the answers as they come, not in the order of the questions
-        // (they are answered at the same time), and kills the model's
-        // locality once so many are there
+        // Kills the model's locality once so many answers are there
         bool killed = false;
         std::size_t answered = 0;
-        std::vector<hpx::shared_future<outcome>> open = answers;
-        while (!open.empty())
-        {
-            hpx::wait_any(open);
-            auto const done = std::partition(open.begin(), open.end(),
-                [](hpx::shared_future<outcome> const& answer) {
-                    return !answer.is_ready();
-                });
-            std::for_each(
-                done, open.end(), [&](hpx::shared_future<outcome> const&) {
-                    ++answered;
-                    if (!killed && kill_model_after != 0 &&
-                        answered >= kill_model_after)
-                    {
-                        killed = kept.kill();
-                    }
-                    kill_state.answered(answered);
-                });
-            open.erase(done, open.end());
-        }
+        for_each_when_ready(answers, [&](std::size_t) {
+            ++answered;
+            if (!killed && kill_model_after != 0 &&
+                answered >= kill_model_after)
+            {
+                killed = kept.kill();
+            }
+            kill_state.answered(answered);
+        });
 
         h.finish().get();
         kept.serve(hub(), 0);
@@ -1067,13 +1086,14 @@ namespace agents {
 
             // The questions without an answer, and their futures
             std::vector<std::size_t> asked;
-            std::vector<hpx::future<outcome>> answers;
+            std::vector<hpx::shared_future<outcome>> answers;
             for (std::size_t i = 0; i != questions.size(); ++i)
             {
                 if (!outcomes[i])
                 {
                     asked.push_back(i);
-                    answers.push_back(h.ask(questions[i], kind, {}, i + 1));
+                    answers.push_back(
+                        h.ask(questions[i], kind, {}, i + 1).share());
                 }
             }
 
@@ -1081,14 +1101,12 @@ namespace agents {
             // hub with an error, as for any component that can migrate. The
             // other answers are kept.
             std::exception_ptr error;
-            for (std::size_t j = 0; j != answers.size(); ++j)
-            {
-                answers[j].wait();
+            for_each_when_ready(answers, [&](std::size_t const j) {
                 if (answers[j].has_exception())
                 {
                     if (!error)
                         error = answers[j].get_exception_ptr();
-                    continue;
+                    return;
                 }
 
                 outcomes[asked[j]] = answers[j].get();
@@ -1103,7 +1121,7 @@ namespace agents {
                     model_killed = kept->kill();
                 }
                 kill_state.answered(answered);
-            }
+            });
 
             if (!error)
             {

@@ -495,8 +495,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
 #if defined(ACCRETIX_HAVE_LLAMA)
     if (kept_store)
     {
+        kv_store_id = kept_store->get().id;    // after a replacement
         stores = kept_store->created();
-        kv_store_id = kept_store->get().id;
         std::printf("KV stores created: %zu\n", stores);
         kept_store.reset();
     }

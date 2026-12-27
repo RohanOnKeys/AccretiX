@@ -18,6 +18,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <tuple>
 #include <utility>
 
 namespace agents {
@@ -32,6 +33,7 @@ namespace agents {
         hpx::id_type where;    // the state locality
         model served;
         std::size_t created = 0;
+        std::exception_ptr failed;    // no next store, get() throws it
 
         hpx::promise<void> stop;
         hpx::shared_future<void> stopped = stop.get_future().share();
@@ -39,12 +41,12 @@ namespace agents {
 
     namespace {
 
-        // Creates a store on a newly started locality, which gets no agents,
-        // and returns the store and the locality
+        // Creates a store on a newly started locality on this machine (the
+        // host), which gets no agents, and returns the store and the locality
         std::pair<hpx::id_type, hpx::id_type> start_store(
             started_localities const& started)
         {
-            hpx::id_type const where = started.start(false).target;
+            hpx::id_type const where = started.start(false, true).target;
             return {create_kv_store_id(where), where};
         }
 
@@ -75,7 +77,22 @@ namespace agents {
                 s.current.id = hpx::invalid_id;
             }
 
-            auto const [id, where] = start_store(s.started);
+            hpx::id_type id, where;
+            try
+            {
+                std::tie(id, where) = start_store(s.started);
+            }
+            catch (...)
+            {
+                // those waiting in get() get the error instead of waiting
+                // for good; the watching ends with it
+                {
+                    std::lock_guard<hpx::mutex> l(s.mtx);
+                    s.failed = std::current_exception();
+                }
+                s.changed.notify_all();
+                throw;
+            }
             kept_kv_store::in_use next;
             model served;
             {
@@ -134,8 +151,11 @@ namespace agents {
     kept_kv_store::in_use kept_kv_store::get() const
     {
         std::unique_lock<hpx::mutex> l(shared_->mtx);
-        shared_->changed.wait(
-            l, [&]() { return static_cast<bool>(shared_->current.id); });
+        shared_->changed.wait(l, [&]() {
+            return static_cast<bool>(shared_->current.id) || shared_->failed;
+        });
+        if (!shared_->current.id)
+            std::rethrow_exception(shared_->failed);
         return shared_->current;
     }
 

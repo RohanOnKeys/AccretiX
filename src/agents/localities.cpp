@@ -200,7 +200,7 @@ namespace agents {
         localities(localities const&) = delete;
         localities& operator=(localities const&) = delete;
 
-        hpx::supervision::joined_peer start(bool for_agents) const;
+        hpx::supervision::joined_peer start(bool for_agents, bool here) const;
         std::vector<hpx::supervision::joined_peer> alive() const;
         std::size_t started() const;
         std::size_t gone() const;
@@ -530,7 +530,8 @@ namespace agents {
         // this locality for lost. hpx::finalize stops it as well.
     }
 
-    hpx::supervision::joined_peer localities::start(bool const for_agents) const
+    hpx::supervision::joined_peer localities::start(
+        bool const for_agents, bool const here) const
     {
         auto const d = data_;    // see data_
 
@@ -572,7 +573,7 @@ namespace agents {
         // launch_connecting_locality waits without a limit until the
         // locality has connected, so it runs in a task of its own
         std::string host;
-        if (!options.hosts.empty())
+        if (!here && !options.hosts.empty())
         {
             host = options.hosts[d->next_host++ % options.hosts.size()];
         }
@@ -984,9 +985,9 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer server::started_localities::start(
-        bool const for_agents) const
+        bool const for_agents, bool const here) const
     {
-        return started_->start(for_agents);
+        return started_->start(for_agents, here);
     }
 
     hpx::future<hpx::id_type> server::started_localities::when_gone(
@@ -1106,9 +1107,9 @@ namespace agents {
     }
 
     hpx::supervision::joined_peer started_localities::start(
-        bool const for_agents) const
+        bool const for_agents, bool const here) const
     {
-        return call<server::started_localities::start_action>(for_agents);
+        return call<server::started_localities::start_action>(for_agents, here);
     }
 
     hpx::shared_future<hpx::id_type> started_localities::when_gone(
