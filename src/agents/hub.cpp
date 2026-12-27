@@ -1270,6 +1270,24 @@ namespace agents {
         return result;
     }
 
+    std::size_t serve_questions(model const& m, hub_options const& options,
+        std::function<void(hub const&)> const& serve)
+    {
+        served_hub const s = create_served_hub(
+            {m, hpx::invalid_id, 0}, options, hpx::find_here(), nullptr);
+        serve(s.h);
+        return finish_hub(s, nullptr);
+    }
+
+    std::size_t serve_questions(kept_model& kept, hub_options const& options,
+        std::function<void(hub const&)> const& serve)
+    {
+        served_hub const s =
+            create_served_hub(kept.get(), options, hpx::find_here(), &kept);
+        serve(s.h);
+        return finish_hub(s, &kept);
+    }
+
     std::size_t count_agent_names()
     {
         return hpx::agas::find_symbols(hpx::launch::sync, "/0/accretix/hub-*")

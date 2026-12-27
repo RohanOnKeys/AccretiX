@@ -521,6 +521,16 @@ namespace agents {
         std::size_t kill_model_after = 0,
         kill_after_answers const& kill_state = {});
 
+    // Lets a hub here answer questions as they come: calls serve with the hub,
+    // and once it returns, waits until the hub has answered the questions
+    // that are still open. Returns the requests to the model.
+    std::size_t serve_questions(model const& m, hub_options const& options,
+        std::function<void(hub const&)> const& serve);
+
+    // The same with a kept model
+    std::size_t serve_questions(kept_model& kept, hub_options const& options,
+        std::function<void(hub const&)> const& serve);
+
     // Lets a hub on a locality of its own answer all questions, so that
     // nothing of the hub, the model and the connection to the outside can
     // crash locality 0. Locality 0 starts that locality, which gets no

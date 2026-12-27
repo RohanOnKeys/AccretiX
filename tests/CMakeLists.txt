@@ -462,3 +462,84 @@ if(ACCRETIX_WITH_TENSIX AND HPX_TENSIX_TTSIM_LIBRARY)
     QUESTIONS "${mixed}"
   )
 endif()
+
+# The agents over MCP: a client that shares no code with the server asks all
+# questions of a file at the same time
+if(ACCRETIX_WITH_MCP)
+  # Adds the test mcp.<name>, which asks the TOOL the QUESTIONS, with the
+  # options of mcp_test.py after CHECKS and those of the demonstrator after
+  # OPTIONS
+  function(add_mcp_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 mcp "" "TOOL;QUESTIONS" "CHECKS;OPTIONS")
+    add_test(
+      NAME mcp.${name}
+      COMMAND
+        "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/mcp_test.py"
+        --tool=${mcp_TOOL}
+        --questions=${PROJECT_SOURCE_DIR}/questions/${mcp_QUESTIONS}
+        ${mcp_CHECKS} -- $<TARGET_FILE:accretix_mcp>
+        --hpx:threads=${ACCRETIX_TEST_THREADS} ${mcp_OPTIONS}
+    )
+    set_tests_properties(mcp.${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+  endfunction()
+
+  add_mcp_test(rod TOOL ask_rod_agent QUESTIONS heat.txt)
+
+  # the model decides which agent a question is for
+  add_mcp_test(any TOOL ask QUESTIONS mixed.txt)
+
+  # agents and their localities are lost during the calls
+  add_mcp_test(
+    lose
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --expect-lost
+    OPTIONS
+    --lose-every=5
+  )
+  add_mcp_test(
+    kill
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --expect-lost
+    OPTIONS
+    ${started_localities}
+    --kill-every=15
+    --replace-gone
+  )
+
+  # AccretiX as a whole is lost: the client gets an error instead of no answer
+  add_mcp_test(
+    instance_lost
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --kill
+  )
+
+  # The server and AccretiX end while a call is open or during the start
+  add_test(
+    NAME mcp.end
+    COMMAND
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/mcp_end_test.py"
+      $<TARGET_FILE:accretix_mcp> --hpx:threads=${ACCRETIX_TEST_THREADS}
+  )
+  set_tests_properties(mcp.end PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
+  # The endpoint of the demonstrator itself refuses who doesn't know the token
+  add_test(
+    NAME mcp.token
+    COMMAND
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/mcp_token_test.py"
+      $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
+  )
+  set_tests_properties(mcp.token PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+endif()

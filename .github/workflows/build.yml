@@ -4,9 +4,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# Builds the demonstrator in three ways, and runs the tests of each: without and
-# with the language model (job "build"), and with the tools on Tensix cores (job
-# "tensix").
+# Builds the demonstrator in three ways, and runs the tests of each: with MCP,
+# with the language model (both in job "build"), and with the tools on Tensix
+# cores (job "tensix").
 #
 # CMake leaves out the tests whose needs aren't met, for instance without the
 # simulator of the Tensix cores. So before the tests run, the number of tests
@@ -40,11 +40,19 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
+    # for MCP, the image doesn't have them
+    - name: Install the development files of OpenSSL
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends libssl-dev
+
     # HPX and the engine are found through CMAKE_PREFIX_PATH of the image
     - name: Configure
       shell: bash
       run: |
-        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DACCRETIX_WITH_MCP=ON
 
     - name: Build
       shell: bash
@@ -55,7 +63,8 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 39
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 46
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 7
         ctest --test-dir build --output-on-failure
 
     # A small language model for the tests that need a real one: Qwen3-0.6B

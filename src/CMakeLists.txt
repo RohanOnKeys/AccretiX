@@ -124,3 +124,16 @@ add_executable(accretix main.cpp)
 target_link_libraries(accretix PRIVATE accretix_agents)
 
 add_dependencies(accretix accretix_heat)
+
+# The agents as tools over MCP: the endpoint in the program, and the MCP server,
+# which starts the program and has no part of HPX
+if(ACCRETIX_WITH_MCP)
+  target_sources(accretix PRIVATE mcp/endpoint.cpp)
+  target_compile_definitions(accretix PRIVATE ACCRETIX_HAVE_MCP)
+  target_link_libraries(accretix PRIVATE mcp::sdk)
+
+  add_executable(accretix_mcp mcp/child_process.cpp mcp/server.cpp)
+  target_include_directories(accretix_mcp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(accretix_mcp PRIVATE accretix_options mcp::sdk)
+  add_dependencies(accretix_mcp accretix)
+endif()

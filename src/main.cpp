@@ -29,6 +29,10 @@
 #include "model/kv_store_stats.hpp"
 #endif
 
+#if defined(ACCRETIX_HAVE_MCP)
+#include "mcp/endpoint.hpp"
+#endif
+
 #if defined(ACCRETIX_HAVE_TENSIX)
 #include "tensix/kernel_statistics.hpp"
 #include "tensix/setup.hpp"
@@ -41,6 +45,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -87,12 +93,21 @@ namespace {
 #else
             false;
 #endif
+        bool const mcp =
+#if defined(ACCRETIX_HAVE_MCP)
+            true;
+#else
+            false;
+#endif
         auto const on = [&](char const* name) { return vm[name].as<bool>(); };
         auto const count = [&](char const* name) {
             return vm[name].as<std::size_t>();
         };
         bool const model_file = !vm["model-file"].as<std::string>().empty();
         bool const started_for_agents = count("start-localities") != 0;
+        bool const serve = !vm["serve-mcp"].as<std::string>().empty();
+        bool const kills = count("kill-hub-after") != 0 ||
+            count("kill-model-after") != 0 || count("kill-state-after") != 0;
 
         // what an option needs, and the error if it is missing
         struct need
@@ -105,6 +120,12 @@ namespace {
         std::array const needs = {
             need{"--model-file needs a build with ACCRETIX_WITH_LLAMA",
                 model_file, llama},
+            need{"--serve-mcp needs a build with ACCRETIX_WITH_MCP",
+                serve, mcp},
+            need{"--serve-mcp doesn't support --hub-locality yet",
+                serve, !on("hub-locality")},
+            need{"--serve-mcp has no question after which something is killed",
+                serve, !kills},
             need{"--model-kv-store needs --model-file and --model-sessions",
                 on("model-kv-store"), model_file && on("model-sessions")},
             need{"--kill-hub-after needs --hub-locality",
@@ -322,6 +343,39 @@ namespace {
         std::map<std::string, std::size_t> reasons;    // for lost agents
     };
 
+#if defined(ACCRETIX_HAVE_MCP)
+    // Answers the questions that come over MCP (mcp/endpoint.hpp), for
+    // --serve-mcp. Returns the exit code.
+    int answer_mcp(hpx::program_options::variables_map const& vm,
+        agents::model_maker const& make_model,
+        std::optional<agents::kept_model>& kept,
+        agents::hub_options const& options)
+    {
+        // the hub has to finish also after an error
+        std::exception_ptr error;
+        auto const serve = [&](agents::hub const& h) {
+            try
+            {
+                char const* const token =
+                    std::getenv(agents::mcp::token_variable);
+                agents::mcp::serve(h, vm["serve-mcp"].as<std::string>(),
+                    token != nullptr ? token : "");
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr, "--serve-mcp: %s\n", e.what());
+                error = std::current_exception();
+            }
+        };
+        std::size_t const requests = kept ?
+            agents::serve_questions(*kept, options, serve) :
+            agents::serve_questions(
+                make_model(hpx::find_here()), options, serve);
+        std::printf("%zu requests to the model\n", requests);
+        return error ? 1 : 0;
+    }
+#endif
+
     // Prints the questions with their answers, and what happened to the
     // agents, and counts. The reasons for lost agents and the kinds are
     // printed after the rest, see print_reasons_and_kinds.
@@ -496,9 +550,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
             std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>()));
     }
 
+    // With --serve-mcp the questions come from other programs
+    bool const serve = !vm["serve-mcp"].as<std::string>().empty();
     std::string const file = vm["questions"].as<std::string>();
-    auto const tasks = agents::read_questions(file);
-    if (tasks.empty())
+    auto const tasks = serve ? std::vector<agents::known_question>() :
+                               agents::read_questions(file);
+    if (tasks.empty() && !serve)
         return stop(hpx::util::format("no questions in {}", file));
 
     // The kinds of agents are plugins (agents/agent_factory.hpp). Without
@@ -574,6 +631,24 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::printf(
             "started the model's locality in %.3f s\n", timer.elapsed());
     }
+
+#if defined(ACCRETIX_HAVE_MCP)
+    if (serve)
+    {
+        int const result = answer_mcp(vm, make_model, kept_apart, options);
+        // stop watching the localities before they end
+        kept_apart.reset();
+        state.reset();
+        std::size_t const names_left = agents::count_agent_names();
+        if (names_left != 0)
+            std::printf("names of agents left: %zu\n", names_left);
+        if (started)
+            started.finish().get();
+        hpx::finalize();
+        return names_left == 0 ? result : 1;
+    }
+#endif
+
     std::size_t const kill_hub_after = vm["kill-hub-after"].as<std::size_t>();
     std::size_t const kill_model_after =
         vm["kill-model-after"].as<std::size_t>();
@@ -738,6 +813,13 @@ int main(int argc, char* argv[])
         ("questions", value<std::string>()->default_value("questions/heat.txt"),
          "file with a question, its answer and the accepted error in each "
          "line, separated by |, and optionally the kind of agent it is for")
+        ("serve-mcp", value<std::string>()->default_value(""),
+         "answer the questions of other programs on this machine instead, "
+         "over MCP, until the standard input ends (--questions and --kind mean "
+         "nothing then). The URL is written to this "
+         "file, and the environment variable ACCRETIX_MCP_TOKEN has the token "
+         "that each request has to bring. The program accretix_mcp does all "
+         "this. Needs a build with ACCRETIX_WITH_MCP")
         ("kind", value<std::string>()->default_value("rod"),
          "the kind of all agents (one of the loaded plugins, for instance "
          "rod, plate or coordinator), or auto: the model decides for each "
