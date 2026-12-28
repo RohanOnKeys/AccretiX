@@ -131,6 +131,7 @@ namespace {
             asio::co_spawn(context_, watch(), asio::detached);
             asio::co_spawn(context_, serve(), [&](std::exception_ptr const& e) {
                 error = e;
+                served_ = true;
                 signals_.cancel();
                 close_instance();
             });
@@ -157,10 +158,11 @@ namespace {
             return result;
         }
 
-        // Reacts to signals, until they are cancelled
+        // Reacts to signals, until serve has ended. Cancelling them isn't
+        // enough: it has no effect on a signal that has arrived already.
         mcp::Task<void> watch()
         {
-            while (true)
+            while (!served_)
             {
                 auto const [error, signal] = co_await signals_.async_wait(
                     asio::as_tuple(asio::use_awaitable));
@@ -250,6 +252,7 @@ namespace {
         accretix::child_process instance_;
         std::shared_ptr<mcp::ITransport> const to_client_;
         std::optional<mcp::Client> to_instance_;
+        bool served_ = false;
     };
 }    // namespace
 
