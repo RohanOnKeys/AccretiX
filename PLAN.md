@@ -294,7 +294,7 @@ The way chosen: tt-metal runs on a node of the card, and HPX there launches kern
   | on the Tensix cores, which also pick the token | 49 to 53 ms (about 20 tokens/s) | 39 ms, the layers, the output layer and picking the token |
 
   - The tokens are the CPU's in all runs; the logits, where they were read, differ from the CPU's by 3 to 9%. The X280 cores of a node alone generate 0.48 tokens/s (Q4\_K\_M).
-  - The rest of a token is the time before the graph (10 to 14 ms) and, unless the Tensix cores pick the token, reading the logits from the card (27 ms). They can pick it only if the model takes the most likely token and no grammar is set. AccretiX's engine doesn't ask for that yet ([llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), open).
+  - The rest of a token is the time before the graph (10 to 14 ms) and, unless the Tensix cores pick the token, reading the logits from the card (27 ms). They can pick it only if the model takes the most likely token and no grammar is set. AccretiX's engine can ask for that ([llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), merged), AccretiX doesn't set it yet.
   - With its attention on the Tensix cores too, the prompt of 5 tokens takes 86 ms instead of 8.4 s, and 97 ms if the Tensix cores also pick the token. Still slow: loading the model takes 168 s.
   - Longer prompts, read in steps of 32 tokens, with the Tensix cores picking the token (one run each): 32 tokens take 206 ms, 1024 tokens 4.25 s (241 tokens/s, 2026-12-28, [llama.cpp#22](https://github.com/TheHPXProject/llama.cpp/pull/22)). With 1024 tokens in the cache a further token takes 51 to 56 ms. Eight threads of a cluster node's CPU take 23.2 s for the same 1024 tokens, and 84 to 85 ms for a further one.
   - tt-metal has to open the card with `TT_METAL_DISABLE_DMA_OPS=1`: without it one of its DMA transfers hung once, and the card had to be reset. The cause isn't known.
@@ -319,9 +319,9 @@ All runs on the card so far had one conversation. AccretiX's engine decodes seve
 
 | what | state |
 | --- | --- |
-| the Tensix backend takes a KV cache with a section for each conversation, AccretiX's default; so far it knew only one section, and llama.cpp put all attention on the CPU | tested in the simulator, pull request follows |
-| the engine lets the device pick the tokens | [llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), open; being tested with the Tensix backend in the simulator |
-| the tokens of all conversations picked on the Tensix cores, not only the first one of a step | not started; needs a new recorded program |
+| the Tensix backend takes a KV cache with a section for each conversation, AccretiX's default; before, it knew only one section, and llama.cpp put all attention on the CPU | [llama.cpp#24](https://github.com/TheHPXProject/llama.cpp/pull/24), merged; tested in the simulator |
+| the engine lets the device pick the tokens | [llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), merged; its test passes with the Tensix backend in the simulator |
+| the tokens of all conversations picked on the Tensix cores, not only the first one of a step | written, passes the layer tests in the simulator; pull request follows |
 | AccretiX sets the engine's `sample_on_device`, and llama.cpp's `n_outputs_max_per_seq = 1` and `n_ubatch = 32` | not started |
 | a run on the card with several conversations | not started |
 
