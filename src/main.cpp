@@ -385,8 +385,9 @@ namespace {
             need{"--checkpoint-dir needs --state-locality and --hub-locality",
                 !vm["checkpoint-dir"].as<std::string>().empty(),
                 on("state-locality") && hub_is_apart},
-            need{"--checkpoint-every has to be at least 1",
-                true, count("checkpoint-every") != 0},
+            need{"--checkpoint-every is from 1 to 86400000 (a day)",
+                true, count("checkpoint-every") != 0 &&
+                    count("checkpoint-every") <= 86400000},
             need{"--kill-every needs --start-localities",
                 count("kill-every") != 0, started_for_agents},
             need{"--leave-every needs --start-localities",
@@ -1220,7 +1221,7 @@ namespace {
             ("checkpoint-every",
              value<std::size_t>()->default_value(static_cast<std::size_t>(
                  agents::checkpoint_options().every.count())),
-             "milliseconds between two checkpoints")
+             "milliseconds between two checkpoints, at most a day")
             ("hosts", value<std::string>()->default_value(""),
              "where the started localities run, in turn, separated by "
              "commas; empty: on this machine. They are started with ssh")

@@ -17,6 +17,7 @@
 #include "agents/conversation.hpp"
 #include "agents/conversation_store.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -155,26 +156,32 @@ namespace {
         std::uint64_t const owner = store.claim().get();
         store.write(make_conversation(1, 1), owner).get();
 
-        // question n + 1 is there before question n goes
-        std::uint64_t const last = 1000;
-        hpx::future<void> const hub = hpx::async([&store, owner]() {
-            for (std::uint64_t n = 1; n != last; ++n)
+        // Question n + 1 is there before question n goes. Goes on until the
+        // checkpoints are taken, returns the last question.
+        std::atomic<bool> stop(false);
+        hpx::future<std::uint64_t> hub = hpx::async([&store, &stop, owner]() {
+            std::uint64_t n = 1;
+            do
             {
                 store.write(make_conversation(n + 1, n % 5), owner).get();
                 store.erase(n, owner).get();
-            }
+                ++n;
+            } while (!stop.load(std::memory_order_relaxed));
+            return n;
         });
-        std::size_t during = 0;
-        for (; !hub.is_ready(); ++during)
+        for (int i = 0; i != 10; ++i)
         {
             save(store, path);
             std::size_t const n = load(where, path).stats().get().conversations;
             HPX_TEST(n == 1 || n == 2);
         }
-        HPX_TEST(during > 1);
+        stop.store(true, std::memory_order_relaxed);
+        std::uint64_t const last = hub.get();
+
         save(store, path);
-        check_conversation(
-            load(where, path).read(last).get(), last, (last - 1) % 5);
+        agents::conversation_store const loaded = load(where, path);
+        HPX_TEST_EQ(loaded.stats().get().conversations, std::size_t(1));
+        check_conversation(loaded.read(last).get(), last, (last - 1) % 5);
     }
 }    // namespace
 
