@@ -51,7 +51,8 @@ namespace agents {
         std::pair<state_locality::in_use, hpx::id_type> start_stores(
             state_locality::shared const& s, std::uint64_t const generation)
         {
-            hpx::id_type const where = s.started.start(false, true).target;
+            hpx::id_type const where =
+                s.started.start(locality_use::state).target;
             state_locality::in_use stores;
             stores.conversations = create_conversation_store(where);
             if (s.make_kv_store)
@@ -206,9 +207,13 @@ namespace agents {
             Served const& next, std::uint64_t const generation)
         {
             state_locality::in_use current;
+
+            // Holds the previous one afterwards: this may be its last
+            // reference, which mustn't be released while the mutex is locked
+            Served previous = next;
             {
                 std::lock_guard<hpx::mutex> l(s.mtx);
-                served = next;
+                std::swap(served, previous);
                 // While there are none, the next ones go to it
                 if (!s.current.conversations ||
                     s.current.generation == generation)

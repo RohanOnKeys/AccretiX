@@ -62,10 +62,21 @@ namespace agents {
         }
     };
 
+    // What a started locality is for. alive() leaves out those that aren't for
+    // agents; agents only live on the hub's while there are none for them.
+    enum class locality_use : std::uint8_t
+    {
+        agents,
+        hub,
+        model,
+        state    // the stores, always on this machine
+    };
+
     // How the localities are started
     struct locality_options
     {
-        // the program, normally this one. On other hosts, its path there
+        // the path of this program on the hosts. On this machine, the
+        // localities run the program that runs here.
         std::string program;
 
         // where the localities run, in turn. Empty: on this machine
@@ -76,8 +87,27 @@ namespace agents {
         // gets for an option, so these come before HPX's own.
         std::vector<std::string> ssh_options;
 
-        // further arguments of each locality, for instance --hpx:threads=4
+        // further arguments of each locality, for instance --detect-ms=2000
         std::vector<std::string> arguments;
+
+        // HPX worker threads of each locality, but for the hub's and the
+        // model's
+        std::size_t threads = 4;
+
+        // The localities of the hub and the model
+        struct own_locality
+        {
+            // HPX worker threads. Where a language model lives, at least as
+            // many as it has compute threads: those wait for each other, and
+            // with fewer workers HPX runs some of them only after others have
+            // ended, so its first computation never ends.
+            std::size_t threads = 4;
+
+            // whether it runs on one of the hosts, not on this machine
+            bool on_hosts = false;
+        };
+        own_locality hub;
+        own_locality model;
 
         // how long a new locality may take until it has connected and joined.
         // HPX's launch_connecting_locality has no limit of its own.
@@ -120,8 +150,7 @@ namespace agents {
             // see the client below
             std::vector<hpx::supervision::joined_peer> alive() const;
             locality_counts counts() const;
-            hpx::supervision::joined_peer start(
-                bool for_agents, bool here) const;
+            hpx::supervision::joined_peer start(locality_use use) const;
             hpx::future<hpx::id_type> when_gone(
                 hpx::id_type const& locality) const;
             locality_fate wait_for_fate(
@@ -187,22 +216,17 @@ namespace agents {
         {
         }
 
-        // Starts one more locality, on the next host in turn, and waits until
-        // it has connected and joined the supervision. Returns how locality 0
-        // has joined it: its id (target), and its epoch (join_epoch), which
-        // calls through supervision need, see hpx::supervision::dispatch_work.
-        //
-        // \param for_agents  false: no agent is placed there, alive() leaves
-        //                    it out. For the localities of the hub, the
-        //                    model and the KV store.
-        // \param here        on this machine, not on one of the hosts of the
-        //                    options. For the state locality, which stays on
-        //                    the host.
+        // Starts one more locality, on the next host in turn (the state
+        // locality always on this machine, the hub's and the model's as
+        // locality_options::own_locality::on_hosts says), and waits until it has
+        // connected and joined the supervision. Returns how locality 0 has
+        // joined it: its id (target), and its epoch (join_epoch), which calls
+        // through supervision need, see hpx::supervision::dispatch_work.
         //
         // Throws if that takes longer than the start_timeout of the options.
         // A locality that connects after that isn't used.
         hpx::supervision::joined_peer start(
-            bool for_agents = true, bool here = false) const;
+            locality_use use = locality_use::agents) const;
 
         // The localities that were started for agents and are still there,
         // are not about to leave, and aren't suspected by supervision of being

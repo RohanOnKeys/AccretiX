@@ -83,10 +83,18 @@ namespace agents {
             void use_kv_store(
                 hpx::id_type const& kv_store, std::uint64_t generation);
 
+            // Ends the engine of a language model (language_model::stop), at
+            // the end of the program. Nothing for the script. It can't wait
+            // until nobody refers to the model any more: a locality that was
+            // killed never returns its references, and HPX doesn't end while
+            // the engine's task runs.
+            void stop();
+
             HPX_DEFINE_COMPONENT_ACTION(model, ask)
             HPX_DEFINE_COMPONENT_ACTION(model, end)
             HPX_DEFINE_COMPONENT_ACTION(model, get_requests)
             HPX_DEFINE_COMPONENT_ACTION(model, use_kv_store)
+            HPX_DEFINE_COMPONENT_ACTION(model, stop)
 
         private:
             hpx::counting_semaphore_var<> places_{1};
@@ -134,6 +142,10 @@ namespace agents {
             return hpx::async<server::model::use_kv_store_action>(
                 this->get_id(), kv_store, generation);
         }
+        hpx::future<void> stop() const
+        {
+            return hpx::async<server::model::stop_action>(this->get_id());
+        }
     };
 }    // namespace agents
 
@@ -145,3 +157,5 @@ HPX_REGISTER_ACTION_DECLARATION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
 HPX_REGISTER_ACTION_DECLARATION(agents::server::model::use_kv_store_action,
     agents_model_use_kv_store_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::model::stop_action, agents_model_stop_action)

@@ -455,7 +455,7 @@ namespace agents {
         // \param started  the started localities, on locality 0
         kept_model(model_maker make, started_localities const& started);
 
-        // Stops watching the model's locality
+        // Stops watching the model's locality, and stops the model
         ~kept_model();
 
         kept_model(kept_model const&) = delete;
@@ -474,6 +474,10 @@ namespace agents {
         // For tests: kills the model's locality, see started_localities.
         // Returns false if that didn't happen.
         bool kill() const;
+
+        // The requests to the current model. Unlike get, doesn't wait for the
+        // next one: 0 if the model's locality is lost.
+        std::size_t get_requests() const;
 
         // How many models were created so far
         std::size_t created() const;
@@ -504,7 +508,8 @@ namespace agents {
         std::size_t released = 0;         // agents of lost hubs
     };
 
-    // Lets a hub here answer all questions, and waits until it is done.
+    // Lets a hub here answer all questions, and waits until it is done. Then
+    // stops the model (server::model::stop).
     //
     // \param kind  of all agents. Empty: the model decides for each question
     answered_questions answer_questions(
@@ -525,7 +530,8 @@ namespace agents {
 
     // Lets a hub here answer questions as they come: calls serve with the hub,
     // and once it returns, waits until the hub has answered the questions
-    // that are still open. Returns the requests to the model.
+    // that are still open, and stops the model. Returns the requests to the
+    // model.
     std::size_t serve_questions(model const& m, hub_options const& options,
         std::function<void(hub const&)> const& serve);
 
@@ -535,8 +541,9 @@ namespace agents {
 
     // Lets a hub on a locality of its own answer all questions, so that
     // nothing of the hub, the model and the connection to the outside can
-    // crash locality 0. Locality 0 starts that locality, which gets no
-    // agents, and creates the model and the hub there.
+    // crash locality 0. Locality 0 starts that locality, and creates the hub
+    // there, and the model unless it is kept elsewhere. Agents live there only
+    // while there are no localities for them (see hub_options::started).
     //
     // If that locality is lost, locality 0 starts a new one, with a new model
     // and hub, and asks the questions that have no answer yet again. The

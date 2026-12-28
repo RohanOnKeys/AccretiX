@@ -308,19 +308,24 @@ set_tests_properties(
 # happens around it (--require-right=0): the exit code still says whether the
 # program ended normally and a killed locality was replaced, and a store that
 # got no part fails the test. Three questions one after the other, so that two
-# come after a kill, few steps, one compute thread.
+# come after a kill, few steps.
 set(ACCRETIX_TEST_MODEL
     ""
     CACHE FILEPATH "A small GGUF model for the tests that need a real one"
 )
 
 if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
+  # The path of the model is relative to the directory the tests run in, which
+  # isn't the one of the program: HPX starts further localities in that one.
+  file(RELATIVE_PATH model_file "${PROJECT_BINARY_DIR}"
+       "${ACCRETIX_TEST_MODEL}"
+  )
+
   function(add_model_test name)
     add_demo_test(
       model.${name}
       1
-      --model-file=${ACCRETIX_TEST_MODEL}
-      --model-threads=1
+      --model-file=${model_file}
       --places=1
       --agents=1
       --max-steps=6
@@ -329,18 +334,71 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       QUESTIONS three.txt
     )
     set_tests_properties(
-      demo.model.${name} PROPERTIES TIMEOUT 900 FAIL_REGULAR_EXPRESSION
-                                    ", 0 parts added"
+      demo.model.${name}
+      PROPERTIES TIMEOUT 900 WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
+                 FAIL_REGULAR_EXPRESSION ", 0 parts added"
     )
   endfunction()
 
-  # the KV store on locality 0
-  add_model_test(kv_store --model-kv-store=1)
+  # The KV store on locality 0, and the hub and the model next to it. This needs
+  # as many worker threads as the model has compute threads.
+  add_model_test(
+    kv_store --hub-locality=0 --model-locality=0 --model-threads=1
+    --model-kv-store=1
+  )
+
+  # With more compute threads than that, the program says so instead of waiting
+  # forever
+  math(EXPR more_threads "${ACCRETIX_TEST_THREADS} + 1")
+  add_model_test(
+    too_few_threads --hub-locality=0 --model-locality=0
+    --model-threads=${more_threads}
+  )
+  set_tests_properties(
+    demo.model.too_few_threads PROPERTIES TIMEOUT 120 PASS_REGULAR_EXPRESSION
+                                          "needs at least as many HPX threads"
+  )
+
+  # The hub and the model get localities of their own by default, the model's
+  # with as many worker threads as it has compute threads, also if the others
+  # have fewer. The regular expression replaces the check of the exit code,
+  # which demo.model.state_locality_killed makes with such a model. So an agent
+  # that is left at the end has to fail the test by its message. HPX refuses
+  # more threads than the machine has processing units.
+  include(ProcessorCount)
+  processorcount(processing_units)
+  if(processing_units GREATER_EQUAL more_threads)
+    add_model_test(
+      own_locality --locality-threads=${ACCRETIX_TEST_THREADS}
+      --model-threads=${more_threads}
+    )
+    set_tests_properties(
+      demo.model.own_locality
+      PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "with ${more_threads} threads.*models created: 1.*hubs started: 1"
+        FAIL_REGULAR_EXPRESSION ", 0 parts added;names of agents left"
+    )
+  endif()
+
+  # The model's locality killed after the first answer, with the agents next to
+  # the hub: they go on with the next model
+  add_model_test(
+    model_locality_killed --locality-threads=${ACCRETIX_TEST_THREADS}
+    --detect-ms=2000 --model-threads=1 --kill-model-after=1
+  )
+
+  # The hub's locality killed instead. It never returns its reference to the
+  # model, which has to end nevertheless, or the program doesn't.
+  add_model_test(
+    hub_locality_killed --locality-threads=${ACCRETIX_TEST_THREADS}
+    --detect-ms=2000 --model-threads=1 --kill-hub-after=1
+  )
 
   # The KV store on the state locality, killed after the first answer: locality
   # 0 creates a new store on a new locality, and the model sends its parts there
   add_model_test(
-    state_locality_killed ${started_localities} --model-locality
+    state_locality_killed ${started_localities} --model-threads=1
     --model-kv-store=1 --state-locality --kill-state-after=1
   )
 endif()

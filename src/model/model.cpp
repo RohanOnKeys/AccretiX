@@ -30,6 +30,8 @@ HPX_REGISTER_ACTION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
 HPX_REGISTER_ACTION(agents::server::model::use_kv_store_action,
     agents_model_use_kv_store_action)
+HPX_REGISTER_ACTION(
+    agents::server::model::stop_action, agents_model_stop_action)
 
 namespace agents::server {
 
@@ -82,5 +84,11 @@ namespace agents::server {
                 "this model has no KV store: it is the scripted one");
         }
         language_model_->use_store(kv_store, generation);
+    }
+
+    void model::stop()
+    {
+        if (language_model_)
+            language_model_->stop();
     }
 }    // namespace agents::server
