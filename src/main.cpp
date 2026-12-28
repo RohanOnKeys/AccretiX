@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -50,12 +51,15 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -88,10 +92,10 @@ namespace {
             ->implicit_value(true);
     }
 
-    // Whether the hub or the model lives on a locality of its own: as the
-    // option says. Without it, both do if there is a language model: locality
-    // 0 then only starts and watches the others, as it can't be replaced, and
-    // the model needs cores of its own.
+    // Whether the hub or the model lives on a locality of its own: with here
+    // or hosts, not with off. Without the option, both do if there is a
+    // language model: locality 0 then only starts and watches the others, as
+    // it can't be replaced, and the model needs cores of its own.
     //
     // With localities of hpxrun.py the default is off: the hub places agents
     // on the localities that locality 0 has started once there are any (see
@@ -100,7 +104,7 @@ namespace {
         hpx::program_options::variables_map const& vm, char const* option)
     {
         if (vm.count(option) != 0)
-            return vm[option].as<bool>();
+            return vm[option].as<std::string>() != "off";
         return !vm["model-file"].as<std::string>().empty() &&
             hpx::get_initial_num_localities() == 1;
     }
@@ -128,17 +132,22 @@ namespace {
             (std::max) (vm["model-threads"].as<int>(), 1));
     }
 
-    // How the locality of the hub or the model is started. It runs on one of
-    // the --hosts only if its option is given: hosts for agents may be too
-    // small for a language model.
+    // Whether that locality runs on one of the --hosts. Only if its option
+    // says so: hosts for agents may be too small for a language model.
+    bool lives_on_hosts(
+        hpx::program_options::variables_map const& vm, char const* option)
+    {
+        return vm.count(option) != 0 && vm[option].as<std::string>() == "hosts";
+    }
+
+    // How the locality of the hub or the model is started
     agents::locality_options::own_locality own_locality_from(
         hpx::program_options::variables_map const& vm, char const* option,
         bool const has_model)
     {
         return {.threads = (std::max) (vm["locality-threads"].as<std::size_t>(),
                     has_model ? model_threads(vm) : 0),
-            .on_hosts = vm.count(option) != 0 &&
-                !split(vm["hosts"].as<std::string>()).empty()};
+            .on_hosts = lives_on_hosts(vm, option)};
     }
 
     agents::locality_options::own_locality hub_locality_from(
@@ -203,10 +212,86 @@ namespace {
         return std::filesystem::absolute(path).string();
     }
 
-    // What doesn't work together, before anything is started. Returns why,
-    // or nothing.
+    // For tests, --kill-after: after how many answers the localities of the
+    // hub, the model and the stores are killed, each once. 0: never
+    struct kill_counts
+    {
+        std::size_t hub = 0;
+        std::size_t model = 0;
+        std::size_t state = 0;
+    };
+
+    // "hub:10,state:20" -> {.hub = 10, .state = 20}. Throws
+    // std::invalid_argument if it is something else.
+    kill_counts kill_counts_from(hpx::program_options::variables_map const& vm)
+    {
+        kill_counts counts;
+        for (std::string const& item :
+            split(vm["kill-after"].as<std::string>()))
+        {
+            std::size_t const colon = (std::min) (item.find(':'), item.size());
+            std::string const what = item.substr(0, colon);
+            std::size_t* const count = what == "hub" ? &counts.hub :
+                what == "model"                      ? &counts.model :
+                what == "state"                      ? &counts.state :
+                                                       nullptr;
+
+            char const* const last = item.data() + item.size();
+            char const* const first =
+                (std::min) (item.data() + colon + 1, last);
+            std::size_t answers = 0;
+            auto const [end, error] = std::from_chars(first, last, answers);
+            if (count == nullptr || error != std::errc() || end != last ||
+                answers == 0)
+            {
+                throw std::invalid_argument(hpx::util::format(
+                    "--kill-after takes hub, model or state, each with the "
+                    "number of answers, as in hub:10,state:20, not '{}'",
+                    item));
+            }
+            *count = answers;
+        }
+        return counts;
+    }
+
+    // The arguments that are no options of this program or of HPX, or nothing.
+    // HPX collects those that look like options in its configuration, after
+    // the name of the program, and the others in an option of its own.
+    std::string unknown_arguments(hpx::program_options::variables_map const& vm)
+    {
+        std::vector<std::string> unknown = hpx::program_options::split_unix(
+            hpx::get_config_entry("hpx.unknown_cmd_line", ""));
+        if (!unknown.empty())
+            unknown.erase(unknown.begin());
+        if (vm.count("hpx:positional") != 0)
+        {
+            std::ranges::copy(
+                vm["hpx:positional"].as<std::vector<std::string>>(),
+                std::back_inserter(unknown));
+        }
+        return hpx::util::format("{}", hpx::util::format_join(unknown, " "));
+    }
+
+    // What is wrong with the options or doesn't work together, before anything
+    // is started. Returns why, or nothing.
     std::string check_options(hpx::program_options::variables_map const& vm)
     {
+        if (std::string const unknown = unknown_arguments(vm); !unknown.empty())
+        {
+            return hpx::util::format(
+                "unknown arguments: {} (--help lists the options)", unknown);
+        }
+
+        kill_counts kills;
+        try
+        {
+            kills = kill_counts_from(vm);
+        }
+        catch (std::invalid_argument const& e)
+        {
+            return e.what();
+        }
+
         bool const llama =
 #if defined(ACCRETIX_HAVE_LLAMA)
             true;
@@ -228,8 +313,15 @@ namespace {
         bool const serve = !vm["serve-mcp"].as<std::string>().empty();
         bool const model_is_apart = model_apart(vm);
         bool const hub_is_apart = hub_apart(vm);
-        bool const kills = count("kill-hub-after") != 0 ||
-            count("kill-model-after") != 0 || count("kill-state-after") != 0;
+        bool const no_hosts = split(vm["hosts"].as<std::string>()).empty();
+
+        auto const is_place = [&](char const* option) {
+            std::array<std::string_view, 3> const places = {
+                "off", "here", "hosts"};
+            return vm.count(option) == 0 ||
+                std::ranges::find(places, vm[option].as<std::string>()) !=
+                places.end();
+        };
 
         // what an option needs, and the error if it is missing
         struct need
@@ -240,11 +332,18 @@ namespace {
         };
         // clang-format off
         std::array const needs = {
+            need{"--hub-locality is off, here or hosts",
+                true, is_place("hub-locality")},
+            need{"--model-locality is off, here or hosts",
+                true, is_place("model-locality")},
+            need{"--hub-locality=hosts and --model-locality=hosts need --hosts",
+                lives_on_hosts(vm, "hub-locality") ||
+                    lives_on_hosts(vm, "model-locality"), !no_hosts},
             need{"--model-file needs a build with ACCRETIX_WITH_LLAMA",
                 model_file, llama},
             need{"--model-threads has to be at least 1",
                 model_file, vm["model-threads"].as<int>() >= 1},
-            need{"on locality 0 (--model-locality=0 --hub-locality=0), the "
+            need{"on locality 0 (--model-locality=off --hub-locality=off), the "
                  "language model needs at least as many HPX threads "
                  "(--hpx:threads) as --model-threads",
                 model_file && !model_is_apart && !hub_is_apart,
@@ -258,21 +357,21 @@ namespace {
             need{"--serve-mcp doesn't support --hub-locality yet",
                 serve, !hub_is_apart},
             need{"--serve-mcp has no question after which something is killed",
-                serve, !kills},
-            need{"--model-kv-store needs --model-file and --model-sessions",
-                on("model-kv-store"), model_file && on("model-sessions")},
-            need{"--kill-hub-after needs --hub-locality",
-                count("kill-hub-after") != 0, hub_is_apart},
-            need{"--kill-model-after needs --model-locality",
-                count("kill-model-after") != 0, model_is_apart},
-            need{"--fail-next-model needs --kill-model-after",
-                on("fail-next-model"), count("kill-model-after") != 0},
+                serve, kills.hub + kills.model + kills.state == 0},
+            need{"--model-kv-store needs --model-file",
+                on("model-kv-store"), model_file},
+            need{"--kill-after=hub needs --hub-locality",
+                kills.hub != 0, hub_is_apart},
+            need{"--kill-after=model needs --model-locality",
+                kills.model != 0, model_is_apart},
+            need{"--fail-next-model needs --kill-after=model",
+                on("fail-next-model"), kills.model != 0},
             need{"--state-locality needs --model-kv-store or --hub-locality",
                 on("state-locality"),
                 on("model-kv-store") || hub_is_apart},
-            need{"--kill-state-after needs --state-locality, and "
+            need{"--kill-after=state needs --state-locality, and "
                  "--model-locality or --hub-locality",
-                count("kill-state-after") != 0, on("state-locality") &&
+                kills.state != 0, on("state-locality") &&
                     (model_is_apart || hub_is_apart)},
             need{"--kill-every needs --start-localities",
                 count("kill-every") != 0, started_for_agents},
@@ -373,12 +472,10 @@ namespace {
         return started;
     }
 
-    // With sessions, every agent's conversation keeps its cache: as many
-    // sequences beyond the places as agents beyond them, unless given.
+    // Every agent's conversation keeps its cache: as many sequences beyond the
+    // places as agents beyond them, unless given.
     std::size_t model_kept(hpx::program_options::variables_map const& vm)
     {
-        if (!vm["model-sessions"].as<bool>())
-            return 0;
         if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
             return static_cast<std::size_t>(kept);
         std::size_t const places = vm["places"].as<std::size_t>();
@@ -412,8 +509,6 @@ namespace {
                     .kept = model_kept(vm),
                     .kv_cells = vm["model-kv-cells"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
-                    .grammar = vm["model-grammar"].as<bool>(),
-                    .sessions = vm["model-sessions"].as<bool>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
@@ -685,6 +780,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
             std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>()));
     }
 
+    if (std::string const why = check_options(vm); !why.empty())
+        return stop(why);
+
     // With --serve-mcp the questions come from other programs
     bool const serve = !vm["serve-mcp"].as<std::string>().empty();
     std::string const file = vm["questions"].as<std::string>();
@@ -710,8 +808,6 @@ int hpx_main(hpx::program_options::variables_map& vm)
         return stop(
             hpx::util::format("there are no agents of the kind '{}'", kind));
 
-    if (std::string const why = check_options(vm); !why.empty())
-        return stop(why);
     warn_if_too_many_threads(vm);
 
     agents::hub_options options = hub_options_from(vm);
@@ -732,6 +828,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     hpx::id_type kv_store_id;
     // For tests: the state locality is killed once so many questions have an
     // answer
+    kill_counts const kills = kill_counts_from(vm);
     agents::kill_after_answers kill_state;
     std::optional<agents::state_locality> state;
     if (vm["state-locality"].as<bool>())
@@ -739,8 +836,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         hpx::chrono::high_resolution_timer const timer;
         state.emplace(started, make_kv_store);
         std::printf("started the state locality in %.3f s\n", timer.elapsed());
-        kill_state = {vm["kill-state-after"].as<std::size_t>(),
-            [&state] { return state->kill(); }};
+        kill_state = {kills.state, [&state] { return state->kill(); }};
     }
     else if (make_kv_store)
     {
@@ -797,10 +893,6 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
 #endif
 
-    std::size_t const kill_hub_after = vm["kill-hub-after"].as<std::size_t>();
-    std::size_t const kill_model_after =
-        vm["kill-model-after"].as<std::size_t>();
-
     // The hub here, or on a locality of its own that is started again if it
     // is lost
     bool const hub_locality = hub_apart(vm);
@@ -811,13 +903,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         answered = hub_locality ?
             agents::answer_questions_apart(questions, all_kind, make_model,
-                options, kill_hub_after, kept_apart ? &*kept_apart : nullptr,
-                kill_model_after, kill_state, state ? &*state : nullptr) :
-            kept_apart ?
-            agents::answer_questions(questions, all_kind, *kept_apart, options,
-                kill_model_after, kill_state) :
-            agents::answer_questions(
-                questions, all_kind, make_model(hpx::find_here()), options);
+                options, kills.hub, kept_apart ? &*kept_apart : nullptr,
+                kills.model, kill_state, state ? &*state : nullptr) :
+            kept_apart ? agents::answer_questions(questions, all_kind,
+                             *kept_apart, options, kills.model, kill_state) :
+                         agents::answer_questions(questions, all_kind,
+                             make_model(hpx::find_here()), options);
     }
     catch (std::exception const& e)
     {
@@ -945,11 +1036,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const answers_ok =
         t.right == tasks.size() || !vm["require-right"].as<bool>();
     bool const kinds_ok = t.wrong_kind + t.no_decision == 0;
-    bool const hubs_ok = kill_hub_after == 0 || answered.hubs > 1;
+    bool const hubs_ok = kills.hub == 0 || answered.hubs > 1;
     if (!hubs_ok)
         std::fprintf(stderr,
             "the hub's locality was to be killed and replaced, but wasn't\n");
-    bool const models_ok = kill_model_after == 0 || models > 1;
+    bool const models_ok = kills.model == 0 || models > 1;
     if (!models_ok)
     {
         std::fprintf(stderr,
@@ -962,7 +1053,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // A hub killed with questions open, and the conversation store: the new
     // hub has to continue some of them
     bool const continued_ok =
-        !hub_is_stored || kill_hub_after == 0 || t.continued != 0;
+        !hub_is_stored || kills.hub == 0 || t.continued != 0;
     if (!continued_ok)
     {
         std::fprintf(stderr,
@@ -975,168 +1066,195 @@ int hpx_main(hpx::program_options::variables_map& vm)
         1;
 }
 
+namespace {
+
+    // The options of the program, in groups for --help
+    hpx::program_options::options_description command_line_options()
+    {
+        using namespace hpx::program_options;
+
+        // the defaults of the options that the hub and the localities have
+        agents::hub_options const hub_defaults;
+        agents::locality_options const locality_defaults;
+
+        // clang-format off
+        options_description general("General");
+        general.add_options()
+            ("help",
+             "print these options and end; --hpx:help prints HPX's as well")
+            ("questions",
+             value<std::string>()->default_value("questions/heat.txt"),
+             "file with a question, its answer and the accepted error in "
+             "each line, separated by |, and optionally the kind of agent it "
+             "is for")
+            ("serve-mcp", value<std::string>()->default_value(""),
+             "answer the questions of other programs on this machine "
+             "instead, over MCP, until the standard input ends (--questions "
+             "and --kind mean nothing then). The URL is written to this "
+             "file, and the environment variable ACCRETIX_MCP_TOKEN has the "
+             "token that each request has to bring. The program accretix_mcp "
+             "does all this. Needs a build with ACCRETIX_WITH_MCP")
+            ("kind", value<std::string>()->default_value("rod"),
+             "the kind of all agents (one of the loaded plugins, for "
+             "instance rod, plate or coordinator), or auto: the model "
+             "decides for each question")
+            ("agents", value<std::size_t>()->default_value(hub_defaults.agents),
+             "number of agents that work at the same time")
+            ("max-steps",
+             value<std::size_t>()->default_value(hub_defaults.max_steps),
+             "steps of an agent before it gives up its question")
+            ("step-timeout",
+             value<std::size_t>()->default_value(static_cast<std::size_t>(
+                 hub_defaults.step_timeout.count())),
+             "seconds the hub waits for one step of an agent before it gives "
+             "the agent up")
+            ("move-every", value<std::size_t>()->default_value(0),
+             "agents move to another locality after so many steps")
+            ("park-every", value<std::size_t>()->default_value(0),
+             "agents are stored and created again after so many steps")
+            ("print-steps", flag(false),
+             "print every call of a tool of each conversation, with its "
+             "result, after its answer");
+
+        options_description model("Model");
+        model.add_options()
+            ("places", value<std::size_t>()->default_value(4),
+             "number of requests the model works on at the same time")
+            ("think-us", value<std::int64_t>()->default_value(1000),
+             "time the scripted model thinks about a request, in microseconds")
+            ("model-file", value<std::string>()->default_value(""),
+             "a language model (GGUF) instead of the scripted one, needs a "
+             "build with ACCRETIX_WITH_LLAMA")
+            ("model-threads", value<int>()->default_value(8),
+             "the number of compute threads of the language model, which are "
+             "HPX threads: the model's locality gets at least as many worker "
+             "threads")
+            ("model-kept", value<int>()->default_value(-1),
+             "the conversations whose caches the language model keeps beyond "
+             "the places; -1: one for each agent beyond the places. Each "
+             "costs the memory of a place's cache; places and kept ones are "
+             "at most 256")
+            ("model-kv-store", flag(false),
+             "whether the language model sends a part of each conversation's "
+             "cache to the KV store after each step, and a model created "
+             "again restores the conversations from it")
+            ("model-kv-unified", flag(false),
+             "whether all conversations of the language model share one "
+             "cache, in which each grows as long as there are free cells, "
+             "instead of a stream of the same size for each; a request that "
+             "doesn't fit evicts conversations that don't decode, which with "
+             "--model-kv-store are imported from the store on their next "
+             "request")
+            ("model-kv-cells", value<std::size_t>()->default_value(0),
+             "the cells of the language model's cache in all, for all "
+             "conversations together; 0: 4096 for each place and each kept "
+             "conversation")
+            ("model-prefix-stats", value<std::string>()->default_value(""),
+             "a file for a measurement of the prefill that sessions save: "
+             "one line for each request, with what it shares with the "
+             "previous request of its conversation and how the engine "
+             "admitted it");
+
+        options_description localities("Localities");
+        localities.add_options()
+            ("start-localities", value<std::size_t>()->default_value(0),
+             "localities for the agents that locality 0 starts itself before "
+             "the agents begin")
+            ("hub-locality", value<std::string>()->implicit_value("here"),
+             "the hub, and the model unless it has a locality of its own "
+             "(--model-locality), live on a locality of their own, which "
+             "locality 0 starts, and starts again if it is lost: here, on "
+             "this machine, or hosts, on one of the --hosts; off: on "
+             "locality 0. Default: here with --model-file, unless hpxrun.py "
+             "starts several localities or with --serve-mcp")
+            ("model-locality", value<std::string>()->implicit_value("here"),
+             "the model lives on a locality of its own, which locality 0 "
+             "starts, and replaces with a new model on a new locality if it "
+             "is lost: here, on this machine, or hosts, on one of the "
+             "--hosts; off: next to the hub. With --hub-locality every hub "
+             "uses it, so that it outlives a lost hub. Default: here with "
+             "--model-file, unless hpxrun.py starts several localities")
+            ("state-locality", flag(false),
+             "the stores live on a locality of their own on this machine, "
+             "the state locality, which locality 0 starts, and replaces with "
+             "new, empty stores on a new locality if it is lost: the KV "
+             "store, and with --hub-locality the conversation store, from "
+             "which a new hub continues the questions of a lost one; needs "
+             "--model-kv-store or --hub-locality")
+            ("hosts", value<std::string>()->default_value(""),
+             "where the started localities run, in turn, separated by "
+             "commas; empty: on this machine. They are started with ssh")
+            ("ssh-options", value<std::string>(),
+             "further options of ssh for --hosts, for instance \"-F "
+             "card.conf\"")
+            ("remote-program", value<std::string>(),
+             "path of this program on the hosts; default: the one running "
+             "here")
+            ("locality-threads",
+             value<std::size_t>()->default_value(locality_defaults.threads),
+             "number of threads of each started locality; the model's gets "
+             "--model-threads if that is more")
+            ("start-timeout",
+             value<std::size_t>()->default_value(static_cast<std::size_t>(
+                 locality_defaults.start_timeout.count())),
+             "seconds a started locality may take to connect and join")
+            ("detect-ms", value<std::size_t>()->default_value(0),
+             "supervision's failure-detection timeout in milliseconds, see "
+             "agents::locality_options::detect; 0: HPX's "
+             "(hpx.supervision.failure_detection_timeout, 60 s by default)")
+            ("leave-every", value<std::size_t>()->default_value(0),
+             "a started locality leaves after so many steps of all agents "
+             "together; its agents move away before; needs --start-localities")
+            ("replace-gone", flag(false),
+             "start a new locality for each started one that is gone; needs "
+             "--start-localities");
+
+        options_description tests("For tests");
+        tests.add_options()
+            ("lose-every", value<std::size_t>()->default_value(0),
+             "agents are lost after so many steps, to test that they continue")
+            ("kill-every", value<std::size_t>()->default_value(0),
+             "a started locality is killed after so many steps of all agents "
+             "together, to test that its agents continue elsewhere; needs "
+             "--start-localities")
+            ("kill-after", value<std::string>()->default_value(""),
+             "for instance hub:10,state:20: the locality of the hub, of the "
+             "model or of the stores (state) is killed once so many "
+             "questions have an answer, each once, to test that a new hub, a "
+             "new model or new stores go on with the others. Each needs its "
+             "locality: --hub-locality, --model-locality, or "
+             "--state-locality with one of the other two")
+            ("fail-next-model", flag(false),
+             "with --kill-after=model: the new model can't be created, to "
+             "test that the other questions end with an error")
+            ("require-right", flag(true),
+             "0: the exit code doesn't depend on the answers, for tests with "
+             "a small language model that check the rest (the KV store, the "
+             "localities)");
+        // clang-format on
+
+        options_description desc("accretix [options]");
+        desc.add(general).add(model).add(localities).add(tests);
+#if defined(ACCRETIX_HAVE_TENSIX)
+        desc.add(agents::tensix::command_line_options());
+#endif
+        return desc;
+    }
+}    // namespace
+
 int main(int argc, char* argv[])
 {
-    using namespace hpx::program_options;
+    hpx::program_options::options_description const desc =
+        command_line_options();
 
-    // the defaults of the options that the hub and the localities have
-    agents::hub_options const hub_defaults;
-    agents::locality_options const locality_defaults;
-
-    options_description desc("accretix [options]");
-    // clang-format off
-    desc.add_options()
-        ("questions", value<std::string>()->default_value("questions/heat.txt"),
-         "file with a question, its answer and the accepted error in each "
-         "line, separated by |, and optionally the kind of agent it is for")
-        ("serve-mcp", value<std::string>()->default_value(""),
-         "answer the questions of other programs on this machine instead, "
-         "over MCP, until the standard input ends (--questions and --kind mean "
-         "nothing then). The URL is written to this "
-         "file, and the environment variable ACCRETIX_MCP_TOKEN has the token "
-         "that each request has to bring. The program accretix_mcp does all "
-         "this. Needs a build with ACCRETIX_WITH_MCP")
-        ("kind", value<std::string>()->default_value("rod"),
-         "the kind of all agents (one of the loaded plugins, for instance "
-         "rod, plate or coordinator), or auto: the model decides for each "
-         "question")
-        ("agents", value<std::size_t>()->default_value(hub_defaults.agents),
-         "number of agents that work at the same time")
-        ("places", value<std::size_t>()->default_value(4),
-         "number of requests the model works on at the same time")
-        ("think-us", value<std::int64_t>()->default_value(1000),
-         "time the scripted model thinks about a request, in microseconds")
-        ("model-file", value<std::string>()->default_value(""),
-         "a language model (GGUF) instead of the scripted one, needs a build "
-         "with ACCRETIX_WITH_LLAMA")
-        ("model-threads", value<int>()->default_value(8),
-         "the number of compute threads of the language model, which are "
-         "HPX threads: the model's locality gets at least as many worker "
-         "threads")
-        ("model-grammar", flag(false),
-         "whether the language model may only write valid calls of tools; "
-         "it then can't write arithmetic into an argument, which it "
-         "prefers for differences")
-        ("model-sessions", flag(true),
-         "whether the language model keeps the cache of each agent's "
-         "conversation between its steps, so that a step prefills only "
-         "what is new")
-        ("model-kept", value<int>()->default_value(-1),
-         "the conversations whose caches the language model keeps beyond "
-         "the places, with sessions; -1: one for each agent beyond the "
-         "places. Each costs the memory of a place's cache; places and kept "
-         "ones are at most 256")
-        ("model-kv-store", flag(false),
-         "whether the language model sends a part of each conversation's "
-         "cache to the KV store after each step, and a model created again "
-         "restores the conversations from it; needs --model-sessions")
-        ("model-kv-unified", flag(false),
-         "whether all conversations of the language model share one cache, "
-         "in which each grows as long as there are free cells, instead of "
-         "a stream of the same size for each; a request that doesn't fit "
-         "evicts conversations that don't decode, which with --model-kv-store "
-         "are imported from the store on their next request")
-        ("model-kv-cells", value<std::size_t>()->default_value(0),
-         "the cells of the language model's cache in all, for all "
-         "conversations together; 0: 4096 for each place and each kept "
-         "conversation")
-        ("model-prefix-stats", value<std::string>()->default_value(""),
-         "a file for a measurement of the prefill that sessions save: one "
-         "line for each request, with what it shares with the previous "
-         "request of its conversation and how the engine admitted it")
-        ("print-steps", flag(false),
-         "print every call of a tool of each conversation, with its result, "
-         "after its answer")
-        ("move-every", value<std::size_t>()->default_value(0),
-         "agents move to another locality after so many steps")
-        ("park-every", value<std::size_t>()->default_value(0),
-         "agents are stored and created again after so many steps")
-        ("lose-every", value<std::size_t>()->default_value(0),
-         "agents are lost after so many steps, to test that they continue")
-        ("start-localities", value<std::size_t>()->default_value(0),
-         "localities for the agents that locality 0 starts itself before "
-         "the agents begin")
-        ("hosts", value<std::string>()->default_value(""),
-         "where the started localities run, in turn, separated by commas; "
-         "empty: on this machine. They are started with ssh")
-        ("ssh-options", value<std::string>(),
-         "further options of ssh for --hosts, for instance \"-F card.conf\"")
-        ("remote-program", value<std::string>(),
-         "path of this program on the hosts; default: the one running here")
-        ("locality-threads",
-         value<std::size_t>()->default_value(locality_defaults.threads),
-         "number of threads of each started locality; the model's gets "
-         "--model-threads if that is more")
-        ("start-timeout",
-         value<std::size_t>()->default_value(static_cast<std::size_t>(
-             locality_defaults.start_timeout.count())),
-         "seconds a started locality may take to connect and join")
-        ("detect-ms", value<std::size_t>()->default_value(0),
-         "supervision's failure-detection timeout in milliseconds, see "
-         "agents::locality_options::detect; 0: HPX's "
-         "(hpx.supervision.failure_detection_timeout, 60 s by default)")
-        ("kill-every", value<std::size_t>()->default_value(0),
-         "a started locality is killed after so many steps of all agents "
-         "together, to test that its agents continue elsewhere; needs "
-         "--start-localities")
-        ("leave-every", value<std::size_t>()->default_value(0),
-         "a started locality leaves after so many steps of all agents "
-         "together; its agents move away before; needs --start-localities")
-        ("replace-gone", flag(false),
-         "start a new locality for each started one that is gone; needs "
-         "--start-localities")
-        ("step-timeout",
-         value<std::size_t>()->default_value(static_cast<std::size_t>(
-             hub_defaults.step_timeout.count())),
-         "seconds the hub waits for one step of an agent before it gives "
-         "the agent up")
-        ("max-steps",
-         value<std::size_t>()->default_value(hub_defaults.max_steps),
-         "steps of an agent before it gives up its question")
-        ("require-right", flag(true),
-         "0: the exit code doesn't depend on the answers, for tests with a "
-         "small language model that check the rest (the KV store, the "
-         "localities)")
-        ("hub-locality", value<bool>()->implicit_value(true),
-         "the hub, and the model unless it has a locality of its own "
-         "(--model-locality), live on a locality of their own, which locality "
-         "0 starts, and starts again if it is lost. Default: on with "
-         "--model-file, unless hpxrun.py starts several localities or with "
-         "--serve-mcp. If given, the locality "
-         "runs on one of the --hosts, otherwise on this machine")
-        ("kill-hub-after", value<std::size_t>()->default_value(0),
-         "with --hub-locality: its locality is killed once so many questions "
-         "have an answer, to test that a new hub answers the others")
-        ("model-locality", value<bool>()->implicit_value(true),
-         "the model lives on a locality of its own, which locality 0 starts, "
-         "and replaces with a new model on a new locality if it is lost; "
-         "with --hub-locality every hub uses it, so that it outlives a lost "
-         "hub. Default: on with --model-file, unless hpxrun.py starts several "
-         "localities. If given, the locality runs on one of the --hosts, "
-         "otherwise on this machine")
-        ("kill-model-after", value<std::size_t>()->default_value(0),
-         "with --model-locality: its locality is killed once so many "
-         "questions have an answer, to test that a new model answers the "
-         "others")
-        ("fail-next-model", flag(false),
-         "with --kill-model-after: the new model can't be created, to test "
-         "that the other questions end with an error")
-        ("state-locality", flag(false),
-         "the stores live on a locality of their own on this machine, the "
-         "state locality, which locality 0 starts, and replaces with new, "
-         "empty stores on a new locality if it is lost: the KV store, and "
-         "with --hub-locality the conversation store, from which a new hub "
-         "continues the questions of a lost one; needs --model-kv-store or "
-         "--hub-locality")
-        ("kill-state-after", value<std::size_t>()->default_value(0),
-         "with --state-locality, and --model-locality or --hub-locality: the "
-         "state locality is killed once so many questions have an answer, "
-         "to test that the model and the hub go on with new stores");
-    // clang-format on
-
-#if defined(ACCRETIX_HAVE_TENSIX)
-    desc.add(agents::tensix::command_line_options());
-#endif
+    // Before HPX starts, which would list its own options as well, and take
+    // the cores
+    if (std::find(argv + 1, argv + argc, std::string_view("--help")) !=
+        argv + argc)
+    {
+        std::cout << desc << std::flush;
+        return 0;
+    }
 
     hpx::init_params params;
     params.desc_cmdline = desc;

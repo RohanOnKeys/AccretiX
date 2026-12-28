@@ -10,7 +10,7 @@ How AccretiX keeps each agent's conversation in the engine's KV cache between it
 
 ## Sessions
 
-Each agent's conversation has a session id; the router has none, since it asks only once. With `--model-sessions` (on by default), a step prefills only what is new since the agent's previous step.
+Each agent's conversation has a session id; the router has none, since it asks only once. A step prefills only what is new since the agent's previous step.
 
 The history is written so that each prompt continues the previous prompt and its reply exactly:
 

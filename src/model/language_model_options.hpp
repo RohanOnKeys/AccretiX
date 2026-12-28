@@ -28,8 +28,8 @@ namespace agents {
 
         // The KV store (kv_store.hpp) that gets a part of each conversation's
         // cache after each step, and that restores the conversations this
-        // model doesn't know; invalid: none. Needs sessions. The store knows
-        // a conversation by its kind, number and question, so a model with a
+        // model doesn't know; invalid: none. The store knows a
+        // conversation by its kind, number and question, so a model with a
         // store serves one hub (see create_hub).
         hpx::id_type kv_store;
 
@@ -47,13 +47,6 @@ namespace agents {
 
         // the number of llama.cpp's compute threads
         int threads = 0;
-
-        // whether the replies follow the grammar of the template, which
-        // allows only valid calls
-        bool grammar = false;
-
-        // whether the cache of each conversation is kept between its steps
-        bool sessions = true;
 
         // Whether all conversations share one cache, in which each can grow
         // as long as there are free cells, instead of a stream of kv_cells /
