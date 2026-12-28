@@ -279,14 +279,15 @@ function(add_demo_tests prefix)
     ${ARGN}
   )
 
-  # The first text is the program's, the second hpxrun.py's: the exit code of a
-  # program that has crashed is another one. No agent may be left either.
+  # The first two texts are the program's, the third is hpxrun.py's: the exit
+  # code of a program that has crashed is another one. No agent may be left
+  # either.
   set_tests_properties(
     demo.${prefix}model_locality_no_next
     demo.${prefix}model_locality_no_next_hub
     PROPERTIES
       PASS_REGULAR_EXPRESSION
-      "weren't answered: .*no next one: --fail-next-model.*unexpected error code of 1 "
+      "can't be created: --fail-next-model.*weren't answered: .*no next one.*unexpected error code of 1 "
       FAIL_REGULAR_EXPRESSION
       "names of agents left"
   )

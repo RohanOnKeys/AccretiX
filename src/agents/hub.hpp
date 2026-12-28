@@ -159,6 +159,10 @@ namespace agents {
             // there will be none (see fail).
             model_in_use get();
 
+            // The same, but throws if there is still no model at the given
+            // time
+            model_in_use get(std::chrono::steady_clock::time_point until);
+
             // For a call to the given model that failed: whether to ask
             // again. If the model's locality is lost, waits until there is a
             // model of a later generation. If supervision only suspected the
@@ -470,7 +474,8 @@ namespace agents {
     // there is one, so it restores the open conversations from there at
     // their next turns; without one it prefills them again. If the new model
     // can't be created, there is none from then on: the questions that wait
-    // for it, and all later ones, end with an error (hub::fail_model).
+    // for it, and all later ones, end with an error (hub::fail_model). The
+    // reason is only printed here, not told to whoever asks.
     class kept_model
     {
     public:

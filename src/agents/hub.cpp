@@ -281,15 +281,17 @@ namespace agents {
         // the hub's model, whichever it is now, forgets it (its KV store), also
         // without an answer. If that fails, or if there is no model any more,
         // it only costs memory, so the hub waits for it no longer than for a
-        // step, and only reports a failure.
+        // step, the wait for the next model included, and only reports a
+        // failure.
         void end_conversation(detail::current_model& models,
             conversation const& c, std::uint64_t const number,
             std::chrono::seconds const timeout)
         {
             try
             {
-                hpx::future<void> ended = models.get().m.end(c);
-                if (ended.wait_for(timeout) == hpx::future_status::timeout)
+                auto const until = std::chrono::steady_clock::now() + timeout;
+                hpx::future<void> ended = models.get(until).m.end(c);
+                if (ended.wait_until(until) == hpx::future_status::timeout)
                 {
                     std::fprintf(stderr,
                         "hub: the model doesn't end conversation %" PRIu64
@@ -626,6 +628,21 @@ namespace agents {
     {
         std::unique_lock<hpx::mutex> l(mtx);
         changed.wait(l, [&]() { return current.m || !failure.empty(); });
+        throw_if_failed(l, failure);
+        return current;
+    }
+
+    detail::model_in_use detail::current_model::get(
+        std::chrono::steady_clock::time_point const until)
+    {
+        std::unique_lock<hpx::mutex> l(mtx);
+        if (!changed.wait_until(
+                l, until, [&]() { return current.m || !failure.empty(); }))
+        {
+            l.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::future_wait_timed_out,
+                "agents::current_model::get", "there is no next model yet");
+        }
         throw_if_failed(l, failure);
         return current;
     }
@@ -1174,7 +1191,6 @@ namespace agents {
 
             detail::model_in_use next;
             std::exception_ptr failed;
-            std::string why;
             try
             {
                 next = start_next_model(s);
@@ -1182,14 +1198,18 @@ namespace agents {
             catch (std::exception const& e)
             {
                 failed = std::current_exception();
-                why = std::string("the model was lost, and there is no next "
-                                  "one: ") +
-                    e.what();
+                std::fprintf(stderr,
+                    "kept model: the next model can't be created: %s\n",
+                    e.what());
             }
 
             // Not in the catch block, as this waits (see ask_model)
             if (failed)
             {
+                // Without the reason, which may name machines: whoever asked
+                // may be a client of the MCP server
+                std::string const why =
+                    "the model was lost, and there is no next one";
                 {
                     std::lock_guard<hpx::mutex> l(s.mtx);
                     s.failure = why;
