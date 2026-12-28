@@ -205,7 +205,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
     - With `--hub-locality` every new hub uses the same model, which outlives a lost hub. `--kill-model-after` kills the model's locality for tests (`model_locality_killed`, and `model_locality_hub_killed` for the hub's loss).
     - If the model's locality was only suspected of being lost and is heard from again, the same model goes on ([AccretiX#61](https://github.com/TheHPXProject/AccretiX/pull/61)).
     - `heat.txt` with Qwen3-4B, 8192 cells, the model's locality killed after 10 answers (on a cluster node, 2026-12-27, with [AccretiX#61](https://github.com/TheHPXProject/AccretiX/pull/61) and [hpx#9051](https://github.com/TheHPXProject/hpx/pull/9051)): 30 of 30 right in every run, in 497, 512 and 526 s without the store and in 288 and 313 s with it; the next model was there 5 to 6 s after the loss. Not killed, without the store: 414 s (one run).
-    - This needs [hpx#9051](https://github.com/TheHPXProject/hpx/pull/9051) (open): HPX didn't give the cores of a lost locality to the next one, so the next model shared cores with locality 0, and its compute threads, which wait for each other, became so slow that a run hadn't finished after 25 minutes.
+    - This needs [hpx#9051](https://github.com/TheHPXProject/hpx/pull/9051) (merged on 2026-12-27): before it, HPX didn't give the cores of a lost locality to the next one, so the next model shared cores with locality 0, and its compute threads, which wait for each other, became so slow that a run hadn't finished after 25 minutes.
   - Done in AccretiX ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20), first part): the KV store on a locality of its own on the host, the state locality (`--state-locality`), so that a failure in it can't take down locality 0.
     - Locality 0 starts the state locality (one without agents), creates the store there and watches it (`state_locality`); the watching is shared with the model's locality (`watch_started_locality`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and reads the current store at each send, import and erasure. The engine sends each session from its beginning again with its next part; conversations the new store can't import are prefilled.
     - `--kill-state-after` kills the state locality for tests, with `--model-locality` or `--hub-locality`.
@@ -419,11 +419,10 @@ Single-card assumptions to remove: [`card_node()`](https://github.com/TheHPXProj
 
 ### 6.1 Open
 
-As of 2026-12-27. [#9051](https://github.com/TheHPXProject/hpx/pull/9051) is on 2.1.0, the others wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25), and [#9054](https://github.com/TheHPXProject/hpx/pull/9054) was merged for 2.1.0 (2026-12-27).
+As of 2026-12-27. All wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25), and [#9051](https://github.com/TheHPXProject/hpx/pull/9051) and [#9054](https://github.com/TheHPXProject/hpx/pull/9054) were merged for 2.1.0 (2026-12-27).
 
 | PR | what | milestone |
 | --- | --- | --- |
-| [#9051](https://github.com/TheHPXProject/hpx/pull/9051) | give the cores of a locality that is gone to the next one, needed for the replacement of a lost model (5.3) | 2.1.0 |
 | [#8853](https://github.com/TheHPXProject/hpx/pull/8853) | delete pending [`named_target`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/libs/full/distribution_policies/include/hpx/distribution_policies/named_target_distribution_policy.hpp#L194) objects when an owner is lost | 2.2.0 |
 | [#8830](https://github.com/TheHPXProject/hpx/pull/8830), [#8791](https://github.com/TheHPXProject/hpx/pull/8791), [#8789](https://github.com/TheHPXProject/hpx/pull/8789) | supervision: the seeded started event, observers before a peer restart, peer state until its last registry leaves | 2.2.0 |
 | [#8765](https://github.com/TheHPXProject/hpx/pull/8765), [#8764](https://github.com/TheHPXProject/hpx/pull/8764) | abandon only calls before a peer fence; bounded termination probes | 2.2.0 |
@@ -434,7 +433,7 @@ Open follow-up issues from stage 3, all 2.2.0: [#8762](https://github.com/TheHPX
 
 ### 6.2 Merged
 
-The HPX pull requests that AccretiX or its stages needed or found, merged into HPX master (85 of them, dates in US Central time). Unless marked, they are on milestone 2.1.0.
+The HPX pull requests that AccretiX or its stages needed or found, merged into HPX master (87 of them, dates in US Central time). Unless marked, they are on milestone 2.1.0.
 
 **Localities that come and go, and supervision (stage 3)**
 
@@ -466,6 +465,8 @@ The HPX pull requests that AccretiX or its stages needed or found, merged into H
 | [#8899](https://github.com/TheHPXProject/hpx/pull/8899) | Never give out a locality id again once its locality has left | 2026-12-22 |
 | [#8919](https://github.com/TheHPXProject/hpx/pull/8919) | Print progress lines in the discovery_lost_locality test | 2026-12-23 |
 | [#8982](https://github.com/TheHPXProject/hpx/pull/8982) | Report a normal leave to observers, suspect silent peers | 2026-12-27 |
+| [#9051](https://github.com/TheHPXProject/hpx/pull/9051) | Give the cores of a locality that is gone to the next one | 2026-12-27 |
+| [#9054](https://github.com/TheHPXProject/hpx/pull/9054) | Ignore the sweep timer's lock while checking for held locks | 2026-12-27 |
 
 **Launching localities and naming them**
 
