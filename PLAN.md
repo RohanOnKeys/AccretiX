@@ -294,7 +294,7 @@ The way chosen: tt-metal runs on a node of the card, and HPX there launches kern
 
   - The tokens are the CPU's in both runs; the logits differ from the CPU's by 3 to 8%. The X280 cores of a node alone generate 0.48 tokens/s (Q4\_K\_M).
   - The rest of a token is mainly reading the logits from the card (27 ms) and the time before the graph (10 to 14 ms).
-  - Still slow: the prompt takes 8.4 s, nearly all of it for reading the KV cache back, as attention over several tokens runs on the node's CPU. Loading the model takes 168 s.
+  - In a third run the prompt's attention ran on the Tensix cores too: the prompt of 5 tokens took 86 ms instead of 8.4 s. The tokens were the CPU's again, the logits up to 9% off. Still slow: loading the model takes 168 s, and reading the logits 27 ms of each step.
   - tt-metal has to open the card with `TT_METAL_DISABLE_DMA_OPS=1`: without it one of its DMA transfers hung once, and the card had to be reset. The cause isn't known.
 - TT-NN's [`MatmulMultiCoreProgramFactory`](https://github.com/TheHPXProject/tt-metal/blob/a75cf7f58848b1345a3569ca3d998478f754ca38/ttnn/cpp/ttnn/operations/matmul/device/factory/matmul_multicore_program_factory.hpp#L13) replayed from the nodes, bit-exact with tt-metal's host replay. 1x80 by 80x80 tiles on 80 cores, one layer of Qwen3-4B, take 131 µs per replay (125 µs queued; the host takes 140 to 162 µs). About 6 µs replay overhead from a node, about 209 GB/s from four DRAM channels.
 - Small replays: 10.9 µs for 1 tile on 1 core, 16.7 µs for 1 tile on each of 110 cores.
@@ -418,12 +418,11 @@ Single-card assumptions to remove: [`card_node()`](https://github.com/TheHPXProj
 
 ### 6.1 Open
 
-As of 2026-12-27. [#9051](https://github.com/TheHPXProject/hpx/pull/9051) and [#9054](https://github.com/TheHPXProject/hpx/pull/9054) are on 2.1.0, the others wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25).
+As of 2026-12-27. [#9051](https://github.com/TheHPXProject/hpx/pull/9051) is on 2.1.0, the others wait for 2.2.0. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25), and [#9054](https://github.com/TheHPXProject/hpx/pull/9054) was merged for 2.1.0 (2026-12-27).
 
 | PR | what | milestone |
 | --- | --- | --- |
 | [#9051](https://github.com/TheHPXProject/hpx/pull/9051) | give the cores of a locality that is gone to the next one, needed for the replacement of a lost model (5.3) | 2.1.0 |
-| [#9054](https://github.com/TheHPXProject/hpx/pull/9054) | supervision: a false report of a held lock in debug builds | 2.1.0 |
 | [#8853](https://github.com/TheHPXProject/hpx/pull/8853) | delete pending [`named_target`](https://github.com/TheHPXProject/hpx/blob/92da351ed24739d26e251f787887b003f34486ec/libs/full/distribution_policies/include/hpx/distribution_policies/named_target_distribution_policy.hpp#L194) objects when an owner is lost | 2.2.0 |
 | [#8830](https://github.com/TheHPXProject/hpx/pull/8830), [#8791](https://github.com/TheHPXProject/hpx/pull/8791), [#8789](https://github.com/TheHPXProject/hpx/pull/8789) | supervision: the seeded started event, observers before a peer restart, peer state until its last registry leaves | 2.2.0 |
 | [#8765](https://github.com/TheHPXProject/hpx/pull/8765), [#8764](https://github.com/TheHPXProject/hpx/pull/8764) | abandon only calls before a peer fence; bounded termination probes | 2.2.0 |
