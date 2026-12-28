@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -51,7 +52,9 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -262,6 +265,8 @@ namespace {
                 count("kill-hub-after") != 0, hub_is_apart},
             need{"--kill-model-after needs --model-locality",
                 count("kill-model-after") != 0, model_is_apart},
+            need{"--fail-next-model needs --kill-model-after",
+                on("fail-next-model"), count("kill-model-after") != 0},
             need{"--state-locality needs --model-kv-store or --hub-locality",
                 on("state-locality"),
                 on("model-kv-store") || hub_is_apart},
@@ -758,7 +763,17 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (model_apart(vm))
     {
         hpx::chrono::high_resolution_timer const timer;
-        kept_apart.emplace(make_model, started);
+        // for tests: only the first model can be created
+        agents::model_maker const make_first =
+            [&make_model, first = std::make_shared<std::atomic<bool>>(true)](
+                hpx::id_type const& where) {
+                if (!first->exchange(false, std::memory_order_relaxed))
+                    throw std::runtime_error("--fail-next-model");
+                return make_model(where);
+            };
+        kept_apart.emplace(
+            vm["fail-next-model"].as<bool>() ? make_first : make_model,
+            started);
         std::printf(
             "started the model's locality, with %zu threads, in %.3f s\n",
             model_locality_from(vm).threads, timer.elapsed());
@@ -790,15 +805,42 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // is lost
     bool const hub_locality = hub_apart(vm);
     hpx::chrono::high_resolution_timer const timer;
-    agents::answered_questions const answered = hub_locality ?
-        agents::answer_questions_apart(questions, all_kind, make_model, options,
-            kill_hub_after, kept_apart ? &*kept_apart : nullptr,
-            kill_model_after, kill_state, state ? &*state : nullptr) :
-        kept_apart ? agents::answer_questions(questions, all_kind, *kept_apart,
-                         options, kill_model_after, kill_state) :
-                     agents::answer_questions(questions, all_kind,
-                         make_model(hpx::find_here()), options);
+    agents::answered_questions answered;
+    bool failed = false;
+    try
+    {
+        answered = hub_locality ?
+            agents::answer_questions_apart(questions, all_kind, make_model,
+                options, kill_hub_after, kept_apart ? &*kept_apart : nullptr,
+                kill_model_after, kill_state, state ? &*state : nullptr) :
+            kept_apart ?
+            agents::answer_questions(questions, all_kind, *kept_apart, options,
+                kill_model_after, kill_state) :
+            agents::answer_questions(
+                questions, all_kind, make_model(hpx::find_here()), options);
+    }
+    catch (std::exception const& e)
+    {
+        std::fprintf(stderr, "the questions weren't answered: %s\n", e.what());
+        failed = true;
+    }
     double const seconds = timer.elapsed();
+
+    // An exception that leaves hpx_main aborts the program, and with it the
+    // orderly end of the started localities. Not in the catch block, as this
+    // waits.
+    if (failed)
+    {
+        kept_apart.reset();
+        state.reset();
+        std::size_t const names_left = agents::count_agent_names();
+        if (names_left != 0)
+            std::fprintf(stderr, "names of agents left: %zu\n", names_left);
+        if (started)
+            started.finish().get();
+        hpx::finalize();
+        return 1;
+    }
 
     // The models there were: more than one if a model's locality was lost.
     // Stops watching the model's locality before the localities end.
@@ -1076,6 +1118,9 @@ int main(int argc, char* argv[])
          "with --model-locality: its locality is killed once so many "
          "questions have an answer, to test that a new model answers the "
          "others")
+        ("fail-next-model", flag(false),
+         "with --kill-model-after: the new model can't be created, to test "
+         "that the other questions end with an error")
         ("state-locality", flag(false),
          "the stores live on a locality of their own on this machine, the "
          "state locality, which locality 0 starts, and replaces with new, "

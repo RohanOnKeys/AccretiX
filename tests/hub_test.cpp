@@ -272,6 +272,50 @@ namespace {
         }
         hub.finish().get();
     }
+
+    // Whether the question ended with the given error
+    bool failed_with(hpx::future<agents::outcome> f, std::string const& why)
+    {
+        try
+        {
+            f.get();
+            return false;
+        }
+        catch (std::exception const& e)
+        {
+            return std::string(e.what()).find(why) != std::string::npos;
+        }
+    }
+
+    // The model is lost: the questions wait for the next one. If the hub
+    // learns that there is none, they end with an error instead of waiting
+    // forever, and so do later ones. A model that comes after all is an older
+    // one, whose call was overtaken: it changes nothing.
+    void test_no_next_model()
+    {
+        agents::hub const hub =
+            agents::create_hub(new_model(), agents::hub_options{});
+        agents::agent_kind const kind = agents::rod_definition().kind();
+        agents::outcome const before = hub.ask(point_question, kind).get();
+        HPX_TEST(is_right(before));
+
+        hub.replace_model(agents::model(), hpx::invalid_id).get();
+        // one that needs the model for its agent, one for its kind
+        hpx::future<agents::outcome> with_kind = hub.ask(point_question, kind);
+        hpx::future<agents::outcome> without = hub.ask(point_question);
+        HPX_TEST(with_kind.wait_for(std::chrono::milliseconds(200)) ==
+            hpx::future_status::timeout);
+        HPX_TEST(!without.is_ready());
+
+        hub.fail_model("no room for it").get();
+        HPX_TEST(failed_with(std::move(with_kind), "no room for it"));
+        HPX_TEST(failed_with(std::move(without), "no room for it"));
+        HPX_TEST(failed_with(hub.ask(point_question, kind), "no room for it"));
+
+        hub.replace_model(new_model(), hpx::invalid_id).get();
+        HPX_TEST(failed_with(hub.ask(point_question, kind), "no room for it"));
+        hub.finish().get();
+    }
 }    // namespace
 
 int main()
@@ -284,6 +328,7 @@ int main()
     test_wrong_kind();
     test_destroyed();
     test_remote();
+    test_no_next_model();
 
     // Every hub releases its agents: no name of one is left
     HPX_TEST_EQ(agents::count_agent_names(), std::size_t(0));
