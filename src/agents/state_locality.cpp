@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/hpx.hpp>
+#include <hpx/modules/checkpoint.hpp>
 
 #include "agents/state_locality.hpp"
 
@@ -13,13 +14,17 @@
 #include "agents/localities.hpp"
 #include "model/model.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -147,10 +152,120 @@ namespace agents {
                 timer.elapsed());
             return where;
         }
+
+        // The checkpoints of the conversation stores, one after the other in
+        // the same file
+        class conversation_checkpoints
+        {
+        public:
+            explicit conversation_checkpoints(std::filesystem::path path)
+              : path_(std::move(path))
+            {
+            }
+
+            // Saves the present store, unless nothing has changed since the
+            // last time. Its locality writes the file, under another name
+            // first, so that the one with the right name is always complete.
+            void save(state_locality::shared& s)
+            {
+                state_locality::in_use const current = present(s);
+                if (!current.conversations)
+                    return;    // lost, the next one isn't there yet
+
+                // Each change shows in one of the two numbers. A new store
+                // that nothing was written to yet leaves the checkpoint of
+                // the lost one alone.
+                conversation_store const store(current.conversations);
+                conversation_store_stats const now =
+                    answer(s, current.generation, store.stats());
+                std::tuple const state(
+                    current.generation, now.written, now.conversations);
+                if (now.written == 0 || state == saved_)
+                    return;
+
+                std::filesystem::create_directories(path_.parent_path());
+                std::filesystem::path unfinished = path_;
+                unfinished += ".new";
+                answer(s, current.generation,
+                    hpx::util::save_checkpoint_to_file(
+                        store, unfinished.string()));
+                std::filesystem::rename(unfinished, path_);
+                saved_ = state;
+                ++written_;
+            }
+
+            std::size_t written() const
+            {
+                return written_;
+            }
+
+        private:
+            static state_locality::in_use present(state_locality::shared& s)
+            {
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                return s.current;
+            }
+
+            // The store's answer. A lost store may never answer: this waits
+            // until it is replaced, or at the end of the program for 10 s. So
+            // no two stores write the file at the same time.
+            template <typename T>
+            static T answer(state_locality::shared& s,
+                std::uint64_t const generation, hpx::future<T> f)
+            {
+                std::chrono::seconds const wait(10);
+                while (f.wait_for(wait) != hpx::future_status::ready)
+                {
+                    if (s.stopped.is_ready() ||
+                        present(s).generation != generation)
+                        throw std::runtime_error("the store doesn't answer");
+                }
+                return f.get();
+            }
+
+            std::filesystem::path path_;
+            // the generation and the two numbers of the last one
+            std::tuple<std::uint64_t, std::size_t, std::size_t> saved_;
+            std::size_t written_ = 0;
+        };
+
+        // Writes the checkpoints until the state locality isn't watched any
+        // more, and then the last one
+        void write_checkpoints(
+            state_locality::shared& s, checkpoint_options const& options)
+        {
+            std::filesystem::path const path =
+                std::filesystem::path(options.directory) / "conversations";
+            conversation_checkpoints checkpoints(path);
+            bool failed = false;    // the last one
+            for (bool last = false; !last;)
+            {
+                last = s.stopped.wait_for(options.every) ==
+                    hpx::future_status::ready;
+                try
+                {
+                    checkpoints.save(s);
+                    failed = false;
+                }
+                catch (std::exception const& e)
+                {
+                    // only the first one of several in a row
+                    if (!failed)
+                    {
+                        std::fprintf(stderr,
+                            "state locality: no checkpoint: %s\n", e.what());
+                    }
+                    failed = true;
+                }
+            }
+            std::printf("state locality: %zu checkpoints written to %s\n",
+                checkpoints.written(), path.c_str());
+        }
     }    // namespace
 
     state_locality::state_locality(started_localities const& started,
-        std::function<hpx::id_type(hpx::id_type const&)> make_kv_store)
+        std::function<hpx::id_type(hpx::id_type const&)> make_kv_store,
+        checkpoint_options checkpoints)
       : shared_(std::make_shared<shared>())
     {
         if (!started)
@@ -170,6 +285,13 @@ namespace agents {
             watch_started_locality(s->started, s->where, s->stopped,
                 [&s]() { return replace_stores(*s); });
         });
+        if (!checkpoints.directory.empty())
+        {
+            saving_ =
+                hpx::async([s = shared_, options = std::move(checkpoints)]() {
+                    write_checkpoints(*s, options);
+                });
+        }
     }
 
     state_locality::~state_locality()
@@ -184,6 +306,8 @@ namespace agents {
             std::fprintf(
                 stderr, "state locality: watching it failed: %s\n", e.what());
         }
+        if (saving_.valid())
+            saving_.wait();
     }
 
     state_locality::in_use state_locality::get() const

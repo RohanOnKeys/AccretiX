@@ -220,7 +220,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
   - Missing:
     - the time of a single restore against a single prefill. The runs after the loss of the model's locality compare whole runs (above), and one with the store that isn't killed is missing for comparison;
     - choosing between importing an evicted conversation and prefilling it again, whichever is faster (decided 2026-12-24); now it is always imported;
-    - checkpoints of the store;
+    - checkpoints of the store, periodic ones of both stores as files, and new stores filled from them ([AccretiX#69](https://github.com/TheHPXProject/AccretiX/issues/69)); the conversation store's are the first step;
     - runs of `heat.txt` and `mixed.txt` with the store moved during the run (the `kv_store_moved` test moves it with one session);
     - what the store costs per turn with AccretiX's workload;
     - runs whose hub is killed, measured again: before 2026-12-27 they took 460 to 1450 s against about 200 to 260 s without, with or without the store. [hpx#9051](https://github.com/TheHPXProject/hpx/pull/9051) and [AccretiX#61](https://github.com/TheHPXProject/AccretiX/pull/61) have since fixed what slowed the runs whose model was killed, and may help here, too;
