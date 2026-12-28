@@ -42,6 +42,19 @@ namespace agents::detail {
         // submit their requests while it runs
         engine_options make_engine_options() const;
 
+        // whether the device that computes the logits is asked to pick the
+        // tokens as well
+        bool samples_on_device() const noexcept
+        {
+            return sample_on_device_;
+        }
+
+        // the most tokens that llama.cpp computes at once
+        std::uint32_t tokens_per_pass() const noexcept
+        {
+            return llama_n_ubatch(context_.get());
+        }
+
     private:
         // freed in the reverse order: the context before the model
         common_chat_templates_ptr templates_;
@@ -54,5 +67,8 @@ namespace agents::detail {
 
         // the places and the kept conversations
         std::int32_t sequences_ = 0;
+
+        // see samples_on_device
+        bool sample_on_device_ = false;
     };
 }    // namespace agents::detail
