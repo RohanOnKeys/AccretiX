@@ -155,8 +155,13 @@ namespace agents {
             current_model(model const& m, hpx::id_type const& where);
 
             // The model, waits while there is none: after its locality was
-            // lost, until locality 0 has created the next one
+            // lost, until locality 0 has created the next one. Throws if
+            // there will be none (see fail).
             model_in_use get();
+
+            // The same, but throws if there is still no model at the given
+            // time
+            model_in_use get(std::chrono::steady_clock::time_point until);
 
             // For a call to the given model that failed: whether to ask
             // again. If the model's locality is lost, waits until there is a
@@ -164,13 +169,20 @@ namespace agents {
             // locality and has heard from it again, the same model goes on.
             // Returns false at once for a model without a locality of its
             // own, and after a wait if its locality was never suspected (see
-            // started_localities::wait_for_fate).
+            // started_localities::wait_for_fate). Throws if there will be no
+            // later model.
             bool wait_to_ask_again(
                 model_in_use const& used, started_localities const& started);
 
             // The next model; an empty one: the model is lost, the next one
             // follows
             void replace(model const& m, hpx::id_type const& where);
+
+            // The model is lost, and no next one follows, for the given
+            // reason: whoever waits for it gets an error, and so does
+            // everybody who asks for the model from now on. This is final:
+            // locality 0 creates no more models.
+            void fail(std::string const& why);
 
         private:
             // Waits until the hub has a newer model than the given one
@@ -179,6 +191,8 @@ namespace agents {
             hpx::mutex mtx;
             hpx::condition_variable changed;
             model_in_use current;
+            std::string failure;    // see fail; empty: there is a model, or
+                                    // the next one follows
         };
 
         // The hub's conversation store with the hub's owner epoch there. The
@@ -279,12 +293,14 @@ namespace agents {
                 question_key key, std::uint64_t given);
             void finish();
             void replace_model(agents::model m, hpx::id_type where);
+            void fail_model(std::string const& why);
             void replace_conversation_store(
                 hpx::id_type store, std::uint64_t generation);
 
             HPX_DEFINE_COMPONENT_ACTION(hub, ask)
             HPX_DEFINE_COMPONENT_ACTION(hub, finish)
             HPX_DEFINE_COMPONENT_ACTION(hub, replace_model)
+            HPX_DEFINE_COMPONENT_ACTION(hub, fail_model)
             HPX_DEFINE_COMPONENT_ACTION(hub, replace_conversation_store)
 
         private:
@@ -409,6 +425,15 @@ namespace agents {
                 this->get_id(), m, where);
         }
 
+        // The hub's model is lost, and there will be no next one, for the
+        // given reason: the questions that wait for it, and all later ones,
+        // end with an error that says so
+        hpx::future<void> fail_model(std::string const& why) const
+        {
+            return hpx::async<server::hub::fail_model_action>(
+                this->get_id(), why);
+        }
+
         // Gives the hub the next conversation store, with its generation,
         // after the state locality was lost (see state_locality). The hub
         // claims it, and writes each open question there with its next step.
@@ -447,7 +472,10 @@ namespace agents {
     // creates a new model on another new one, and gives it to the hub it
     // serves (hub::replace_model). The new model has the same KV store, if
     // there is one, so it restores the open conversations from there at
-    // their next turns; without one it prefills them again.
+    // their next turns; without one it prefills them again. If the new model
+    // can't be created, there is none from then on: the questions that wait
+    // for it, and all later ones, end with an error (hub::fail_model). The
+    // reason is only printed here, not told to whoever asks.
     class kept_model
     {
     public:
@@ -462,8 +490,9 @@ namespace agents {
         kept_model& operator=(kept_model const&) = delete;
 
         // The model and its locality. Waits while its locality is lost,
-        // until the next model is there. The generation counts the models
-        // created by this kept model; it differs from that of the hub.
+        // until the next model is there; throws if there will be none. The
+        // generation counts the models created by this kept model; it differs
+        // from that of the hub.
         detail::model_in_use get() const;
 
         // The hub that gets the next model; generation: that of the model
@@ -589,6 +618,8 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::finish_action, agents_hub_finish_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::replace_model_action, agents_hub_replace_model_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::hub::fail_model_action, agents_hub_fail_model_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::hub::replace_conversation_store_action,
     agents_hub_replace_conversation_store_action)

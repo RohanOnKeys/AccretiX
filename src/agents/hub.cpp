@@ -45,6 +45,8 @@ HPX_REGISTER_ACTION(
     agents::server::hub::finish_action, agents_hub_finish_action)
 HPX_REGISTER_ACTION(
     agents::server::hub::replace_model_action, agents_hub_replace_model_action)
+HPX_REGISTER_ACTION(
+    agents::server::hub::fail_model_action, agents_hub_fail_model_action)
 HPX_REGISTER_ACTION(agents::server::hub::replace_conversation_store_action,
     agents_hub_replace_conversation_store_action)
 
@@ -276,16 +278,20 @@ namespace agents {
         }
 
         // The outcome stands, the hub won't ask for this conversation again:
-        // the model forgets it (its KV store), also without an answer. If that
-        // fails, it only costs memory, so the hub waits for it no longer than
-        // for a step, and only reports a failure.
-        void end_conversation(model const& m, conversation const& c,
-            std::uint64_t const number, std::chrono::seconds const timeout)
+        // the hub's model, whichever it is now, forgets it (its KV store), also
+        // without an answer. If that fails, or if there is no model any more,
+        // it only costs memory, so the hub waits for it no longer than for a
+        // step, the wait for the next model included, and only reports a
+        // failure.
+        void end_conversation(detail::current_model& models,
+            conversation const& c, std::uint64_t const number,
+            std::chrono::seconds const timeout)
         {
             try
             {
-                hpx::future<void> ended = m.end(c);
-                if (ended.wait_for(timeout) == hpx::future_status::timeout)
+                auto const until = std::chrono::steady_clock::now() + timeout;
+                hpx::future<void> ended = models.get(until).m.end(c);
+                if (ended.wait_until(until) == hpx::future_status::timeout)
                 {
                     std::fprintf(stderr,
                         "hub: the model doesn't end conversation %" PRIu64
@@ -359,18 +365,22 @@ namespace agents {
             for (;;)
             {
                 detail::model_in_use const used = models.get();
+                std::exception_ptr failed;
                 try
                 {
                     return used.m.ask(c).get();
                 }
                 catch (hpx::exception const& e)
                 {
-                    if (is_refused_question(e) ||
-                        !models.wait_to_ask_again(used, options.started))
-                    {
+                    if (is_refused_question(e))
                         throw;
-                    }
+                    failed = std::current_exception();
                 }
+
+                // Not in the catch block: a thread that waits there may go on
+                // on another worker thread, which has no exception to rethrow
+                if (!models.wait_to_ask_again(used, options.started))
+                    std::rethrow_exception(failed);
             }
         }
 
@@ -588,6 +598,19 @@ namespace agents {
             hpx::future<void> last_;
             bool const used_;
         };
+
+        // Throws if there is a failure, without the lock: the exception is
+        // made and thrown without it held
+        void throw_if_failed(
+            std::unique_lock<hpx::mutex>& l, std::string const& failure)
+        {
+            if (failure.empty())
+                return;
+            std::string const what = failure;
+            l.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                "agents::throw_if_failed", "{}", what);
+        }
     }    // namespace
 
     bool is_refused_question(hpx::exception const& e)
@@ -604,7 +627,23 @@ namespace agents {
     detail::model_in_use detail::current_model::get()
     {
         std::unique_lock<hpx::mutex> l(mtx);
-        changed.wait(l, [&]() { return static_cast<bool>(current.m); });
+        changed.wait(l, [&]() { return current.m || !failure.empty(); });
+        throw_if_failed(l, failure);
+        return current;
+    }
+
+    detail::model_in_use detail::current_model::get(
+        std::chrono::steady_clock::time_point const until)
+    {
+        std::unique_lock<hpx::mutex> l(mtx);
+        if (!changed.wait_until(
+                l, until, [&]() { return current.m || !failure.empty(); }))
+        {
+            l.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::future_wait_timed_out,
+                "agents::current_model::get", "there is no next model yet");
+        }
+        throw_if_failed(l, failure);
         return current;
     }
 
@@ -612,9 +651,10 @@ namespace agents {
     {
         std::unique_lock<hpx::mutex> l(mtx);
         changed.wait(l, [&]() {
-            return current.generation > generation &&
-                static_cast<bool>(current.m);
+            return !failure.empty() ||
+                (current.generation > generation && current.m);
         });
+        throw_if_failed(l, failure);
     }
 
     bool detail::current_model::wait_to_ask_again(
@@ -634,9 +674,25 @@ namespace agents {
     {
         {
             std::lock_guard<hpx::mutex> l(mtx);
+
+            // Nobody creates models any more (see fail): this one is an older
+            // one, whose call was overtaken
+            if (!failure.empty())
+                return;
             current.m = m;
             current.where = where;
             ++current.generation;
+        }
+        changed.notify_all();
+    }
+
+    void detail::current_model::fail(std::string const& why)
+    {
+        {
+            std::lock_guard<hpx::mutex> l(mtx);
+            current.m = model();
+            ++current.generation;
+            failure = why.empty() ? "the hub has no model" : why;
         }
         changed.notify_all();
     }
@@ -719,6 +775,11 @@ namespace agents {
         state_.model.replace(m, where);
     }
 
+    void server::hub::fail_model(std::string const& why)
+    {
+        state_.model.fail(why);
+    }
+
     void server::hub::replace_conversation_store(
         hpx::id_type store, std::uint64_t const generation)
     {
@@ -780,15 +841,20 @@ namespace agents {
         // The limit is for real models, which can go round in circles.
         while (!c.is_done() && c.steps.size() < options.max_steps)
         {
+            // Not below, where every error means a new agent: if there will
+            // be no model any more, the question ends with that error
+            if (!p.a)
+                used = models.get();
+
+            // the agent's locality if the agent is lost, empty if there was
+            // no agent
+            hpx::id_type where;
             try
             {
                 // Creating can fail: the chosen locality may have ended just
                 // now, before supervision has noticed it.
                 if (!p.a)
-                {
-                    used = models.get();
                     p = create(c, used.m, self, name, options);
-                }
 
                 // A locality that is about to leave waits until its
                 // agents have gone. They move to another locality, with
@@ -817,6 +883,7 @@ namespace agents {
                     ++o.restored;
                     p = {};
                 }
+                continue;
             }
             catch (hpx::exception const& e)
             {
@@ -830,8 +897,6 @@ namespace agents {
                 // step is done twice, which does no harm: all tools give
                 // the same result again.
                 o.reasons.push_back(hpx::get_error_what(e));
-                // the agent's locality, empty if there was no agent
-                hpx::id_type where;
                 if (p.a)
                 {
                     ++o.restored;
@@ -839,31 +904,32 @@ namespace agents {
                     // still runs there
                     if (p.place.target != hpx::find_here())
                         where = p.place.target;
-                    p = {};
                 }
-
-                // The locality of the agent may have ended just now. Until
-                // supervision suspects it, it stays among those agents are
-                // placed on (see started_localities::alive), and the next
-                // agent could go there again. So wait until it is suspected,
-                // or until it is clear that it still answers. Not for an
-                // agent that wasn't on a started locality, or that lived next
-                // to the hub.
-                //
-                // Or the model's locality may be the one that is lost
-                // (see kept_model): then the next agent asks the next
-                // model, once locality 0 has created it.
-                bool const agent_lost = where && options.started &&
-                    options.started.wait_for_fate(
-                        where, wait_until::suspected) != locality_fate::answers;
-                if (!agent_lost)
-                    models.wait_to_ask_again(used, options.started);
             }
+            p = {};
+
+            // Only after an error. Not in the catch block, as this waits (see
+            // ask_model).
+            //
+            // The locality of the agent may have ended just now. Until
+            // supervision suspects it, it stays among those agents are placed
+            // on (see started_localities::alive), and the next agent could go
+            // there again. So wait until it is suspected, or until it is clear
+            // that it still answers. Not for an agent that wasn't on a started
+            // locality, or that lived next to the hub.
+            //
+            // Or the model's locality may be the one that is lost (see
+            // kept_model): then the next agent asks the next model, once
+            // locality 0 has created it.
+            bool const agent_lost = where && options.started &&
+                options.started.wait_for_fate(where, wait_until::suspected) !=
+                    locality_fate::answers;
+            if (!agent_lost)
+                models.wait_to_ask_again(used, options.started);
         }
 
-        // The outcome stands: the model forgets the conversation, with
-        // whichever model the hub has now
-        end_conversation(models.get().m, c, number, options.step_timeout);
+        // The outcome stands: the model forgets the conversation
+        end_conversation(models, c, number, options.step_timeout);
         return o;
     }
 
@@ -1016,6 +1082,8 @@ namespace agents {
         hpx::mutex mtx;
         hpx::condition_variable changed;
         detail::model_in_use current;    // its m is empty while it is lost
+        std::string failure;    // why there is no next model; empty: there is
+                                // a model, or the next one follows
         hub served;
         std::size_t created = 0;
 
@@ -1040,25 +1108,76 @@ namespace agents {
             return {make(where), where, 0};
         }
 
-        // Tells the hub about its model. The hub's locality may be lost as
-        // well: a new hub gets the model when it is created.
-        void tell(hub const& h, model const& m, hpx::id_type const& where)
+        // Tells the hub about its model with the given call. The hub's
+        // locality may be lost as well: a new hub gets the model when it is
+        // created.
+        template <typename Call>
+        void tell(hub const& h, Call&& call)
         {
             if (!h)
                 return;
             try
             {
-                h.replace_model(m, where).get();
+                call(h).get();
             }
-            catch (hpx::exception const& e)
+            catch (std::exception const& e)
             {
                 std::fprintf(stderr, "kept model: the hub doesn't get it: %s\n",
                     e.what());
             }
         }
 
+        // Gives the hub the model; an empty one: the next one follows
+        void give(hub const& h, detail::model_in_use const& used)
+        {
+            tell(h, [&](hub const& to) {
+                return to.replace_model(used.m, used.where);
+            });
+        }
+
+        // Starts the next model, and waits until it is created. Tries again if
+        // its locality is lost while the model is being created there, but not
+        // for good: creating it may be what ends the locality, for want of
+        // memory. If the program stops meanwhile, this still waits, so that
+        // the model can be stopped afterwards, but doesn't try again.
+        detail::model_in_use start_next_model(kept_model::shared& s)
+        {
+            constexpr int max_tries = 3;
+            for (int tries = 1;; ++tries)
+            {
+                detail::model_in_use next = start_model(s.make, s.started);
+                hpx::shared_future<hpx::id_type> const created = next.m.share();
+
+                // the call to a lost locality may never complete
+                hpx::shared_future<hpx::id_type> const gone =
+                    s.started.when_gone(next.where);
+                hpx::when_any(created, gone).wait();
+                if (created.is_ready() && !created.has_exception())
+                    return next;
+
+                if (!gone.is_ready() &&
+                    s.started.wait_for_fate(next.where, wait_until::settled) !=
+                        locality_fate::gone)
+                {
+                    created.get();    // throws: the model's own error, unless
+                                      // it is there after all
+                    return next;
+                }
+                if (tries == max_tries || s.stopped.is_ready())
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::network_error,
+                        "agents::start_next_model",
+                        "its locality was lost before it was created, tried {} "
+                        "times",
+                        tries);
+                }
+            }
+        }
+
         // Creates the next model once the model's locality is gone (see
-        // watch_started_locality), and returns its locality
+        // watch_started_locality), and returns its locality. If that fails,
+        // tells everybody who waits for the model, and throws: there is
+        // nothing to watch any more.
         hpx::id_type replace_model(kept_model::shared& s)
         {
             hpx::chrono::high_resolution_timer const timer;
@@ -1068,9 +1187,38 @@ namespace agents {
                 s.current.m = model();
                 served = s.served;
             }
-            tell(served, model(), hpx::invalid_id);
+            give(served, {});
 
-            detail::model_in_use next = start_model(s.make, s.started);
+            detail::model_in_use next;
+            std::exception_ptr failed;
+            try
+            {
+                next = start_next_model(s);
+            }
+            catch (std::exception const& e)
+            {
+                failed = std::current_exception();
+                std::fprintf(stderr,
+                    "kept model: the next model can't be created: %s\n",
+                    e.what());
+            }
+
+            // Not in the catch block, as this waits (see ask_model)
+            if (failed)
+            {
+                // Without the reason, which may name machines: whoever asked
+                // may be a client of the MCP server
+                std::string const why =
+                    "the model was lost, and there is no next one";
+                {
+                    std::lock_guard<hpx::mutex> l(s.mtx);
+                    s.failure = why;
+                    served = s.served;
+                }
+                s.changed.notify_all();
+                tell(served, [&](hub const& h) { return h.fail_model(why); });
+                std::rethrow_exception(failed);
+            }
             {
                 std::lock_guard<hpx::mutex> l(s.mtx);
                 next.generation = s.current.generation + 1;
@@ -1079,7 +1227,7 @@ namespace agents {
                 served = s.served;
             }
             s.changed.notify_all();
-            tell(served, next.m, next.where);
+            give(served, next);
             std::printf("kept model: its locality was lost, the next "
                         "model is there after %.3f s\n",
                 timer.elapsed());
@@ -1129,14 +1277,16 @@ namespace agents {
     detail::model_in_use kept_model::get() const
     {
         std::unique_lock<hpx::mutex> l(shared_->mtx);
-        shared_->changed.wait(
-            l, [&]() { return static_cast<bool>(shared_->current.m); });
+        shared_->changed.wait(l,
+            [&]() { return shared_->current.m || !shared_->failure.empty(); });
+        throw_if_failed(l, shared_->failure);
         return shared_->current;
     }
 
     void kept_model::serve(hub const& h, std::uint64_t const generation)
     {
         detail::model_in_use current;
+        std::string failure;
 
         // Holds the previous hub afterwards: this may be its last reference,
         // which mustn't be released while the mutex is locked
@@ -1144,14 +1294,19 @@ namespace agents {
         {
             std::lock_guard<hpx::mutex> l(shared_->mtx);
             std::swap(shared_->served, served);
-            // A model that came after the one the hub got. While there is
-            // none, the next one goes to this hub.
-            if (!shared_->current.m ||
-                shared_->current.generation == generation)
+            // A model that came after the one the hub got, or that none
+            // comes. While that isn't known yet, this hub is told later.
+            failure = shared_->failure;
+            if (failure.empty() &&
+                (!shared_->current.m ||
+                    shared_->current.generation == generation))
                 return;
             current = shared_->current;
         }
-        tell(h, current.m, current.where);
+        if (failure.empty())
+            give(h, current);
+        else
+            tell(h, [&](hub const& to) { return to.fail_model(failure); });
     }
 
     bool kept_model::kill() const
@@ -1489,7 +1644,20 @@ namespace agents {
                 wait_until::suspected;
             if (options.started.wait_for_fate(where, until) ==
                 locality_fate::answers)
+            {
+                // The hub still works: end it as usual, with its model and
+                // what runs in the background. HPX would wait for them.
+                try
+                {
+                    finish_hub(s, kept);
+                }
+                catch (std::exception const& e)
+                {
+                    std::fprintf(
+                        stderr, "the hub couldn't finish: %s\n", e.what());
+                }
                 std::rethrow_exception(error);
+            }
 
             // The new hub, if one is needed, starts the work of the lost one
             // over, so its agents aren't needed any more

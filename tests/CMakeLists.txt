@@ -256,6 +256,42 @@ function(add_demo_tests prefix)
     ${ARGN}
   )
 
+  # The model's locality is killed, and no new model can be created: the program
+  # has to end by itself with that error, and not wait for a model forever. In
+  # the second test, the hub is on a locality of its own as well.
+  add_demo_test(
+    ${prefix}model_locality_no_next
+    1
+    ${started_localities}
+    --model-locality
+    --kill-model-after=10
+    --fail-next-model
+    ${ARGN}
+  )
+  add_demo_test(
+    ${prefix}model_locality_no_next_hub
+    1
+    ${started_localities}
+    --model-locality
+    --hub-locality
+    --kill-model-after=10
+    --fail-next-model
+    ${ARGN}
+  )
+
+  # The first two texts are the program's, the third is hpxrun.py's: the exit
+  # code of a program that has crashed is another one. No agent may be left
+  # either.
+  set_tests_properties(
+    demo.${prefix}model_locality_no_next
+    demo.${prefix}model_locality_no_next_hub
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "can't be created: --fail-next-model.*weren't answered: .*no next one.*unexpected error code of 1 "
+      FAIL_REGULAR_EXPRESSION
+      "names of agents left"
+  )
+
   # The conversation store on the state locality (#20). The hub's locality is
   # killed: the new hub continues questions from their stored steps, and the
   # program fails if it continues none. The state locality is killed: the hub
