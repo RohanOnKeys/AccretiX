@@ -321,7 +321,7 @@ All runs on the card so far had one conversation. AccretiX's engine decodes seve
 | --- | --- |
 | the Tensix backend takes a KV cache with a section for each conversation, AccretiX's default; before, it knew only one section, and llama.cpp put all attention on the CPU | [llama.cpp#24](https://github.com/TheHPXProject/llama.cpp/pull/24), merged; tested in the simulator |
 | the engine lets the device pick the tokens | [llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), merged; its test passes with the Tensix backend in the simulator |
-| the tokens of all conversations picked on the Tensix cores, not only the first one of a step | written, passes the layer tests in the simulator; pull request follows |
+| the tokens of all conversations picked on the Tensix cores, not only the first one of a step | [llama.cpp#25](https://github.com/TheHPXProject/llama.cpp/pull/25), open; passes the layer tests in the simulator |
 | AccretiX sets the engine's `sample_on_device`, and llama.cpp's `n_outputs_max_per_seq = 1` and `n_ubatch = 32` | not started |
 | a run on the card with several conversations | not started |
 
