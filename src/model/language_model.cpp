@@ -73,7 +73,7 @@ namespace agents {
         // the texts of its replies.
         bool keeps_session(conversation const& c) const
         {
-            return sessions && c.kind.name != router_name;
+            return c.kind.name != router_name;
         }
 
         // the reply texts of the conversation's steps so far
@@ -102,20 +102,16 @@ namespace agents {
         hpx::mutex stop_mutex;
         bool stopped = false;
 
-        // With sessions: the text of each reply of each agent's conversation,
-        // by step, until the agent answers
+        // the text of each reply of each agent's conversation, by step, until
+        // the agent answers
         hpx::mutex replies_mutex;
         std::map<std::string, std::vector<detail::reply_text>> replies;
 
         std::atomic<std::int32_t> next_request{0};
-        bool const grammar;
-        bool const sessions;
     };
 
     language_model::impl::impl(language_model_options const& options)
       : llama(options)
-      , grammar(options.grammar)
-      , sessions(options.sessions)
     {
         if (!options.prefix_stats.empty())
             prefix.emplace(options.prefix_stats, llama.vocab());
@@ -123,11 +119,6 @@ namespace agents {
         engine_options run_options = llama.make_engine_options();
         if (options.kv_store)
         {
-            if (!options.sessions)
-            {
-                throw std::invalid_argument(
-                    "the KV store needs the sessions of the language model");
-            }
             store.emplace(options.kv_store);
             store->connect(run_options);
         }
@@ -242,19 +233,6 @@ namespace agents {
         if (m.prefix)
             prompt = request.prompt_tokens;
         request.decode_budget = max_reply_tokens;
-
-        // The grammar of the template allows only valid calls of the tools.
-        // A lazy grammar applies only after a trigger, which the engine
-        // doesn't support; such a reply stays unconstrained. The grammar
-        // starts after the generation prompt, which is fed to it first.
-        common_params_sampling constraints;
-        session.apply_sampling(constraints);
-        if (m.grammar && !constraints.grammar_lazy &&
-            !constraints.grammar.grammar.empty())
-        {
-            request.sampling.grammar = constraints.grammar.grammar;
-            request.sampling.grammar_prefix = generation_prompt;
-        }
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.

@@ -233,7 +233,7 @@ function(add_demo_tests prefix)
   )
   add_demo_test(
     ${prefix}hub_locality_killed 1 ${started_localities} --hub-locality
-    --kill-hub-after=10 ${ARGN}
+    --kill-after=hub:10 ${ARGN}
   )
 
   # The model on a locality of its own, which is killed in the second test:
@@ -244,7 +244,7 @@ function(add_demo_tests prefix)
   )
   add_demo_test(
     ${prefix}model_locality_killed 1 ${started_localities} --model-locality
-    --kill-model-after=10 ${ARGN}
+    --kill-after=model:10 ${ARGN}
   )
   add_demo_test(
     ${prefix}model_locality_hub_killed
@@ -252,7 +252,7 @@ function(add_demo_tests prefix)
     ${started_localities}
     --model-locality
     --hub-locality
-    --kill-hub-after=10
+    --kill-after=hub:10
     ${ARGN}
   )
 
@@ -264,7 +264,7 @@ function(add_demo_tests prefix)
     1
     ${started_localities}
     --model-locality
-    --kill-model-after=10
+    --kill-after=model:10
     --fail-next-model
     ${ARGN}
   )
@@ -274,7 +274,7 @@ function(add_demo_tests prefix)
     ${started_localities}
     --model-locality
     --hub-locality
-    --kill-model-after=10
+    --kill-after=model:10
     --fail-next-model
     ${ARGN}
   )
@@ -303,7 +303,7 @@ function(add_demo_tests prefix)
     ${started_localities}
     --hub-locality
     --state-locality
-    --kill-hub-after=10
+    --kill-after=hub:10
     ${ARGN}
   )
   add_demo_test(
@@ -312,7 +312,7 @@ function(add_demo_tests prefix)
     ${started_localities}
     --hub-locality
     --state-locality
-    --kill-state-after=10
+    --kill-after=state:10
     ${ARGN}
   )
   add_demo_test(
@@ -321,8 +321,7 @@ function(add_demo_tests prefix)
     ${started_localities}
     --hub-locality
     --state-locality
-    --kill-hub-after=10
-    --kill-state-after=20
+    --kill-after=hub:10,state:20
     ${ARGN}
   )
 endfunction()
@@ -338,6 +337,31 @@ set_tests_properties(
   demo.print_steps PROPERTIES PASS_REGULAR_EXPRESSION
                               "    step run_simulation\\([0-9]"
 )
+
+# --help prints the options without starting HPX. A misspelled option, an
+# argument that belongs to none, and a value that is none are refused with exit
+# code 1, which hpxrun.py reports.
+add_test(NAME demo.help COMMAND accretix --help)
+set_tests_properties(
+  demo.help PROPERTIES PASS_REGULAR_EXPRESSION "--questions.*--kill-after"
+                       FAIL_REGULAR_EXPRESSION "hpx:threads"
+)
+
+function(add_refused_test name argument why)
+  add_demo_test(refused.${name} 1 ${argument})
+  set_tests_properties(
+    demo.refused.${name}
+    PROPERTIES PASS_REGULAR_EXPRESSION "${why}.*unexpected error code of 1 "
+               FAIL_REGULAR_EXPRESSION " right, "
+  )
+endfunction()
+
+add_refused_test(option --agnets=3 "unknown arguments: --agnets=3 ")
+add_refused_test(argument agnets "unknown arguments: agnets ")
+add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
+add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
+add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
+add_refused_test(hosts --model-locality=hosts "need --hosts")
 
 # Tests with a real language model, a small one (ACCRETIX_TEST_MODEL, the CI
 # takes Qwen3-0.6B). Such a model often answers wrongly, so they check what
@@ -379,7 +403,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # The KV store on locality 0, and the hub and the model next to it. This needs
   # as many worker threads as the model has compute threads.
   add_model_test(
-    kv_store --hub-locality=0 --model-locality=0 --model-threads=1
+    kv_store --hub-locality=off --model-locality=off --model-threads=1
     --model-kv-store=1
   )
 
@@ -387,7 +411,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # forever
   math(EXPR more_threads "${ACCRETIX_TEST_THREADS} + 1")
   add_model_test(
-    too_few_threads --hub-locality=0 --model-locality=0
+    too_few_threads --hub-locality=off --model-locality=off
     --model-threads=${more_threads}
   )
   set_tests_properties(
@@ -421,21 +445,21 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # the hub: they go on with the next model
   add_model_test(
     model_locality_killed --locality-threads=${ACCRETIX_TEST_THREADS}
-    --detect-ms=2000 --model-threads=1 --kill-model-after=1
+    --detect-ms=2000 --model-threads=1 --kill-after=model:1
   )
 
   # The hub's locality killed instead. It never returns its reference to the
   # model, which has to end nevertheless, or the program doesn't.
   add_model_test(
     hub_locality_killed --locality-threads=${ACCRETIX_TEST_THREADS}
-    --detect-ms=2000 --model-threads=1 --kill-hub-after=1
+    --detect-ms=2000 --model-threads=1 --kill-after=hub:1
   )
 
   # The KV store on the state locality, killed after the first answer: locality
   # 0 creates a new store on a new locality, and the model sends its parts there
   add_model_test(
     state_locality_killed ${started_localities} --model-threads=1
-    --model-kv-store=1 --state-locality --kill-state-after=1
+    --model-kv-store=1 --state-locality --kill-after=state:1
   )
 endif()
 

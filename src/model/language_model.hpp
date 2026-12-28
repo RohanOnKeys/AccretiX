@@ -26,13 +26,10 @@ namespace agents {
     //
     // For each request, the conversation is turned into a chat with the tools,
     // with the chat template of the model (chat_prompt.hpp). The reply of the
-    // model is parsed into a call of a tool (reply_parsing.hpp). With the
-    // grammar option, the grammar of the template allows only valid calls;
-    // otherwise a call that doesn't fit becomes an error step, which the
-    // model sees the next time.
+    // model is parsed into a call of a tool (reply_parsing.hpp). A call that
+    // doesn't fit becomes an error step, which the model sees the next time.
     //
-    // With sessions, the engine keeps the cache of each agent's conversation
-    // after a step, and the next step of that agent prefills only what is
+    // The engine keeps the cache of each agent's conversation after a step, and the next step of that agent prefills only what is
     // new. That needs a prompt that continues the previous prompt and its
     // reply, see with_generation_prompts in prompt_tokens.hpp.
     //
