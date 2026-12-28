@@ -55,5 +55,11 @@ namespace agents {
         // that don't decode, least recently used first; with the KV store
         // each goes there first and its next request imports it.
         bool kv_unified = false;
+
+        // Whether a device that computes the logits also picks the tokens,
+        // so that the logits aren't copied to the host. Without effect if
+        // the CPU computes them. Among tokens with equal logits, a device
+        // may take another one than the host does.
+        bool sample_on_device = false;
     };
 }    // namespace agents

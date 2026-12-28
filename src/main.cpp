@@ -518,7 +518,9 @@ namespace {
                     .kept = model_kept(vm),
                     .kv_cells = vm["model-kv-cells"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
-                    .kv_unified = vm["model-kv-unified"].as<bool>()}](
+                    .kv_unified = vm["model-kv-unified"].as<bool>(),
+                    .sample_on_device =
+                        vm["model-sample-on-device"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
                 hpx::named_target(where, hpx::find_root_locality()), options);
@@ -1138,6 +1140,10 @@ namespace {
              "the number of compute threads of the language model, which are "
              "HPX threads: the model's locality gets at least as many worker "
              "threads")
+            ("model-sample-on-device", flag(true),
+             "whether a device that computes the language model's logits "
+             "also picks the tokens, so that the logits aren't copied to the "
+             "host; without effect on the CPU")
             ("model-kept", value<int>()->default_value(-1),
              "the conversations whose caches the language model keeps beyond "
              "the places; -1: one for each agent beyond the places. Each "

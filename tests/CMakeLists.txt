@@ -437,9 +437,21 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       PROPERTIES
         PASS_REGULAR_EXPRESSION
         "with ${more_threads} threads.*models created: 1.*hubs started: 1"
-        FAIL_REGULAR_EXPRESSION ", 0 parts added;names of agents left"
+        FAIL_REGULAR_EXPRESSION
+        ", 0 parts added;names of agents left;questions weren't answered"
     )
   endif()
+
+  # The settings of the model reach the locality it lives on, whose last line
+  # shows them. The regular expressions replace the check of the exit code here
+  # as well.
+  add_model_test(sample_on_host --model-threads=1 --model-sample-on-device=0)
+  set_tests_properties(
+    demo.model.sample_on_host
+    PROPERTIES PASS_REGULAR_EXPRESSION "picked on the device: off"
+               FAIL_REGULAR_EXPRESSION
+               ", 0 parts added;names of agents left;questions weren't answered"
+  )
 
   # The model's locality killed after the first answer, with the agents next to
   # the hub: they go on with the next model

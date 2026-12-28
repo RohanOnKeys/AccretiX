@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -65,6 +66,9 @@ namespace agents {
 
         // see language_model::stop
         void stop();
+
+        // Runs the engine until its shutdown, and prints what it did
+        void run();
 
         // Hands a request to the engine. Throws once it was stopped.
         hpx::future<request_result> submit(submit_request request);
@@ -124,7 +128,23 @@ namespace agents {
         }
 
         decoder.emplace(std::move(run_options));
-        running = hpx::async([this] { decoder->run(); });
+        running = hpx::async([this] { run(); });
+    }
+
+    void language_model::impl::run()
+    {
+        decoder->run();
+
+        // The engine picks the tokens itself, without a message, if the
+        // device can't
+        engine_result const& result = decoder->result();
+        std::string const picked = llama.samples_on_device() ?
+            std::to_string(result.device_sampled_tokens) + " tokens" :
+            std::string("off");
+        std::printf("the model took %d steps, in passes of at most %u tokens; "
+                    "picked on the device: %s\n",
+            result.decode_calls, llama.tokens_per_pass(), picked.c_str());
+        std::fflush(stdout);
     }
 
     void language_model::impl::stop()

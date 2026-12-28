@@ -14,6 +14,7 @@
 #include "chat.h"
 #include "common.h"
 #include "engine.h"
+#include "ggml-backend.h"
 #include "llama-cpp.h"
 #include "llama.h"
 
@@ -95,6 +96,19 @@ namespace agents::detail {
         params.n_seq_max = static_cast<std::uint32_t>(sequences_);
         params.n_threads = options.threads;
         params.n_threads_batch = options.threads;
+
+        // The engine needs one output for each sequence, that of its last
+        // token: the logits, or the next token with sample_on_device, which
+        // works only with this limit. llama.cpp also reserves less memory
+        // with it.
+        params.n_outputs_max = params.n_seq_max;
+        params.n_outputs_max_per_seq = 1;
+
+        // The programs for the Tensix cores take at most 32 tokens; llama.cpp
+        // would compute larger steps on the CPU
+        if (ggml_backend_dev_by_name("Tensix") != nullptr)
+            params.n_ubatch = 32;
+
         context_.reset(llama_init_from_model(model_.get(), params));
         if (!context_)
         {
@@ -102,6 +116,7 @@ namespace agents::detail {
                 "can't create a context for {}", options.path));
         }
 
+        sample_on_device_ = options.sample_on_device;
         vocab_ = llama_model_get_vocab(model_.get());
         templates_ = common_chat_templates_init(model_.get(), "");
     }
@@ -116,6 +131,7 @@ namespace agents::detail {
         options.lib.n_seq_max = sequences_;
         options.lib.initial_idle_slots = sequences_;
         options.lib.keep_alive = true;
+        options.lib.sample_on_device = sample_on_device_;
         return options;
     }
 }    // namespace agents::detail
