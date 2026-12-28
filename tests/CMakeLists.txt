@@ -339,7 +339,8 @@ set_tests_properties(
 )
 
 # --help prints the options without starting HPX. A misspelled option, an
-# argument that belongs to none, and a value that is none are refused.
+# argument that belongs to none, and a value that is none are refused with exit
+# code 1, which hpxrun.py reports.
 add_test(NAME demo.help COMMAND accretix --help)
 set_tests_properties(
   demo.help PROPERTIES PASS_REGULAR_EXPRESSION "--questions.*--kill-after"
@@ -349,14 +350,16 @@ set_tests_properties(
 function(add_refused_test name argument why)
   add_demo_test(refused.${name} 1 ${argument})
   set_tests_properties(
-    demo.refused.${name} PROPERTIES PASS_REGULAR_EXPRESSION "${why}"
-                                    FAIL_REGULAR_EXPRESSION " right, "
+    demo.refused.${name}
+    PROPERTIES PASS_REGULAR_EXPRESSION "${why}.*unexpected error code of 1 "
+               FAIL_REGULAR_EXPRESSION " right, "
   )
 endfunction()
 
 add_refused_test(option --agnets=3 "unknown arguments: --agnets=3 ")
 add_refused_test(argument agnets "unknown arguments: agnets ")
 add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
+add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
 

@@ -212,7 +212,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--think-us` | 1000 | how long the scripted model thinks per request |
 | `--model-file` | | a language model (GGUF) instead of the scripted one, needs `ACCRETIX_WITH_LLAMA` |
 | `--model-threads` | 8 | llama.cpp's compute threads, which are HPX threads; the model's locality gets at least as many worker threads |
-| `--model-kept` | -1 | with sessions, the conversations whose caches are kept beyond `--places`, each in a sequence of the engine that doesn't decode; -1: `--agents` minus `--places` |
+| `--model-kept` | -1 | the conversations whose caches are kept beyond `--places`, each in a sequence of the engine that doesn't decode; -1: `--agents` minus `--places` |
 | `--model-kv-store` | off | send a part of each conversation's cache to the KV store after each step; a model created again imports the conversations from it; needs `--model-file` |
 | `--model-kv-unified` | off | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
 | `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |

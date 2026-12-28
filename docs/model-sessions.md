@@ -32,7 +32,7 @@ Results, merged as [AccretiX#14](https://github.com/TheHPXProject/AccretiX/pull/
 
 With `--model-kept` ([AccretiX#16](https://github.com/TheHPXProject/AccretiX/pull/16)), the engine gets `places + kept` sequences. Only `places` of them take requests at a time (`model::ask` already limits that), and the others only keep caches.
 
-- `kept` defaults to one sequence per agent beyond the places, with sessions on. Places plus kept are capped at llama.cpp's 256 sequences.
+- `kept` defaults to one sequence per agent beyond the places. Places plus kept are capped at llama.cpp's 256 sequences.
 - A kept sequence reserves 576 MiB with Qwen3-4B. The host has room for that, but the card's 16 GB doesn't for many agents.
 
 | questions | places | kept | time | answers |

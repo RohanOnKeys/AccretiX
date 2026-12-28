@@ -226,8 +226,15 @@ namespace {
     kill_counts kill_counts_from(hpx::program_options::variables_map const& vm)
     {
         kill_counts counts;
+        std::string const list = vm["kill-after"].as<std::string>();
+        if (list.empty())
+            return counts;
+
+        // unlike split, with the empty items, which are errors here
+        hpx::string_util::char_separator const separator(
+            ",", "", hpx::string_util::empty_token_policy::keep);
         for (std::string const& item :
-            split(vm["kill-after"].as<std::string>()))
+            hpx::string_util::tokenizer(list, separator))
         {
             std::size_t const colon = (std::min) (item.find(':'), item.size());
             std::string const what = item.substr(0, colon);
@@ -242,10 +249,11 @@ namespace {
             std::size_t answers = 0;
             auto const [end, error] = std::from_chars(first, last, answers);
             if (count == nullptr || error != std::errc() || end != last ||
-                answers == 0)
+                answers == 0 || *count != 0)
             {
                 throw std::invalid_argument(hpx::util::format(
-                    "--kill-after takes hub, model or state, each with the "
+                    "--kill-after takes hub, model or state, each once with "
+                    "the "
                     "number of answers, as in hub:10,state:20, not '{}'",
                     item));
             }
@@ -357,7 +365,8 @@ namespace {
             need{"--serve-mcp doesn't support --hub-locality yet",
                 serve, !hub_is_apart},
             need{"--serve-mcp has no question after which something is killed",
-                serve, kills.hub + kills.model + kills.state == 0},
+                serve, kills.hub == 0 && kills.model == 0 &&
+                    kills.state == 0},
             need{"--model-kv-store needs --model-file",
                 on("model-kv-store"), model_file},
             need{"--kill-after=hub needs --hub-locality",

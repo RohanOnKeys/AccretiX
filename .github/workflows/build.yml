@@ -55,7 +55,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 48
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 49
         ctest --test-dir build --output-on-failure
 
     # A small language model for the tests that need a real one: Qwen3-0.6B
@@ -96,7 +96,7 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 59
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 60
         test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 6
         ctest --test-dir build-llama --output-on-failure
 
@@ -136,7 +136,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 94
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 95
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 39
         test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 7
         ctest --test-dir build --output-on-failure
