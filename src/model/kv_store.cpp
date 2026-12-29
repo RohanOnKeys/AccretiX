@@ -270,4 +270,12 @@ namespace agents {
     {
         return hpx::util::save_checkpoint_to_file(kv_store(store), path);
     }
+
+    hpx::id_type restore_kv_store_id(
+        hpx::id_type const& where, std::string const& path)
+    {
+        return hpx::util::restore_checkpoint_from_file<kv_store>(where, path)
+            .get()
+            .get_id();
+    }
 }    // namespace agents

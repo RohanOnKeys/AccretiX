@@ -129,6 +129,15 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The stores that replace lost ones, from their checkpoints. The test starts the
+# localities it kills.
+add_unit_test(
+  state_locality state_locality
+  TIMEOUT 120
+  LIBRARIES accretix_agents $<$<BOOL:${ACCRETIX_WITH_LLAMA}>:llama-hpx-engine>
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # The KV store's parts of each conversation (model/session_parts_store.hpp),
 # with synthetic parts in llama.cpp's format
 if(ACCRETIX_WITH_LLAMA)
@@ -339,6 +348,24 @@ function(add_demo_tests prefix)
   set_tests_properties(
     demo.${prefix}hub_locality_killed_stored demo.${prefix}state_and_hub_killed
     PROPERTIES FAIL_REGULAR_EXPRESSION " 0 checkpoints of the conversations"
+  )
+
+  # Both at the same time: the new hub goes on from the last checkpoint
+  add_demo_test(
+    ${prefix}state_with_hub_killed
+    1
+    ${started_localities}
+    --hub-locality
+    --state-locality
+    --kill-after=hub:10,state:10
+    --checkpoint-dir=${PROJECT_BINARY_DIR}/checkpoints/${prefix}state_with_hub
+    --checkpoint-every=20
+    --think-us=20000
+    ${ARGN}
+  )
+  set_tests_properties(
+    demo.${prefix}state_with_hub_killed
+    PROPERTIES FAIL_REGULAR_EXPRESSION "next conversation store is empty"
   )
 endfunction()
 

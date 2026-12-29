@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <exception>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,6 +74,7 @@ namespace agents::detail {
                 return;
             }
             it->second = imported_here.get_future().share();
+            ended_.erase(key);    // asked again
         }
         auto const done = hpx::experimental::scope_exit(
             [&imported_here]() { imported_here.set_value(); });
@@ -121,10 +123,11 @@ namespace agents::detail {
         {
             std::lock_guard<hpx::mutex> lock(known_mutex_);
             known_.erase(key);
+            ended_.insert(key);
         }
 
         // A store that was replaced meanwhile has gone with its locality,
-        // and the next one has nothing of the conversation
+        // and replace() tells the next one
         claimed_store const from = current();
         try
         {
@@ -147,9 +150,23 @@ namespace agents::detail {
         // don't wait for it
         kv_store next(store);
         std::uint64_t const owner = next.claim().get();
-        std::lock_guard<hpx::mutex> l(current_mutex_);
-        if (generation > current_.generation)
-            current_ = {std::move(next), owner, generation};
+        {
+            std::lock_guard<hpx::mutex> l(current_mutex_);
+            if (generation <= current_.generation)
+                return;
+            current_ = {next, owner, generation};
+        }
+
+        // Those that end from now on are erased there by end(). Nobody waits
+        // for these calls: the store may be lost again, and one that stays
+        // only takes memory.
+        std::set<std::string> ended;
+        {
+            std::lock_guard<hpx::mutex> lock(known_mutex_);
+            ended = ended_;
+        }
+        for (std::string const& key : ended) [[maybe_unused]]
+            auto const erased = next.erase(key, owner);
     }
 
     kv_link::claimed_store kv_link::current() const

@@ -505,23 +505,27 @@ namespace agents {
             }
 
             // The question's conversation as a lost hub left it; one with
-            // number 0 if there is none, or the store can't be read in time,
-            // or is replaced meanwhile
+            // number 0 if there is none, or the store can't be read in time.
+            // If the store is replaced meanwhile, asks the next one.
             conversation read() const
             {
                 if (!used_)
                     return {};
+                auto const until = std::chrono::steady_clock::now() + timeout_;
                 try
                 {
-                    auto const from = stores_.get();
-                    auto any =
-                        hpx::when_any(from.store.read(number_), from.replaced);
-                    if (any.wait_for(timeout_) == hpx::future_status::timeout)
-                        return {};
-                    auto result = any.get();
-                    if (result.index != 0)
-                        return {};    // replaced, the next store is empty
-                    return hpx::get<0>(result.futures).get();
+                    while (true)
+                    {
+                        auto const from = stores_.get();
+                        auto any = hpx::when_any(
+                            from.store.read(number_), from.replaced);
+                        if (any.wait_until(until) ==
+                            hpx::future_status::timeout)
+                            return {};
+                        auto result = any.get();
+                        if (result.index == 0)
+                            return hpx::get<0>(result.futures).get();
+                    }
                 }
                 catch (std::exception const&)
                 {
@@ -784,6 +788,19 @@ namespace agents {
         hpx::id_type store, std::uint64_t const generation)
     {
         state_.conversations.replace(store, generation);
+
+        // The store may come from a checkpoint that still has questions
+        // answered since. Nobody waits for the calls: the store may be lost
+        // again, and one that stays there isn't asked again.
+        std::vector<std::uint64_t> answered;
+        {
+            std::lock_guard<hpx::mutex> l(state_.mtx);
+            std::ranges::set_difference(state_.used_numbers,
+                state_.open_numbers, std::back_inserter(answered));
+        }
+        auto const to = state_.conversations.get();
+        for (std::uint64_t const number : answered) [[maybe_unused]]
+            auto const erased = to.store.erase(number, to.owner);
     }
 
     outcome server::hub::answer(std::string const& question,

@@ -43,4 +43,10 @@ namespace agents {
     // Writes a checkpoint of the store to the file, on the store's locality
     hpx::future<void> save_kv_store(
         hpx::id_type const& store, std::string const& path);
+
+    // Creates the KV store on the given locality from such a checkpoint, and
+    // returns its id. Throws if the file can't be read; of a conversation
+    // whose parts can't, what comes before them is there.
+    hpx::id_type restore_kv_store_id(
+        hpx::id_type const& where, std::string const& path);
 }    // namespace agents

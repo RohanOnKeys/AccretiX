@@ -848,7 +848,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // again (with a new hub, or after its locality was lost) restores the
     // open conversations from it: here on locality 0, or with
     // --state-locality on the state locality, which locality 0 replaces
-    // with new, empty stores on a new locality if it is lost.
+    // with new stores on a new locality if it is lost.
     std::function<hpx::id_type(hpx::id_type const&)> make_kv_store;
 #if defined(ACCRETIX_HAVE_LLAMA)
     if (vm["model-kv-store"].as<bool>())
@@ -1215,14 +1215,16 @@ namespace {
             ("state-locality", flag(false),
              "the stores live on a locality of their own on this machine, "
              "the state locality, which locality 0 starts, and replaces with "
-             "new, empty stores on a new locality if it is lost: the KV "
+             "new stores on a new locality if it is lost, from the last "
+             "checkpoint with --checkpoint-dir, otherwise empty: the KV "
              "store, and with --hub-locality the conversation store, from "
              "which a new hub continues the questions of a lost one; needs "
              "--model-kv-store or --hub-locality")
             ("checkpoint-dir", value<std::string>()->default_value(""),
              "the state locality writes its stores to this directory from "
              "time to time: with --hub-locality the open conversations, with "
-             "--model-kv-store the caches of the conversations; needs "
+             "--model-kv-store the caches of the conversations; stores that "
+             "replace lost ones are created from there; needs "
              "--state-locality; empty: no checkpoints")
             ("checkpoint-every",
              value<std::size_t>()->default_value(static_cast<std::size_t>(
