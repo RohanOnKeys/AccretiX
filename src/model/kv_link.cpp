@@ -80,7 +80,10 @@ namespace agents::detail {
             [&imported_here]() { imported_here.set_value(); });
         try
         {
-            std::vector<session_part> parts = current().store.parts(key).get();
+            // in the layout of this engine's cache, which may differ from that
+            // of the model that sent them (rows or a device's tiles)
+            std::vector<session_part> parts =
+                current().store.parts(key, decoder.kv_layout()).get();
             if (parts.empty())
                 return;
             std::uint32_t const tokens = parts.back().header.to;

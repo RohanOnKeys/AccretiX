@@ -106,4 +106,4 @@ Done:
    - evictions from one shared cache to the store and imports back at the next turn ([llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), [AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38)); `heat.txt` with 8192 cells, more conversations than fit at once, 30 of 30;
    - the store on the state locality ([AccretiX#52](https://github.com/TheHPXProject/AccretiX/pull/52)).
 
-Open: the model asking the store for its engine's layout (the engine sends and loads parts with tiles since [llama.cpp#31](https://github.com/TheHPXProject/llama.cpp/pull/31)); runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.
+Open: runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.
