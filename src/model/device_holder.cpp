@@ -302,17 +302,17 @@ namespace agents {
 
         // Beside the directory, which has to be empty for the holder
         std::string const log_path = directory_ + ".log";
-        int const log_file = ::open(
-            log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        int const log_file = ::open(log_path.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (log_file < 0)
             fail("can't write " + log_path);
         descriptor const log(log_file);
 
         process::pipe const to_holder = process::create_pipe();
-        descriptor const input(to_holder.source);
+        auto input = std::make_unique<descriptor>(to_holder.source);
         auto questions = std::make_unique<descriptor>(to_holder.sink);
         process::pipe const from_holder = process::create_pipe();
-        descriptor const output(from_holder.sink);
+        auto output = std::make_unique<descriptor>(from_holder.sink);
         auto answers = std::make_unique<descriptor>(from_holder.source);
 
         namespace init = process::initializers;
@@ -324,13 +324,18 @@ namespace agents {
         process::process_handle const child =
             process::execute(init::run_exe(program), init::set_args(arguments),
                 init::set_env(holder_environment()),
-                init::bind_stdin(source(input.get(), keep)),
-                init::bind_stdout(sink(output.get(), keep)),
+                init::bind_stdin(source(input->get(), keep)),
+                init::bind_stdout(sink(output->get(), keep)),
                 init::bind_stderr(sink(log.get(), keep)),
                 init::on_exec_setup([](auto&) { detach_holder(); }),
                 init::throw_on_error());
         connection_ = std::make_unique<connection>(
             std::move(questions), std::move(answers), child);
+
+        // The holder has its own copies. With these open, nobody would see
+        // that it has ended and closed them.
+        input.reset();
+        output.reset();
 
         // Opening the device may take long, and must not be interrupted
         auto const begin = clock::now();
@@ -483,7 +488,7 @@ namespace agents {
 
         // The holder compares the file with the device
         std::string const path =
-            hpx::util::format("{}.returned-{}", directory_, lease.number);
+            hpx::util::format("{}/returned-{}", directory_, lease.number);
         {
             std::ofstream file(path, std::ios::binary);
             file.write(

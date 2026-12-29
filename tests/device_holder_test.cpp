@@ -118,6 +118,8 @@ namespace {
 
         how("failed");
         HPX_TEST(fails(start, "can't open the device"));
+        how("silent");
+        HPX_TEST(fails(start, "left the device open"));
         how("version");
         HPX_TEST(fails(start, "another version"));
         how("dies");

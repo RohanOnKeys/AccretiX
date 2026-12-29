@@ -144,7 +144,10 @@ def main():
     client.server.stdin.close()
     code = client.server.wait()
     print("exit code of the server:", code)
-    sys.exit(1 if failed or (code != 0) != args.kill else 0)
+    if failed or (code != 0) != args.kill:
+        # for the tests that look at the output instead of the exit code
+        print("FAILED")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

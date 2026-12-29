@@ -13,6 +13,7 @@
 #
 # HOLD_CARD_STAND_IN in the environment makes it misbehave:
 #   failed      can't open the device
+#   silent      ends without a word while it opens the device
 #   version     speaks another version
 #   slow        answers the first promise only after 3 s
 #   dies        ends at the first promise
@@ -97,6 +98,8 @@ def answer(words):
 if "PMIX_RANK" in os.environ or os.listdir(folder) or how == "failed":
     say("0 failed can't open the device")
     sys.exit(1)
+if how == "silent":
+    sys.exit(3)
 hand_over()
 say(f"0 ready {2 if how == 'version' else 1} s{session}")
 for line in sys.stdin:

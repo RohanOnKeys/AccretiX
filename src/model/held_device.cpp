@@ -16,7 +16,9 @@
 #include "agents/process_end.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -27,28 +29,47 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 namespace agents::detail {
 
     namespace {
 
+        // Writes a new file, whatever others put there under its name: they
+        // may write to the directory as well. Returns whether that worked.
+        bool write_new_file(std::string const& path, std::string_view rest)
+        {
+            std::filesystem::remove(path);
+            int const file = ::open(path.c_str(),
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            if (file < 0)
+                return false;
+            while (!rest.empty())
+            {
+                ssize_t const written = ::write(file, rest.data(), rest.size());
+                if (written < 0 && errno == EINTR)
+                    continue;
+                if (written <= 0)
+                    break;
+                rest.remove_prefix(static_cast<std::size_t>(written));
+            }
+            return ::close(file) == 0 && rest.empty();
+        }
+
         // Whoever sees the file sees all of it
         void write_file(std::string const& path, std::string const& content)
         {
             std::string const part = path + ".part";
+            if (!write_new_file(part, content))
             {
-                std::ofstream file(part, std::ios::binary | std::ios::trunc);
-                file.write(content.data(),
-                    static_cast<std::streamsize>(content.size()));
-                if (!file.flush())
-                {
-                    HPX_THROW_EXCEPTION(hpx::error::filesystem_error,
-                        "agents::use_device_queue", "can't write {}", part);
-                }
+                HPX_THROW_EXCEPTION(hpx::error::filesystem_error,
+                    "agents::use_device_queue", "can't write {}", part);
             }
             std::filesystem::rename(part, path);
         }
@@ -113,7 +134,8 @@ namespace agents {
 
         // $1 is the directory
         constexpr char const* check_script =
-            "[ -d \"$1\" ] && [ -w \"$1\" ] && exit 40; exit 41";
+            "[ -d \"$1\" ] && [ -w \"$1\" ] && [ -x \"$1\" ] && exit 40; exit "
+            "41";
 
         // $1 is the file, $2 its directory
         constexpr char const* fetch_script =
@@ -194,7 +216,8 @@ namespace agents {
             return read_file(given_back);
         }
 
-        std::string const local = holder_.directory() + ".fetched";
+        // in the holder's directory, where nobody else can write
+        std::string const local = holder_.directory() + "/fetched";
         std::optional<int> const code = ask_host(options_, fetch_script,
             {given_back,
                 std::filesystem::path(given_back).parent_path().string()},

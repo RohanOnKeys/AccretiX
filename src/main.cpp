@@ -1338,8 +1338,9 @@ namespace {
              "path of hold_card, a program of TheHPXProject's tt-metal on "
              "this machine, which has to be the card's: it opens the card "
              "once, and each model gets the card's command queue from it, so "
-             "that a new model can go on after a lost one. The model runs on "
-             "the first of the --hosts then; needs --model-locality")
+             "that a new model can go on after a lost one. Needs "
+             "--model-locality; with --model-locality=hosts, all models run "
+             "on the first of the --hosts")
             ("hold-card-dir", value<std::string>()->default_value("/tmp"),
              "an existing directory, here and on the model's host, for the "
              "files of --hold-card")
