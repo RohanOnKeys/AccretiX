@@ -68,19 +68,24 @@ Rules that hold for every component:
 
 ## 3. The repositories
 
-AccretiX itself is one repository; most of what it stands on lives in eight others.
+AccretiX itself is one repository. What it is built from and runs on lives in six others, all of TheHPXProject:
 
 | repository | what is in it |
 | --- | --- |
 | [TheHPXProject/AccretiX](https://github.com/TheHPXProject/AccretiX) | the demonstrator: hub, agents (their kinds as plugin libraries), tools, model component, the KV store, the rod and plate kernels, tests, CI |
 | [TheHPXProject/hpx](https://github.com/TheHPXProject/hpx) | HPX: supervision, component storage, migration, [`launch_connecting_locality`](https://docs.hpx.dev/latest/html/components/process/api/process.html), parcelports, the datapar algorithms |
 | [TheHPXProject/hpx-blackhole-modules](https://github.com/TheHPXProject/hpx-blackhole-modules) | external HPX modules for the card: [`async_tensix`](https://github.com/TheHPXProject/hpx-blackhole-modules/tree/main/libs/core/async_tensix) (the Tensix cores), [`tensix_execution`](https://github.com/TheHPXProject/hpx-blackhole-modules/tree/main/libs/core/tensix_execution) and [`tensix_algorithms`](https://github.com/TheHPXProject/hpx-blackhole-modules/tree/main/libs/core/tensix_algorithms) (datapar on the Tensix cores), [`parcelport_blackhole`](https://github.com/TheHPXProject/hpx-blackhole-modules/tree/main/libs/full/parcelport_blackhole) (a parcelport over the card's network-on-chip, and between host and card over PCIe) |
-| [TheHPXProject/llama.cpp](https://github.com/TheHPXProject/llama.cpp), branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) | our fork: llama.cpp with the HPX continuous-batching engine (from byekrang/llama.cpp, the next row) and [`GGML_HPX`](https://github.com/TheHPXProject/llama.cpp/blob/e22f268b0edf1edcdfda3617d6a50f1db0780c5b/ggml/CMakeLists.txt#L251) (llama.cpp's compute threads as HPX threads), the session parts and evictions for the KV store; branch [`ggml-tensix`](https://github.com/TheHPXProject/llama.cpp/tree/ggml-tensix): a ggml backend for the Tensix cores, emulated on the host or replaying recorded programs on the card (5.6) |
-| [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch [`hpx-run-level-analyzer`](https://github.com/byekrang/llama.cpp/tree/hpx-run-level-analyzer) | the basis of our fork of llama.cpp: the HPX continuous-batching engine by bitaY ([@byekrang](https://github.com/byekrang)) and Ashk, with its design notes and experiments, on top of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp); MIT |
+| [TheHPXProject/llama.cpp](https://github.com/TheHPXProject/llama.cpp), branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) | our fork: llama.cpp with the HPX continuous-batching engine (from byekrang/llama.cpp, see below) and [`GGML_HPX`](https://github.com/TheHPXProject/llama.cpp/blob/e22f268b0edf1edcdfda3617d6a50f1db0780c5b/ggml/CMakeLists.txt#L251) (llama.cpp's compute threads as HPX threads), the session parts and evictions for the KV store; branch [`ggml-tensix`](https://github.com/TheHPXProject/llama.cpp/tree/ggml-tensix): a ggml backend for the Tensix cores, emulated on the host or replaying recorded programs on the card (5.6) |
 | [TheHPXProject/tt-metal](https://github.com/TheHPXProject/tt-metal), branch [`hpx/v0.85.0-rc1`](https://github.com/TheHPXProject/tt-metal/tree/hpx/v0.85.0-rc1) | tt-metal with the export of command lists and the replay library [`tt_metal_replay`](https://github.com/TheHPXProject/tt-metal/tree/hpx/v0.85.0-rc1/tt_metal/replay) |
 | [TheHPXProject/blackhole-card-setup](https://github.com/TheHPXProject/blackhole-card-setup) | what the card needs: Linux on the four nodes, the host in their network, the [`bh_nodes`](https://github.com/TheHPXProject/blackhole-card-setup/blob/main/driver/bh_nodes.c) kernel module, sfpi and ttsim |
 | [TheHPXProject/rvv](https://github.com/TheHPXProject/rvv) | the RVV SIMD library behind HPX's RVV datapar backend |
-| [RohanOnKeys/InferX](https://github.com/RohanOnKeys/InferX) | the approach behind the KV backup's measurements and the session range export and import that the engine took over ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7), 5.3); BSL-1.0, like HPX |
+
+Two repositories of others served as the basis for parts of these. They aren't part of AccretiX themselves: what it uses of them was taken over into our fork of llama.cpp and developed further there.
+
+| repository | what is based on it |
+| --- | --- |
+| [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch [`hpx-run-level-analyzer`](https://github.com/byekrang/llama.cpp/tree/hpx-run-level-analyzer) | our fork of llama.cpp: its HPX continuous-batching engine is the work of bitaY ([@byekrang](https://github.com/byekrang)) and Ashk, whose repository also has the design notes and experiments; on top of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp); MIT |
+| [RohanOnKeys/InferX](https://github.com/RohanOnKeys/InferX) | the KV backup: the approach of its measurements, and the engine's export and import of session ranges, by rohan ([@RohanOnKeys](https://github.com/RohanOnKeys)) ([llama.cpp#7](https://github.com/TheHPXProject/llama.cpp/pull/7), 5.3); BSL-1.0, like HPX |
 
 ## 4. Where it stands: the stages
 
