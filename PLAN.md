@@ -12,6 +12,32 @@ AccretiX has its core working: agents answer questions about two simulations on 
 
 Open work is tracked as [issues](https://github.com/TheHPXProject/AccretiX/issues); designs and measurements that the plan depends on are in [docs/](docs/).
 
+## Contents
+
+- [1. What AccretiX is](#1-what-accretix-is)
+- [2. The structure](#2-the-structure)
+- [3. The repositories](#3-the-repositories)
+- [4. Where it stands: the stages](#4-where-it-stands-the-stages)
+- [5. The workstreams in detail](#5-the-workstreams-in-detail)
+  - [5.1 The agent system: hub, agents, coordinator, router](#51-the-agent-system-hub-agents-coordinator-router)
+  - [5.2 Localities that come and go](#52-localities-that-come-and-go)
+  - [5.3 Keeping state: conversation store, component storage, KV backup](#53-keeping-state-conversation-store-component-storage-kv-backup)
+  - [5.4 The MCP server](#54-the-mcp-server)
+  - [5.5 The language model](#55-the-language-model)
+  - [5.6 The model's matrix products on the Tensix cores](#56-the-models-matrix-products-on-the-tensix-cores)
+  - [5.7 The tools' kernels on the Tensix cores](#57-the-tools-kernels-on-the-tensix-cores)
+  - [5.8 The datapar backend for the Tensix cores](#58-the-datapar-backend-for-the-tensix-cores)
+  - [5.9 Simulations: rod, plate, and the missing third one](#59-simulations-rod-plate-and-the-missing-third-one)
+  - [5.10 Communication: the network-on-chip parcelport, host and card](#510-communication-the-network-on-chip-parcelport-host-and-card)
+  - [5.11 The card platform](#511-the-card-platform)
+  - [5.12 More cards](#512-more-cards)
+- [6. HPX pull requests that AccretiX needs or uses](#6-hpx-pull-requests-that-accretix-needs-or-uses)
+  - [6.1 Open](#61-open)
+  - [6.2 Merged](#62-merged)
+- [7. Getting started](#7-getting-started)
+- [8. Rules for contributions](#8-rules-for-contributions)
+- [9. Open decisions](#9-open-decisions)
+
 ## 1. What AccretiX is
 
 AccretiX is a team of AI agents that answer questions about physics simulations, written with HPX and run across an x86 host and a Tenstorrent Blackhole p150a card. The card carries 16 SiFive X280 RISC-V cores, grouped as four Linux nodes of four cores, next to 120 Tensix cores. Each node runs an HPX locality, and so does the host: host and card form one HPX program.
