@@ -16,7 +16,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace agents::detail {
 
@@ -64,4 +66,13 @@ namespace agents::detail {
     ACCRETIX_EXPORT process_end end_process(
         hpx::process::initializers::on_host_ const& on,
         process_identity const& which, std::chrono::seconds timeout);
+
+    // Runs a script of sh on another host, with its arguments $1 and so on, and
+    // writes what it prints to a file here. Returns its exit code, or that of
+    // ssh (255); empty if it doesn't end within the time. Call it on an HPX
+    // thread.
+    ACCRETIX_EXPORT std::optional<int> run_script_on(
+        hpx::process::initializers::on_host_ const& on, char const* script,
+        std::vector<std::string> const& arguments, std::chrono::seconds timeout,
+        std::string const& output_file);
 }    // namespace agents::detail

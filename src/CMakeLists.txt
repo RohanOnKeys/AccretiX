@@ -58,7 +58,9 @@ add_library(
   agents/router.cpp
   agents/state_locality.cpp
   model/coordinator_script.cpp
+  model/device_holder.cpp
   model/find_numbers.cpp
+  model/held_device.cpp
   model/model.cpp
   model/plate_script.cpp
   model/rod_script.cpp

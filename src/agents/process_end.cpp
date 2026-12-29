@@ -45,9 +45,9 @@ namespace agents::detail {
         // no other threads. The script kills the process only while it finds
         // the right start time there, right after it has looked: a shell can't
         // do both in one step, but the pid would have to be given to another
-        // process in between, after all other pids. A process that can't be seen
-        // in /proc may be hidden: it has ended only if there is nothing to send
-        // a signal to.
+        // process in between, after all other pids. A process that can't be
+        // seen in /proc may be hidden: it has ended only if there is nothing to
+        // send a signal to.
         //
         // One line, as some login shells (csh) don't take more
         constexpr char const* end_script =
@@ -99,38 +99,50 @@ namespace agents::detail {
             return code;
         }
 
-        // where: an on_host for another host
-        template <typename... Where>
-        process_end run_script(process_identity const& which,
-            std::chrono::seconds const timeout, Where const&... where)
+        // Returns the exit code, empty if the script doesn't end in time. how:
+        // further initializers, for instance an on_host for another host
+        template <typename... How>
+        std::optional<int> run_script(char const* text,
+            std::vector<std::string> const& arguments,
+            std::chrono::seconds const timeout, How const&... how)
         {
             namespace process = hpx::process;
 
-            if (which.pid <= 0)
-                return process_end::unknown;    // see this_process()
-
-            std::vector<std::string> const arguments = {"/bin/sh", "-c",
-                end_script, "accretix-end", std::to_string(which.pid),
-                std::to_string(which.start_time), which.boot, which.namespaces,
-                std::to_string(timeout.count() / 2)};
+            std::vector<std::string> all = {
+                "/bin/sh", "-c", text, "accretix-script"};
+            all.insert(all.end(), arguments.begin(), arguments.end());
             process::process_handle const script =
                 process::execute(process::initializers::run_exe("/bin/sh"),
-                    process::initializers::set_args(arguments),
-                    process::initializers::inherit_env(), where...,
+                    process::initializers::set_args(all),
+                    process::initializers::inherit_env(), how...,
                     process::initializers::throw_on_error());
 
-            std::optional<int> const answer = wait_for_exit(script, timeout);
-            if (!answer)
+            std::optional<int> const code = wait_for_exit(script, timeout);
+            if (!code)
             {
                 // The host doesn't answer: ends what runs on this machine
                 hpx::error_code ec(hpx::throwmode::lightweight);
                 process::terminate(script, ec);
                 wait_for_exit(script, std::chrono::seconds(1));
-                return process_end::unknown;
             }
-            return *answer == script_ended ? process_end::ended :
-                *answer == script_running  ? process_end::running :
-                                             process_end::unknown;
+            return code;
+        }
+
+        template <typename... Where>
+        process_end run_end_script(process_identity const& which,
+            std::chrono::seconds const timeout, Where const&... where)
+        {
+            if (which.pid <= 0)
+                return process_end::unknown;    // see this_process()
+
+            std::optional<int> const code = run_script(end_script,
+                {std::to_string(which.pid), std::to_string(which.start_time),
+                    which.boot, which.namespaces,
+                    std::to_string(timeout.count() / 2)},
+                timeout, where...);
+            return code == script_ended ? process_end::ended :
+                code == script_running  ? process_end::running :
+                                          process_end::unknown;
         }
 
         std::string read_file(char const* path)
@@ -178,12 +190,23 @@ namespace agents::detail {
     process_end end_process(
         process_identity const& which, std::chrono::seconds const timeout)
     {
-        return run_script(which, timeout);
+        return run_end_script(which, timeout);
     }
 
     process_end end_process(hpx::process::initializers::on_host_ const& on,
         process_identity const& which, std::chrono::seconds const timeout)
     {
-        return run_script(which, timeout, on);
+        return run_end_script(which, timeout, on);
+    }
+
+    std::optional<int> run_script_on(
+        hpx::process::initializers::on_host_ const& on, char const* script,
+        std::vector<std::string> const& arguments,
+        std::chrono::seconds const timeout, std::string const& output_file)
+    {
+        // closes the file at its end
+        hpx::iostream::file_descriptor_sink const output(output_file);
+        return run_script(script, arguments, timeout, on,
+            hpx::process::initializers::bind_stdout(output));
     }
 }    // namespace agents::detail

@@ -253,6 +253,8 @@ The program sets HPX's `--hpx:expect-connecting-localities` itself, so it doesn'
 | `--require-right` | on | off: the exit code doesn't depend on the answers, for the tests with a small language model, which check the rest |
 | `--hub-locality` | `here` with `--model-file`, unless `hpxrun.py` starts several localities or with `--serve-mcp` | the hub, and the model unless it has a locality of its own (`--model-locality`), live on a locality of their own, which the host starts, and starts again if it is lost: `here`, on this machine (also `--hub-locality` alone), or `hosts`, on one of the `--hosts`. `off`: on the first locality |
 | `--model-locality` | `here` with `--model-file`, unless `hpxrun.py` starts several localities | the model lives on a locality of its own, which the host starts, and replaces with a new model on a new locality if it is lost; with `--hub-locality` every hub uses it. `here`, on this machine (also `--model-locality` alone), or `hosts`, on one of the `--hosts`, where a relative `--model-file` or `--model-prefix-stats` starts at the directory of `--remote-program`. `off` keeps a language model next to the hub; on the host (`--hub-locality=off` as well) that needs at least `--model-threads` worker threads |
+| `--hold-card` | | path of `hold_card` on this machine, which has to be the card's: the models get the card's command queue from it, see [Keeping the card open](#keeping-the-card-open). Needs `--model-locality`; with `--model-locality=hosts`, all models run on the first of the `--hosts` |
+| `--hold-card-dir` | `/tmp` | an existing directory, on this machine and on the model's host, for the files of `--hold-card` |
 | `--kill-after` | | for tests, for instance `hub:10,state:20`: kill the locality of the hub, of the model or of the stores (`state`) once so many questions have an answer, each once. A new hub, a new model or new stores have to go on with the other questions. Each needs its locality: `--hub-locality`, `--model-locality`, or `--state-locality` with one of the other two |
 | `--fail-next-model` | off | with `--kill-after=model:<n>`: the new model can't be created, to test that the other questions end with an error |
 | `--state-locality` | off | the stores live on a locality of their own on the host, the state locality, which the host starts, and replaces with new stores on a new locality if it is lost, from the last checkpoint with `--checkpoint-dir`, otherwise empty: the KV store, and with `--hub-locality` the conversation store, from which a new hub continues the questions of a lost one; needs `--model-kv-store` or `--hub-locality` |
@@ -281,6 +283,16 @@ hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
     --remote-program=<path of the program for the nodes, on the nodes> \
     --leave-every=10 --kill-every=7 --replace-gone
 ```
+
+### Keeping the card open
+
+Opening the card resets all of its Tensix cores, and a model that is lost can't close it. With `--hold-card`, a program of its own opens the card once and keeps it open while models come and go: `hold_card`, a tool of TheHPXProject's [fork of tt-metal](https://github.com/TheHPXProject/tt-metal) ([tt-metal#1](https://github.com/TheHPXProject/tt-metal/pull/1)). Locality 0 starts it and asks it for the card's command queue for each new model.
+
+- **A model that ends** gives the queue back when its process exits. Locality 0 lets the model's locality leave at the end of the program, waits for that process, and then has the card closed.
+- **A model that is lost** can't do that. The next one takes the queue over where the lost one left it, on the same node, as it needs the files there. It gets the queue only once the lost model's process has ended for certain; if its host doesn't answer, there is no next model.
+- **If the last model was lost**, or didn't give the queue back, the card stays open, and `hold_card` goes on running after the program has ended. The program says so, names the file that makes `hold_card` end, and exits with 3 if all else is right. Don't kill it: that can hang the card.
+
+The model's engine needs the replay engine of [llama.cpp#35](https://github.com/TheHPXProject/llama.cpp/pull/35). So far this has only been tested with a stand-in for `hold_card`, not on a card.
 
 ### Asking the agents from other programs
 

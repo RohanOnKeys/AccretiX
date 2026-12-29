@@ -40,14 +40,16 @@
 
 namespace agents::detail {
 
-    // On a started locality: its supervision, and whether locality 0 has
-    // asked it to leave. The request may come before run_started_locality() has
-    // started the supervision; the locality leaves once both are there.
+    // On a started locality: its supervision, whether locality 0 has asked it
+    // to leave, and how long that waits. The request may come before
+    // run_started_locality() has started the supervision; the locality leaves
+    // once both are there.
     struct leave_request
     {
         hpx::spinlock mtx;
         std::optional<hpx::supervision::registry> registry;
         std::uint64_t epoch = 0;
+        std::chrono::seconds timeout{0};
         bool requested = false;
         bool leaving = false;
     };
@@ -60,19 +62,18 @@ namespace agents::detail {
 
     // Leaves on purpose: tells locality 0 that this locality ends normally,
     // and disconnects.
-    void leave(
-        hpx::supervision::registry const& registry, std::uint64_t const epoch)
+    void leave(hpx::supervision::registry const& registry,
+        std::uint64_t const epoch, std::chrono::seconds const leave_timeout)
     {
         // Leaving can hang: now and then hpx::disconnect doesn't return (seen
         // on the card, for a locality that had joined shortly before).
         // Locality 0 ends the process then, but on another host it can do so
         // only if that host still answers (see started_process). So this
         // locality ends itself if it hasn't left after half of the time
-        // locality 0 waits, the default leave_timeout: nothing sets another
-        // one. This needs a thread of the operating system: the HPX threads
-        // may be the ones that hang.
+        // locality 0 waits. This needs a thread of the operating system: the
+        // HPX threads may be the ones that hang.
         std::uint32_t const here = hpx::get_locality_id();
-        std::thread([here, timeout = locality_options{}.leave_timeout / 2]() {
+        std::thread([here, timeout = leave_timeout / 2]() {
             std::this_thread::sleep_for(timeout);
             std::fprintf(
                 stderr, "locality %u: leaving takes too long, ending\n", here);
@@ -98,20 +99,22 @@ namespace agents::detail {
         request.leaving = true;
         hpx::supervision::registry registry = *request.registry;
         std::uint64_t const epoch = request.epoch;
+        std::chrono::seconds const timeout = request.timeout;
         l.unlock();
 
-        hpx::post([registry = std::move(registry), epoch]() {
-            leave(registry, epoch);
+        hpx::post([registry = std::move(registry), epoch, timeout]() {
+            leave(registry, epoch, timeout);
         });
     }
 
     // Called by locality 0 (started_localities::leave). A second request is
-    // ignored.
-    void request_leave()
+    // ignored. leave_timeout: in seconds, see locality_options
+    void request_leave(std::int64_t const leave_timeout)
     {
         leave_request& request = get_leave_request();
         std::unique_lock<hpx::spinlock> l(request.mtx);
         request.requested = true;
+        request.timeout = std::chrono::seconds(leave_timeout);
         leave_if_ready(std::move(l));
     }
 
@@ -170,6 +173,8 @@ HPX_REGISTER_ACTION(agents::server::started_localities::leave_action,
     agents_started_leave_action)
 HPX_REGISTER_ACTION(
     agents::server::started_localities::kill_action, agents_started_kill_action)
+HPX_REGISTER_ACTION(agents::server::started_localities::end_process_action,
+    agents_started_end_process_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::finish_action,
     agents_started_finish_action)
 HPX_REGISTER_ACTION(agents::server::started_localities::occupy_action,
@@ -471,7 +476,7 @@ namespace agents {
             // Locality 0 leaves it again once the locality is gone (see leave()
             // and finish()): each join holds a reference to the locality's
             // entry in locality 0's registry, which only a leave releases.
-            hpx::supervision::joined_peer joined;
+            hpx::supervision::joined_peer joined = {};
 
             // false for a locality that alive() leaves out, like the hub's own
             bool for_agents = true;
@@ -607,14 +612,19 @@ namespace agents {
         // the lost ones are being ended anyway (see start()). Skips a host that
         // doesn't answer, and throws if there is no other one until the
         // deadline.
-        std::string next_free_host(locality_use const use, bool const on_hosts,
+        std::string next_free_host(locality_use const use,
+            locality_options::own_locality const& how,
             std::chrono::steady_clock::time_point const deadline)
         {
             while (true)
             {
-                std::string const host = on_hosts && !options.hosts.empty() ?
-                    options.hosts[next_host++ % options.hosts.size()] :
-                    std::string();
+                std::string host;
+                if (how.on_hosts && !options.hosts.empty())
+                {
+                    host = how.on_first_host ?
+                        options.hosts.front() :
+                        options.hosts[next_host++ % options.hosts.size()];
+                }
                 if (use == locality_use::agents)
                     return host;
 
@@ -841,7 +851,7 @@ namespace agents {
                 "localities that are gone weren't cleaned up within {} s",
                 options.start_timeout.count());
         }
-        std::string const host = d->next_free_host(use, how.on_hosts, deadline);
+        std::string const host = d->next_free_host(use, how, deadline);
         std::string const where = host.empty() ? "this machine" : host;
 
         std::vector<std::string> arguments = options.arguments;
@@ -1109,7 +1119,9 @@ namespace agents {
             // and disconnects. One that hasn't ended within the time is
             // ended here.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::async<agents_request_leave_action>(s.id).get(ec);
+            hpx::async<agents_request_leave_action>(
+                s.id, static_cast<std::int64_t>(timeout.count()))
+                .get(ec);
             if (s.on_gone->future.wait_for(timeout) !=
                 hpx::future_status::ready)
                 s.on_gone->end_process(s.id, s.process);
@@ -1145,6 +1157,21 @@ namespace agents {
         // There is no answer, so nothing to wait for
         hpx::post<agents_crash_action>(locality);
         return true;
+    }
+
+    bool server::started_localities::end_process(
+        hpx::id_type const& locality) const
+    {
+        auto const d = data_;    // see data_
+
+        std::optional<started_locality> found;
+        {
+            std::lock_guard<hpx::mutex> l(d->mtx);
+            if (started_locality const* const s = d->find(locality))
+                found = *s;
+        }
+        return found && found->is_gone() &&
+            found->on_gone->end_process(found->id, found->process);
     }
 
     int run_started_locality(std::chrono::milliseconds detect)
@@ -1339,6 +1366,11 @@ namespace agents {
     bool started_localities::kill(hpx::id_type const& locality) const
     {
         return call<server::started_localities::kill_action>(locality);
+    }
+
+    bool started_localities::end_process(hpx::id_type const& locality) const
+    {
+        return call<server::started_localities::end_process_action>(locality);
     }
 
     started_localities create_started_localities(locality_options options)

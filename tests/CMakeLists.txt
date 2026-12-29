@@ -129,6 +129,18 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The client of the program that keeps the card open, with a stand-in for that
+add_unit_test(
+  device_holder device_holder
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+            --holder=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
+)
+
+# What a model does with the queue that it gets from there
+add_unit_test(device_queue device_queue LIBRARIES accretix_agents)
+add_test(NAME device_queue_take_over COMMAND device_queue_test take-over)
+
 # The conversation store with its checkpoints, on one locality and on both
 add_unit_test(
   conversation_store conversation_store MOVED
@@ -727,6 +739,40 @@ foreach(host answers silent)
   )
 endforeach()
 
+# The card stays open while models come and go, with a stand-in for the program
+# that holds it: the model gives the card's queue back, or the next one takes it
+# over
+foreach(
+  held_case
+  "given-back here"
+  "given-back hosts"
+  "lost here"
+  "lost hosts"
+  "no-device here"
+  "no-directory hosts"
+  "given-back here --hub-locality=here"
+)
+  separate_arguments(held_options UNIX_COMMAND "${held_case}")
+  list(POP_FRONT held_options what where)
+  set(name ${what}.${where})
+  if(held_options)
+    string(APPEND name .hub)
+  endif()
+  add_test(
+    NAME demo.held_device.${name}
+    COMMAND
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/held_device_test.py"
+      ${what} ${where} $<TARGET_FILE:accretix>
+      --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+      --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
+      --hold-card=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
+      ${held_options}
+  )
+  set_tests_properties(
+    demo.held_device.${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+  )
+endforeach()
+
 # The agents over MCP: a client that shares no code with the server asks all
 # questions of a file at the same time
 if(ACCRETIX_WITH_MCP)
@@ -776,6 +822,23 @@ if(ACCRETIX_WITH_MCP)
     ${started_localities}
     --kill-every=15
     --replace-gone
+  )
+
+  # the card is closed at the end; without a model that used it
+  add_mcp_test(
+    held_device
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    OPTIONS
+    --model-locality=here
+    --hold-card=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
+    --hold-card-dir=${CMAKE_CURRENT_BINARY_DIR}
+  )
+  set_tests_properties(
+    mcp.held_device PROPERTIES PASS_REGULAR_EXPRESSION "the device is closed"
+                               FAIL_REGULAR_EXPRESSION "FAILED"
   )
 
   # AccretiX as a whole is lost: the client gets an error instead of no answer
