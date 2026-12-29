@@ -164,13 +164,15 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
   - The other two, passing `completed` on to the observers and suspecting a silent locality through `losing_locality`, are in [hpx#8982](https://github.com/TheHPXProject/hpx/pull/8982) (merged 2026-12-27): a silent locality is suspected after half the detection time. A failed delivery to an observer that fenced the sender was fixed by [#8740](https://github.com/TheHPXProject/hpx/pull/8740).
 - Also merged: [#8873](https://github.com/TheHPXProject/hpx/pull/8873) ([`dispatch_work`](https://docs.hpx.dev/latest/html/components/supervision_dispatch/docs/index.html#_CPPv4I0DpEN3hpx11supervision13dispatch_workEDcRKN3hpx7id_typeENSt8uint64_tEDpRR2Ts) to migratable targets), [#8883](https://github.com/TheHPXProject/hpx/pull/8883), [#8895](https://github.com/TheHPXProject/hpx/pull/8895) (sync launch with an early exit), [#8899](https://github.com/TheHPXProject/hpx/pull/8899) (locality ids never reused).
 - **The hub and the language model on localities of their own by default** ([AccretiX#62](https://github.com/TheHPXProject/AccretiX/pull/62), 2026-12-27): locality 0 starts and watches them, and has little else that can fail. If no new model can be created after a loss, the questions end with an error instead of waiting forever ([AccretiX#63](https://github.com/TheHPXProject/AccretiX/pull/63)).
-- `discovery_lost_locality` and `discovery_auto_join` in HPX's CI: they hung now and then, when the root locality stood still for some seconds and a worker took it for dead. Since [hpx#8973](https://github.com/TheHPXProject/hpx/pull/8973) (merged 2026-12-26) they survive such a pause of up to about 10 s, and fail instead of hanging after a longer one. Two other supervision tests miss their peer in the same way; [hpx#9096](https://github.com/TheHPXProject/hpx/pull/9096) for them is open.
+- `discovery_lost_locality` and `discovery_auto_join` in HPX's CI: they hung now and then, when the root locality stood still for some seconds and a worker took it for dead. Since [hpx#8973](https://github.com/TheHPXProject/hpx/pull/8973) (merged 2026-12-26) they survive such a pause of up to about 10 s, and fail instead of hanging after a longer one. Two other supervision tests miss their peer in the same way; [hpx#9096](https://github.com/TheHPXProject/hpx/pull/9096) (merged 2026-12-29) fixes them.
 
 **Missing**
 
 - **Hub step 7 on the card:** [`hpx::finalize`](https://docs.hpx.dev/latest/html/libs/full/init_runtime/api/finalize_hpx_finalize.html) ending the started localities ([AccretiX#11](https://github.com/TheHPXProject/AccretiX/pull/11), merged 2026-12-23; all 31 tests of that time passed against HPX master `474bfc52d0` on a cluster node, the 9 with started localities in 10 of 10 rounds) is still to be run on the card, as part of [step 7f](https://github.com/TheHPXProject/AccretiX/issues/19).
 - **Stage 3 with Tensix cores on the card** ([step 7f](https://github.com/TheHPXProject/AccretiX/issues/19)): kills, parks and moves of agents that hold Tensix cores, and the time to recover.
 - A limit for restarts: a hub or a model that crashes again and again is started again without end.
+- **Ending a lost locality for certain:** supervision takes a locality for lost when it doesn't answer, but its process may still run. Locality 0 ends that process, on another machine over a second ssh connection, and starts a new hub, a new model or new stores only where no lost one can still run. Built and tested on a cluster node, reviewed; the pull request follows. A model on the card needs this before the next one may use the card.
+- **A lost locality on a machine that doesn't answer keeps locality 0 from ending:** HPX waits for the acknowledgement of a message to it. [hpx#8771](https://github.com/TheHPXProject/hpx/pull/8771) (open) limits a part of that wait; whether it is enough hasn't been tried.
 - **Open supervision PRs in HPX** that AccretiX will want: see [section 6.1](#61-open).
 - **Localities that come and go over the network-on-chip parcelport**: works on files ([hpx-blackhole-modules#42](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/42), merged), not yet on the card; see section 5.10.
 - [hpx#8850](https://github.com/TheHPXProject/hpx/issues/8850): a misdirected parcel ends the process that receives it (seen once in 611 runs of `discovery_lost_locality`).
@@ -223,6 +225,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
     - Sub-questions of coordinators aren't kept, as the hub numbers them itself, differently on another hub ([AccretiX#37](https://github.com/TheHPXProject/AccretiX/issues/37)).
     - Tests: the hub's locality killed (`demo.hub_locality_killed_stored`, which fails if the new hub continues no question), the state locality killed (`demo.state_locality_killed`), both (`demo.state_and_hub_killed`), and both at the same time with checkpoints (`demo.state_with_hub_killed`, which fails if the new hub continues no question).
   - Received parts aren't zeroed before their bytes arrive ([llama.cpp#14](https://github.com/TheHPXProject/llama.cpp/pull/14), [AccretiX#49](https://github.com/TheHPXProject/AccretiX/pull/49), merged 2026-12-26): between two localities over TCP on one node, sending a part of 32 MiB takes 21.1 instead of 28.2 ms.
+  - **Parts in the device's own format** (2026-12-29): a model on the Tensix cores sends its cache as the tiles that lie in the card's memory ([llama.cpp#29](https://github.com/TheHPXProject/llama.cpp/pull/29), [llama.cpp#31](https://github.com/TheHPXProject/llama.cpp/pull/31)), and the store keeps them that way ([AccretiX#75](https://github.com/TheHPXProject/AccretiX/pull/75), all merged), so that the card's node doesn't convert them. For a model with the other format the store converts them. A model tells the store which format its engine has ([AccretiX#77](https://github.com/TheHPXProject/AccretiX/pull/77), open); restored between models of both kinds in all four combinations with emulated Tensix cores, not on the card yet.
   - Missing:
     - the time of a single restore against a single prefill. The runs after the loss of the model's locality compare whole runs (above), and one with the store that isn't killed is missing for comparison;
     - choosing between importing an evicted conversation and prefilling it again, whichever is faster (decided 2026-12-24); now it is always imported;
@@ -274,6 +277,7 @@ Agreed already: the server runs outside AccretiX, so it stays reachable when Acc
 - **One shared cache** (`--model-kv-unified`, its size in `--model-kv-cells`, [llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), [AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38), both merged 2026-12-26): all conversations share one cache sized to what they use instead of 4096 tokens each; when it is full the engine evicts the least recently used conversation that isn't decoding, and with `--model-kv-store` the model imports it from the KV store at its next turn. With 8192 cells `heat.txt` keeps 30 of 30 (199.50 s against 176.67 s at the default size, single runs on different nodes; [docs/model-sessions.md](docs/model-sessions.md)).
 - **The device picks the tokens** ([llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), merged 2026-12-28): with `sample_on_device`, a device that computes the logits also picks the tokens of greedy requests, so that the logits aren't copied to the host. AccretiX's option for it is `--model-sample-on-device` ([AccretiX#68](https://github.com/TheHPXProject/AccretiX/pull/68), merged).
 - **Guessed tokens** ([llama.cpp#23](https://github.com/TheHPXProject/llama.cpp/pull/23), merged 2026-12-28): the engine guesses the next tokens by looking them up in the conversation and in finished replies, and checks several in one step (`max_guessed_tokens`, off by default). AccretiX's 66 questions about the rod, the plate and both are all right with it, in about a third of the steps (rod 300 instead of 895). On the CPU that saves almost no time, as larger steps take longer there; it is meant for the card (5.6). AccretiX has no option for it yet.
+- **Weights from locality 0** ([AccretiX#76](https://github.com/TheHPXProject/AccretiX/pull/76), open): locality 0 reads the model's file and sends the weights to the model, also to one that replaces a lost one (`--model-send-weights`). For a model on the Tensix cores they are converted once, on the host ([llama.cpp#32](https://github.com/TheHPXProject/llama.cpp/pull/32), [llama.cpp#33](https://github.com/TheHPXProject/llama.cpp/pull/33), [llama.cpp#34](https://github.com/TheHPXProject/llama.cpp/pull/34), merged; `--model-converted-weights`), so the card's node needs neither the file nor the conversion. In the simulator the tiles on the card are the same byte for byte as those the engine converts itself. Not measured on the card yet.
 - On the X280 cores of one node (Qwen3-4B Q4\_K\_M): 0.48 tokens/s generating, 1.04 reading the prompt, limited by memory (about 1.2 GB/s per node). Too slow for the demonstrator, so the matrix products go to the Tensix cores (5.6).
 
 **Missing**
@@ -350,7 +354,7 @@ On the card, one run each, every conversation with the same tokens as alone, all
 - **Against a CPU:** the same program, on 16 threads of a cluster node (AMD EPYC 7352), takes 89.8, 65.7 and 62.1 s with 1, 4 and 8 conversations. In the steps that only generate replies it makes 17, 46 and 60 tokens/s, on the card 23, 57 and 80.
 - **The tokens aren't always the CPU's:** with one conversation, 12 of AccretiX's 24 replies differ. The first difference is always a space before a number in a tool call, and no answer changes.
 - **Prompts are the limit now:** with 8 conversations they take three quarters of AccretiX's time. A pass takes at most 32 tokens, from however many conversations, so they gain nothing from being read together (P2 below).
-- **Loading** takes about 5 minutes until the first question.
+- **Loading** takes about 5 minutes until the first question. Weights that locality 0 sends already converted (5.5) are meant to shorten that; not measured yet.
 
 - **Why all tokens:** otherwise the node reads all logits of each conversation after the first, about 27 ms each. With 8 conversations that would be about 190 ms for each step (estimated). Guessed tokens (P3 below) need it as well.
 - **Memory:** a section has room for 4096 tokens and takes 576 MiB, so about 20 fit beside the weights (computed; 16 tried). AccretiX reserves one for each agent by default (`--model-kept`), so this limits the agents, too. A cache shared by all conversations (`--model-kv-unified`) has its attention on the node's CPU.
@@ -359,6 +363,14 @@ On the card, one run each, every conversation with the same tokens as alone, all
   - Restoring the 1037 tokens takes 21.3 s, computing them again 4.4 s. Without a needless read ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), merged), and with the card's tiles kept as they are ([llama.cpp#29](https://github.com/TheHPXProject/llama.cpp/pull/29) to [#31](https://github.com/TheHPXProject/llama.cpp/pull/31), [AccretiX#75](https://github.com/TheHPXProject/AccretiX/pull/75), merged; [AccretiX#77](https://github.com/TheHPXProject/AccretiX/pull/77), open), about 2.8 s are expected (calculated). Not run on the card yet.
   - So a lost conversation is computed again for now. What is left is the reading: about 14 of the 16 ms for each token that is saved.
   - **Next: wider reads of the card's memory** in [`chip_memory`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/main/libs/core/async_tensix/src/chip_memory.cpp) of hpx-blackhole-modules, with vector loads instead of single 32-bit words. Between host and card they were about 30 times as fast as 8-byte loads; for the card's own memory nobody has measured it. First a small test on the card that only reads (prepared 2026-12-29), then `chip_memory`, then saving and restoring measured again.
+
+**A model that takes over the card from a lost one** (in work, 2026-12-29)
+
+A new model can go on with the weights and the queue of commands that a lost one left on the card, instead of loading everything again. Then the card may never be closed in between, and never be used by two models:
+
+- A process of its own on the card's host (`hold_card`) keeps the card open, while the models come and go. It is written and passes its tests in the simulator; it goes into our fork of tt-metal.
+- Locality 0 starts it, asks it before each model is started, and tells it when a model's process has ended. AccretiX's side is next.
+- It needs the certain end of a lost locality (5.2). Without that the card is opened anew.
 
 **Planned: faster tokens and prompts** (2026-12-28, [AccretiX#65](https://github.com/TheHPXProject/AccretiX/issues/65))
 
@@ -489,7 +501,6 @@ As of 2026-12-29. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was cl
 
 | PR | what | milestone |
 | --- | --- | --- |
-| [#9096](https://github.com/TheHPXProject/hpx/pull/9096) | supervision's tests: don't miss the peer in the only discovery pass | 2.1.0 |
 | [#8830](https://github.com/TheHPXProject/hpx/pull/8830), [#8791](https://github.com/TheHPXProject/hpx/pull/8791), [#8789](https://github.com/TheHPXProject/hpx/pull/8789) | supervision: the seeded started event, observers before a peer restart, peer state until its last registry leaves | 2.2.0 |
 | [#8765](https://github.com/TheHPXProject/hpx/pull/8765), [#8764](https://github.com/TheHPXProject/hpx/pull/8764) | abandon only calls before a peer fence; bounded termination probes | 2.2.0 |
 | [#8769](https://github.com/TheHPXProject/hpx/pull/8769), [#8771](https://github.com/TheHPXProject/hpx/pull/8771) | TCP: asynchronous connects, bounded flush at shutdown, also with a frozen peer | 2.2.0 |
@@ -631,6 +642,7 @@ The HPX pull requests that AccretiX or its stages needed or found, merged into H
 | [#8974](https://github.com/TheHPXProject/hpx/pull/8974) | Release idle thread stacks by default | 2026-12-26 |
 | [#9041](https://github.com/TheHPXProject/hpx/pull/9041) | Fix numbers and booleans in JSON options files | 2026-12-27 |
 | [#9090](https://github.com/TheHPXProject/hpx/pull/9090) | Refuse unknown command line options again | 2026-12-28 |
+| [#9096](https://github.com/TheHPXProject/hpx/pull/9096) | supervision's tests: don't miss the peer in the only discovery pass | 2026-12-29 |
 
 ## 7. Getting started
 
