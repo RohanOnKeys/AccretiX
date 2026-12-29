@@ -40,6 +40,12 @@ The target is one HPX program over the x86 host and the card's four RISC-V nodes
 
 ![Host and card work as one machine for AI agents](docs/accretix-architecture.svg)
 
+The same system as software: the parts, what they do for each other, and where each one can run.
+
+![Agents, tools and model run on host or card; saved work stays on the host](docs/accretix-software.svg)
+
+What the figure doesn't show: on the card, the model has run only in one program with the agents, on one node; giving it a locality of its own there is still to do. The table below has the state of each part.
+
 The card-to-card link and more cards are planned, not built. The MCP server is built as a first version, without starting AccretiX again (5.4). The model sends its KV cache to the KV store behind `--model-kv-store` (5.3), and the model of a hub that replaces a lost one imports the conversations from it. With `--model-kv-unified` all conversations share one cache, and with `--model-kv-store` those the engine evicts for room go to the store and come back from it at their next turn. Host and card can talk over PCIe through the blackhole parcelport since [hpx-blackhole-modules#40](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/40) (2026-12-25), and a real application (HPX's `1d_stencil_8`) runs over it on the host and all four nodes, twice as fast as over TCP; but AccretiX's runs still use TCP, through the card's virtual network, between host and nodes and among the nodes. The blackhole parcelport (5.10) takes localities that come and go ([hpx#8996](https://github.com/TheHPXProject/hpx/pull/8996) and [hpx-blackhole-modules#42](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/42), both merged 2026-12-27), tested with files in the place of the card's memory; on the card that hasn't run yet.
 
 | part | what it does | where it runs | state |

@@ -1,0 +1,105 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Copyright (c) 2026 TheHPXProject
+
+     SPDX-License-Identifier: BSL-1.0
+     Distributed under the Boost Software License, Version 1.0. (See accompanying
+     file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt) -->
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 760 704' role='img' aria-label='Agents, tools and model run on host or card; saved work stays on the host' font-family='Helvetica, Arial, sans-serif' font-size='13'>
+<rect width='760' height='704' fill='#ffffff'/>
+<defs><marker id='a' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='6' markerHeight='6' orient='auto'><path d='M0 0L10 5L0 10z' fill='#8a8f98'/></marker>
+<marker id='b' viewBox='0 0 10 10' refX='1' refY='5' markerWidth='6' markerHeight='6' orient='auto'><path d='M10 0L0 5L10 10z' fill='#8a8f98'/></marker></defs>
+<text x='24' y='34' font-size='15' font-weight='600' fill='#1f2328'>Agents, tools and model run on host or card; saved work stays on the host</text>
+<rect x='24' y='56' width='208' height='72' rx='8' fill='none' stroke='#1f2328' stroke-width='1.5'/>
+<text x='40' y='80' font-weight='600' fill='#1f2328'>MCP server</text>
+<text x='40' y='96' font-size='11.5' fill='#57606a'>starts AccretiX and passes</text>
+<text x='40' y='112' font-size='11.5' fill='#57606a'>the questions on</text>
+<rect x='186' y='66' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='204' y='78.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='284' y='56' width='452' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='300' y='80' font-weight='600' fill='#1f2328'>Applications</text>
+<text x='300' y='96' font-size='11.5' fill='#57606a'>AI assistants, development environments, company workflows:</text>
+<text x='300' y='112' font-size='11.5' fill='#57606a'>they ask in plain language</text>
+<path d='M284 98H232' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#b)' marker-end='url(#a)'/>
+<text x='258' y='88' font-size='11.5' fill='#57606a' text-anchor='middle'>MCP</text>
+<path d='M136 128V160' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#b)' marker-end='url(#a)'/>
+<text x='146' y='148' font-size='11.5' fill='#57606a'>questions and answers</text>
+<rect x='24' y='160' width='712' height='304' rx='8' fill='none' stroke='#1f2328' stroke-width='1.5'/>
+<text x='40' y='184' font-weight='600' fill='#1f2328'>AccretiX</text>
+<rect x='40' y='200' width='192' height='112' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='56' y='224' font-weight='600' fill='#1f2328'>Hub</text>
+<text x='56' y='240' font-size='11.5' fill='#57606a'>takes the questions,</text>
+<text x='56' y='256' font-size='11.5' fill='#57606a'>creates an agent for each,</text>
+<text x='56' y='272' font-size='11.5' fill='#57606a'>brings lost ones back</text>
+<rect x='56' y='282' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='74' y='294.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='284' y='200' width='192' height='112' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='300' y='224' font-weight='600' fill='#1f2328'>Agents</text>
+<text x='300' y='240' font-size='11.5' fill='#57606a'>router and coordinator,</text>
+<text x='300' y='256' font-size='11.5' fill='#57606a'>an expert for each kind</text>
+<text x='300' y='272' font-size='11.5' fill='#57606a'>of simulation</text>
+<rect x='300' y='282' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='318' y='294.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='342' y='282' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='360' y='294.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+<rect x='528' y='200' width='192' height='112' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='544' y='224' font-weight='600' fill='#1f2328'>Language model</text>
+<text x='544' y='240' font-size='11.5' fill='#57606a'>one for all agents, many</text>
+<text x='544' y='256' font-size='11.5' fill='#57606a'>conversations at once,</text>
+<text x='544' y='272' font-size='11.5' fill='#57606a'>llama.cpp on HPX</text>
+<rect x='544' y='282' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='562' y='294.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='586' y='282' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='604' y='294.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+<path d='M232 256H284' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-end='url(#a)'/>
+<path d='M476 256H528' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#b)' marker-end='url(#a)'/>
+<path d='M136 312V352' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#b)' marker-end='url(#a)'/>
+<path d='M380 312V352' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-end='url(#a)'/>
+<path d='M624 312V352' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#b)' marker-end='url(#a)'/>
+<text x='258' y='246' font-size='11.5' fill='#57606a' text-anchor='middle'>creates</text>
+<text x='502' y='246' font-size='11.5' fill='#57606a' text-anchor='middle'>ask</text>
+<text x='146' y='336' font-size='11.5' fill='#57606a'>saves</text>
+<text x='390' y='336' font-size='11.5' fill='#57606a'>call</text>
+<text x='634' y='336' font-size='11.5' fill='#57606a'>saves</text>
+<rect x='40' y='352' width='192' height='96' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='56' y='376' font-weight='600' fill='#1f2328'>Saved conversations</text>
+<text x='56' y='392' font-size='11.5' fill='#57606a'>every step of every agent,</text>
+<text x='56' y='408' font-size='11.5' fill='#57606a'>to go on after a failure</text>
+<rect x='56' y='418' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='74' y='430.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='284' y='352' width='192' height='96' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='300' y='376' font-weight='600' fill='#1f2328'>Tools</text>
+<text x='300' y='392' font-size='11.5' fill='#57606a'>run a simulation, read its</text>
+<text x='300' y='408' font-size='11.5' fill='#57606a'>results, next to the agent</text>
+<rect x='300' y='418' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='318' y='430.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='342' y='418' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='360' y='430.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+<rect x='528' y='352' width='192' height='96' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='544' y='376' font-weight='600' fill='#1f2328'>Saved sessions</text>
+<text x='544' y='392' font-size='11.5' fill='#57606a'>what the model has read,</text>
+<text x='544' y='408' font-size='11.5' fill='#57606a'>so it need not start over</text>
+<rect x='544' y='418' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='562' y='430.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='24' y='480' width='712' height='128' rx='8' fill='#eef1f5' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='40' y='504' font-weight='600' fill='#1f2328'>HPX runtime, the layer under every part</text>
+<rect x='642' y='491' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='660' y='503.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='684' y='491' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='702' y='503.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+<rect x='40' y='520' width='158' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='52' y='544' font-weight='600' fill='#1f2328'>Small tasks</text>
+<text x='52' y='560' font-size='11.5' fill='#57606a'>a waiting agent</text>
+<text x='52' y='576' font-size='11.5' fill='#57606a'>holds no core</text>
+<rect x='214' y='520' width='158' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='226' y='544' font-weight='600' fill='#1f2328'>Fixed addresses</text>
+<text x='226' y='560' font-size='11.5' fill='#57606a'>a part that moves</text>
+<text x='226' y='576' font-size='11.5' fill='#57606a'>keeps its address</text>
+<rect x='388' y='520' width='158' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='400' y='544' font-weight='600' fill='#1f2328'>Supervision</text>
+<text x='400' y='560' font-size='11.5' fill='#57606a'>notices a lost node,</text>
+<text x='400' y='576' font-size='11.5' fill='#57606a'>starts new ones</text>
+<rect x='562' y='520' width='158' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='574' y='544' font-weight='600' fill='#1f2328'>Messages</text>
+<text x='574' y='560' font-size='11.5' fill='#57606a'>the same calls within</text>
+<text x='574' y='576' font-size='11.5' fill='#57606a'>and between nodes</text>
+<rect x='24' y='624' width='226' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='40' y='648' font-weight='600' fill='#1f2328'>x86 cores</text>
+<text x='40' y='664' font-size='11.5' fill='#57606a'>any part can run here</text>
+<rect x='204' y='634' width='36' height='18' rx='9' fill='#eef1f5' stroke='#8a8f98' stroke-width='1'/><text x='222' y='646.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>host</text>
+<rect x='267' y='624' width='226' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='283' y='648' font-weight='600' fill='#1f2328'>RISC-V cores</text>
+<text x='283' y='664' font-size='11.5' fill='#57606a'>agents, tools and the model</text>
+<rect x='447' y='634' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='465' y='646.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+<rect x='510' y='624' width='226' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='526' y='648' font-weight='600' fill='#1f2328'>Tensix cores</text>
+<text x='526' y='664' font-size='11.5' fill='#57606a'>arithmetic of tools and model</text>
+<rect x='690' y='634' width='36' height='18' rx='9' fill='#e6eefb' stroke='#2f6fdf' stroke-width='1.25'/><text x='708' y='646.5' text-anchor='middle' font-size='10.5' fill='#1f2328'>card</text>
+</svg>
