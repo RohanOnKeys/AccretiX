@@ -133,7 +133,7 @@ if(ACCRETIX_WITH_PYTHON)
   # pybind11 takes the Python that is found here
   find_package(
     Python 3.14.1 REQUIRED COMPONENTS Interpreter Development.Module
-                                    Development.Embed
+                                      Development.Embed
   )
 
   include(FetchContent)

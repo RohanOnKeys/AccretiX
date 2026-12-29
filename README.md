@@ -355,6 +355,7 @@ def cooling_time(length: float, material: str) -> float:
 - **The agent** has the name of the file. The model chooses it by the docstring of the file, or by those of its tools if the file has none, and by the example questions.
 - **Its tools** are the functions with `@tool`. The model reads their docstrings and the types of their parameters, which are `float`, `int` or `str`. The result is a `float` or an `int`.
 - **An exception** doesn't end the agent: the model reads its type and its text, and can call the tool again.
+- **A tool can run twice** for the same call, if its agent is lost before the result is saved. So a tool has to give the same result again, and must not change anything that a second run would spoil.
 - **The files** have to be at the same path for all localities, and their Python runs inside AccretiX, with all of its rights: use only files that you trust.
 
 ### On Tensix cores
