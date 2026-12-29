@@ -198,6 +198,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 - **Still to try with plugins:** a kind of agent with a component of its own (`ACCRETIX_REGISTER_AGENT_COMPONENT` exists, no kind uses it yet).
 - **Time limits for tools:** a tool that hangs is noticed only after `--step-timeout` (600 s). A limit for each tool is missing.
 - **More for the tools written in Python** (above):
+  - **tools with data of their own** (planned after the first run with the model on the card): a file can have a class with `@agent`, whose methods are the tools, and each agent gets an object of it. After each call, the object is pickled and saved in the agent's conversation with the result, so it goes along when the agent moves, is parked, or continues after a loss, always at the state that belongs to the last saved step. The object should be small, and an object that can't be pickled is an error that the model reads. Unpickling can run code, so AccretiX only does it with data from its own localities and stores. Functions with `@tool` stay as they are, for tools without data;
   - parameters with default values, and results that are texts or structures (step 21e in 5.4 needs them as well);
   - the nodes of the card, after the model runs there as part of AccretiX;
   - sending the file to the other localities: today each one reads it under the same path;
