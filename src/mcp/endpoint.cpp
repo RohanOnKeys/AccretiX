@@ -47,6 +47,11 @@ namespace agents::mcp {
                 return ::mcp::make_tool_error_result(
                     "no kind of agent was found for this question");
             }
+            if (!o.failure.empty())
+            {
+                return ::mcp::make_tool_error_result(hpx::util::format(
+                    "the {} agent has no answer: {}", c.kind.name, o.failure));
+            }
             if (!c.is_done())
             {
                 return ::mcp::make_tool_error_result(

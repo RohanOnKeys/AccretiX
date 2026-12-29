@@ -118,6 +118,11 @@ namespace agents {
         // why the agents were lost, one for each time. Without this, the hub
         // would hide all errors by continuing with a new agent.
         std::vector<std::string> reasons;
+
+        // Why the question was given up: its last step failed again and again
+        // although no locality was lost. Empty otherwise, also if the agent has
+        // no answer after max_steps.
+        std::string failure;
     };
 
     // Identifies a question that a coordinator asks, so that it is asked only

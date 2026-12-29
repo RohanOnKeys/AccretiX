@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -222,7 +223,20 @@ namespace agents {
             return s;
         }
 
-        t->run(c, s, available);
+        try
+        {
+            t->run(c, s, available);
+        }
+        catch (std::exception const& e)
+        {
+            // asking another agent has failed, not the tool
+            if (d.coordinates)
+                throw;
+
+            // the tool may have set a result before
+            s.result = 0;
+            s.error = hpx::util::format("the tool has failed: {}", e.what());
+        }
         return s;
     }
 }    // namespace agents

@@ -667,7 +667,8 @@ namespace {
             }
             else
             {
-                std::printf("%s\n    no answer\n", c.question.c_str());
+                std::printf("%s\n    no answer%s%s\n", c.question.c_str(),
+                    o.failure.empty() ? "" : ": ", o.failure.c_str());
             }
             if (print_each_step)
                 print_steps(c);

@@ -471,7 +471,7 @@ namespace agents {
             // Locality 0 leaves it again once the locality is gone (see leave()
             // and finish()): each join holds a reference to the locality's
             // entry in locality 0's registry, which only a leave releases.
-            hpx::supervision::joined_peer joined;
+            hpx::supervision::joined_peer joined = {};
 
             // false for a locality that alive() leaves out, like the hub's own
             bool for_agents = true;

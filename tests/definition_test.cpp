@@ -153,6 +153,52 @@ namespace {
         HPX_TEST(!error({"read_value", {0, 1, 2}}).empty());
     }
 
+    // A tool that fails gives an error that the model can read, and no result.
+    // An error on the way to another agent isn't the tool's: the hub sees it.
+    void test_failing_tools()
+    {
+        agents::definition d = {"test", 1, "", "",
+            {{"fail", "", {{"how", "integer", ""}}, "value", -1,
+                [](agents::conversation const& c, agents::step& s,
+                    agents::services&) {
+                    s.result = 42;
+                    if (s.call.arguments[0] == 1)
+                        throw std::runtime_error("out of order");
+                    if (s.call.arguments[0] == 2)
+                    {
+                        HPX_THROW_EXCEPTION(
+                            hpx::error::network_error, "fail", "nobody there");
+                    }
+                    // only the first time
+                    if (s.call.arguments[0] == 3 && c.steps.empty())
+                        throw std::runtime_error("not yet");
+                }}}};
+        agents::conversation c{d.kind(), "", {}};
+        agents::services available;
+        auto const run = [&](double const how) {
+            return agents::run_tool(d, c, {"fail", {how}}, available);
+        };
+        auto const failed = [](agents::step const& s, char const* const why) {
+            return s.result == 0 &&
+                s.error.starts_with("the tool has failed") &&
+                s.error.find(why) != std::string::npos;
+        };
+
+        HPX_TEST(failed(run(1), "out of order"));
+        HPX_TEST(failed(run(2), "nobody there"));
+
+        // the model asks for the same call again
+        c.steps.push_back(run(3));
+        HPX_TEST(failed(c.steps.back(), "not yet"));
+        agents::step const again = run(3);
+        HPX_TEST(again.error.empty());
+        HPX_TEST_EQ(again.result, 42.0);
+
+        d.coordinates = true;
+        HPX_TEST_THROW(run(1), std::runtime_error);
+        HPX_TEST_THROW(run(2), hpx::exception);
+    }
+
     // A tool can take texts next to numbers, each in the order of its parameters
     void test_texts()
     {
@@ -246,6 +292,7 @@ int main()
     test_versions();
     test_serialization();
     test_wrong_calls();
+    test_failing_tools();
     test_texts();
     test_routing();
     return hpx::util::report_errors();
