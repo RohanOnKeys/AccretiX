@@ -154,6 +154,14 @@ if(ACCRETIX_WITH_LLAMA)
     ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
   )
 
+  # The weights of a model from another locality (model/weights_source.hpp,
+  # model/load_weights.hpp), with small files
+  add_unit_test(
+    weights_source weights_source MOVED
+    LIBRARIES accretix_agents llama-hpx-engine HPX::wrap_main
+    ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+  )
+
   # The calls of tools that models write without the tags of their chat template
   # (model/reply_parsing.hpp)
   add_unit_test(
@@ -449,6 +457,24 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     )
   endfunction()
 
+  # A model whose weights come from the source, against one loaded from the file
+  add_test(NAME model.weights_source
+           COMMAND weights_source_test "${ACCRETIX_TEST_MODEL}"
+                   --hpx:threads=${ACCRETIX_TEST_THREADS}
+  )
+  set_tests_properties(model.weights_source PROPERTIES TIMEOUT 300)
+
+  # A file that isn't there: the program says so and ends
+  add_model_test(
+    weights_missing --model-send-weights --model-converted-weights=missing
+    --start-localities=1 --model-threads=1
+  )
+  set_tests_properties(
+    demo.model.weights_missing
+    PROPERTIES TIMEOUT 60 PASS_REGULAR_EXPRESSION "can't open missing"
+               FAIL_REGULAR_EXPRESSION "terminate called"
+  )
+
   # The KV store on locality 0, and the hub and the model next to it. This needs
   # as many worker threads as the model has compute threads.
   add_model_test(
@@ -507,6 +533,19 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   add_model_test(
     model_locality_killed --locality-threads=${ACCRETIX_TEST_THREADS}
     --detect-ms=2000 --model-threads=1 --kill-after=model:1
+  )
+
+  # The same with the weights from locality 0. Both models have to say so.
+  add_model_test(
+    weights_sent --locality-threads=${ACCRETIX_TEST_THREADS} --detect-ms=2000
+    --model-threads=1 --kill-after=model:1 --model-send-weights
+  )
+  set_tests_properties(
+    demo.model.weights_sent
+    PROPERTIES PASS_REGULAR_EXPRESSION
+               "bytes of weights sent.*bytes of weights sent.*models created: 2"
+               FAIL_REGULAR_EXPRESSION
+               ", 0 parts added;names of agents left;questions weren't answered"
   )
 
   # The hub's locality killed instead. It never returns its reference to the

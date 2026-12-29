@@ -27,6 +27,7 @@
 
 #if defined(ACCRETIX_HAVE_LLAMA)
 #include "model/kv_store_stats.hpp"
+#include "model/weights_source.hpp"
 #endif
 
 #if defined(ACCRETIX_HAVE_MCP)
@@ -369,6 +370,11 @@ namespace {
                     kills.state == 0},
             need{"--model-kv-store needs --model-file",
                 on("model-kv-store"), model_file},
+            need{"--model-send-weights needs --model-file",
+                on("model-send-weights"), model_file},
+            need{"--model-converted-weights needs --model-send-weights",
+                !vm["model-converted-weights"].as<std::string>().empty(),
+                on("model-send-weights")},
             need{"--kill-after=hub needs --hub-locality",
                 kills.hub != 0, hub_is_apart},
             need{"--kill-after=model needs --model-locality",
@@ -513,10 +519,11 @@ namespace {
     // Creates the model on a locality, with its id managed on locality 0
     // (see server::model): a language model if a model file is given,
     // otherwise the scripted replacement. kv_store: see docs/kv-store.md,
-    // invalid without one.
+    // weights: where the model gets its weights from, instead of its file;
+    // both invalid without one.
     agents::model_maker model_maker_from(
         hpx::program_options::variables_map const& vm,
-        hpx::id_type const& kv_store)
+        hpx::id_type const& kv_store, hpx::id_type const& weights)
     {
         std::string const file = model_path(vm, "model-file");
         std::size_t const places = vm["places"].as<std::size_t>();
@@ -530,6 +537,7 @@ namespace {
             };
         }
         return [options = agents::language_model_options{.path = file,
+                    .weights = weights,
                     .prefix_stats = model_path(vm, "model-prefix-stats"),
                     .kv_store = kv_store,
                     .places = places,
@@ -550,11 +558,12 @@ namespace {
     // locality is lost. The maker uses both arguments.
     agents::model_maker model_maker_from(
         hpx::program_options::variables_map const& vm,
-        agents::state_locality& state)
+        agents::state_locality& state, hpx::id_type const& weights)
     {
-        return [&vm, &state](hpx::id_type const& where) {
+        return [&vm, &state, weights](hpx::id_type const& where) {
             agents::state_locality::in_use const stores = state.get();
-            agents::model m = model_maker_from(vm, stores.kv_store)(where);
+            agents::model m =
+                model_maker_from(vm, stores.kv_store, weights)(where);
             state.serve(m, stores.generation);
             return m;
         };
@@ -837,6 +846,27 @@ int hpx_main(hpx::program_options::variables_map& vm)
         return stop(
             hpx::util::format("there are no agents of the kind '{}'", kind));
 
+    // Locality 0 reads the model's files, once for all models of this run, so
+    // that a model that replaces a lost one gets its weights like the first.
+    // Before any locality is started, as it fails if a file isn't right.
+    hpx::id_type weights;
+#if defined(ACCRETIX_HAVE_LLAMA)
+    if (vm["model-send-weights"].as<bool>())
+    {
+        try
+        {
+            weights = agents::create_weights_source(hpx::find_here(),
+                vm["model-file"].as<std::string>(),
+                vm["model-converted-weights"].as<std::string>())
+                          .get_id();
+        }
+        catch (std::exception const& e)
+        {
+            return stop(e.what());
+        }
+    }
+#endif
+
     warn_if_too_many_threads(vm);
 
     agents::hub_options options = hub_options_from(vm);
@@ -876,9 +906,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         kv_store_id = make_kv_store(hpx::find_here());
     }
+
     agents::model_maker const make_model = state && make_kv_store ?
-        model_maker_from(vm, *state) :
-        model_maker_from(vm, kv_store_id);
+        model_maker_from(vm, *state, weights) :
+        model_maker_from(vm, kv_store_id, weights);
 
     std::vector<std::string> questions;
     questions.reserve(tasks.size());
@@ -1159,6 +1190,15 @@ namespace {
             ("model-file", value<std::string>()->default_value(""),
              "a language model (GGUF) instead of the scripted one, needs a "
              "build with ACCRETIX_WITH_LLAMA")
+            ("model-send-weights", flag(false),
+             "whether locality 0 reads the model file and sends the weights to "
+             "the language model, so that the model's locality needs no file; "
+             "the path is the one that locality 0 sees")
+            ("model-converted-weights",
+             value<std::string>()->default_value(""),
+             "with --model-send-weights: the file that llama.cpp's "
+             "llama-tensix-weights has made from the model file. A model on "
+             "Tensix cores gets these weights and converts none itself")
             ("model-threads", value<int>()->default_value(8),
              "the number of compute threads of the language model, which are "
              "HPX threads: the model's locality gets at least as many worker "
