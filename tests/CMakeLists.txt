@@ -103,6 +103,33 @@ add_unit_test(
   ARGUMENTS --hpx:threads=1
 )
 
+# The agents whose tools are written in Python: their tools, and files that
+# can't be used, with the errors that their users get
+if(ACCRETIX_WITH_PYTHON)
+  set(python_files "${CMAKE_CURRENT_SOURCE_DIR}/python")
+  add_unit_test(
+    python_agents python_agents
+    LIBRARIES accretix_agents
+    ARGUMENTS
+      --hpx:threads=${ACCRETIX_TEST_THREADS}
+      --hpx:ini=accretix.python_tools!=${python_files}/basic_tool.py,${python_files}/checks.py
+  )
+  foreach(
+    refused
+    "no_tools:no function with @tool" "bad_type:the parameter a"
+    "no_result:has to return" "broken:SyntaxError" "missing:FileNotFoundError"
+  )
+    string(REGEX MATCH "^([a-z_]+):(.*)$" _ "${refused}")
+    add_test(
+      NAME python_agents_${CMAKE_MATCH_1}
+      COMMAND
+        python_agents_test --hpx:threads=1
+        --hpx:ini=accretix.python_tools!=${python_files}/${CMAKE_MATCH_1}.py
+        "--refused=${CMAKE_MATCH_2}"
+    )
+  endforeach()
+endif()
+
 # The script of the rod with the wordings of the questions it accepts
 add_unit_test(rod_script rod_script LIBRARIES accretix_agents)
 
@@ -438,6 +465,16 @@ add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
 add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
+if(ACCRETIX_WITH_PYTHON)
+  # the name of the file is in the error, also on the command line
+  add_refused_test(
+    python_tools --python-tools=missing.py "the tools in missing.py can't be"
+  )
+else()
+  add_refused_test(
+    python_tools --python-tools=missing.py "needs a build with .*PYTHON"
+  )
+endif()
 
 # Tests with a real language model, a small one (ACCRETIX_TEST_MODEL, the CI
 # takes Qwen3-0.6B). Such a model often answers wrongly, so they check what
@@ -466,8 +503,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       --agents=1
       --max-steps=6
       --require-right=0
-      ${ARGN}
-      QUESTIONS three.txt
+      QUESTIONS three.txt ${ARGN}
     )
     set_tests_properties(
       demo.model.${name}
@@ -482,6 +518,20 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
                    --hpx:threads=${ACCRETIX_TEST_THREADS}
   )
   set_tests_properties(model.weights_source PROPERTIES TIMEOUT 300)
+
+  # Agents whose tools are written in Python, on two localities
+  if(ACCRETIX_WITH_PYTHON)
+    add_model_test(
+      python_tools
+      --python-tools=${PROJECT_SOURCE_DIR}/examples/cooling.py
+      --start-localities=1
+      --model-threads=1
+      KIND
+      cooling
+      QUESTIONS
+      ${PROJECT_SOURCE_DIR}/examples/cooling.txt
+    )
+  endif()
 
   # A file that isn't there: the program says so and ends
   add_model_test(

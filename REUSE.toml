@@ -26,3 +26,9 @@ path = "questions/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 TheHPXProject"
 SPDX-License-Identifier = "BSL-1.0"
+
+[[annotations]]
+path = "examples/*.txt"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 TheHPXProject"
+SPDX-License-Identifier = "BSL-1.0"

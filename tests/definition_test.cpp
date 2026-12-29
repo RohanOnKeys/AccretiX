@@ -47,7 +47,7 @@ namespace {
             for (agents::tool const& t : d->tools)
             {
                 HPX_TEST(tools.insert(t.name).second);
-                HPX_TEST(t.run != nullptr);
+                HPX_TEST(!t.run.empty());
             }
         }
     }
@@ -70,8 +70,8 @@ namespace {
                  &agents::plate_definition(), &agents::rod_definition()})
         {
             HPX_TEST(agents::find_definition(d->name) == d);
-            HPX_TEST(
-                &agents::get_agent_factory(d->kind()).get_definition() == d);
+            HPX_TEST(agents::get_agent_factory(d->kind()).get_definitions() ==
+                std::vector<agents::definition const*>{d});
         }
 
         // the router has a definition, but no agents are created for it
