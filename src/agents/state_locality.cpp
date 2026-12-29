@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -258,8 +259,12 @@ namespace agents {
             }
         }
 
+        // unlisted_since: set while there may be files that the checkpoint
+        // doesn't list, see remove_unlisted_parts. It stays set if deleting
+        // them fails: the next call tries again.
         void save_kv_parts(state_locality::shared& s,
-            store_checkpoints& checkpoints, std::string const& parts_directory)
+            store_checkpoints& checkpoints, std::string const& parts_directory,
+            std::optional<std::filesystem::file_time_type>& unlisted_since)
         {
             // While the state locality is lost, the KV store's id is still
             // that of the lost one
@@ -279,7 +284,12 @@ namespace agents {
 
             // The present checkpoint doesn't need them any more
             if (saved)
-                remove_unlisted_parts(parts_directory, begin);
+                unlisted_since = begin;
+            if (unlisted_since)
+            {
+                remove_unlisted_parts(parts_directory, *unlisted_since);
+                unlisted_since.reset();
+            }
         }
 #endif
 
@@ -291,6 +301,9 @@ namespace agents {
             std::filesystem::path const directory = options.directory;
             store_checkpoints conversations(directory / "conversations");
             store_checkpoints kv_store(directory / "kv-store");
+#if defined(ACCRETIX_HAVE_LLAMA)
+            std::optional<std::filesystem::file_time_type> unlisted_since;
+#endif
             bool failed = false;    // the last time
             for (bool last = false; !last;)
             {
@@ -301,7 +314,8 @@ namespace agents {
                     std::filesystem::create_directories(directory);
                     save_conversations(s, conversations);
 #if defined(ACCRETIX_HAVE_LLAMA)
-                    save_kv_parts(s, kv_store, options.kv_parts_directory());
+                    save_kv_parts(s, kv_store, options.kv_parts_directory(),
+                        unlisted_since);
 #endif
                     failed = false;
                 }
