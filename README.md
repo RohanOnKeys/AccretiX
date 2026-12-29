@@ -191,7 +191,7 @@ The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) has two jo
 - In the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, it builds the demonstrator without and with the language model and runs the tests of both, with Qwen3-0.6B (Q8_0, 610 MiB) from Hugging Face as the test model. That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed.
 - In `ghcr.io/thehpxproject/hpx-tensix`, it builds with `ACCRETIX_WITH_TENSIX=ON` and `ACCRETIX_WITH_MCP=ON` and runs all tests.
 
-[`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` and `tests/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers.
+[`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` and `tests/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers. [`cancel-workflows.yml`](.github/workflows/cancel-workflows.yml) cancels the runs of a pull request once it is merged or closed, or on the label `cancel-ci` or the comment `/cancel-ci`.
 
 ## Running
 

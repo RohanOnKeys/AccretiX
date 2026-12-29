@@ -23,6 +23,12 @@ permissions:
   contents: read
   packages: read
 
+# A new push to a pull request cancels the runs of the older commit. On main each
+# commit is tested to the end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # In the image with HPX and the HPX engine of llama.cpp that the workflow "HPX
   # engine image" of TheHPXProject/llama.cpp (branch hpx-engine) builds
