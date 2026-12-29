@@ -53,6 +53,7 @@ add_library(
   agents/definition.cpp
   agents/hub.cpp
   agents/localities.cpp
+  agents/process_end.cpp
   agents/questions.cpp
   agents/router.cpp
   agents/state_locality.cpp

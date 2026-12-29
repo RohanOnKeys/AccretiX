@@ -12,6 +12,7 @@
 
 #include "agents/futures.hpp"
 #include "agents/localities.hpp"
+#include "agents/process_end.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -63,12 +65,12 @@ namespace agents::detail {
     {
         // Leaving can hang: now and then hpx::disconnect doesn't return (seen
         // on the card, for a locality that had joined shortly before).
-        // Locality 0 can end the process if it runs on the same machine, but
-        // on another host it can only end ssh, and the program there would
-        // stay. So this locality ends itself if it hasn't left after half of
-        // the time locality 0 waits, the default leave_timeout: nothing sets
-        // another one. This needs a thread of the operating system: the HPX
-        // threads may be the ones that hang.
+        // Locality 0 ends the process then, but on another host it can do so
+        // only if that host still answers (see started_process). So this
+        // locality ends itself if it hasn't left after half of the time
+        // locality 0 waits, the default leave_timeout: nothing sets another
+        // one. This needs a thread of the operating system: the HPX threads
+        // may be the ones that hang.
         std::uint32_t const here = hpx::get_locality_id();
         std::thread([here, timeout = locality_options{}.leave_timeout / 2]() {
             std::this_thread::sleep_for(timeout);
@@ -145,6 +147,9 @@ namespace agents::detail {
 HPX_PLAIN_ACTION(agents::detail::request_leave, agents_request_leave_action)
 HPX_PLAIN_ACTION(agents::detail::crash, agents_crash_action)
 
+// and this one to learn which process it has to end
+HPX_PLAIN_ACTION(agents::detail::this_process, agents_this_process_action)
+
 // The started localities, which the hub uses from any locality
 HPX_REGISTER_COMPONENT(
     hpx::components::component<agents::server::started_localities>,
@@ -201,6 +206,64 @@ namespace agents {
             }
         };
 
+        // How long ending the process of a lost locality may take. Reaching
+        // another host takes most of it.
+        constexpr std::chrono::seconds end_timeout{10};
+
+        // The process of a started locality
+        struct started_process
+        {
+            // The process itself if it runs on this machine. For one on another
+            // host, ssh on this machine: it usually ends together with the
+            // process, but also when it loses the connection.
+            process::child child;
+
+            // What it has told about itself. An error if it was lost before.
+            hpx::shared_future<detail::process_identity> identity;
+
+            // How to reach the other host; its name is empty for a process on
+            // this machine
+            std::string host;
+            std::vector<std::string> ssh_options;
+
+            // Kills the process if it still runs, and waits until it has ended,
+            // for end_timeout at most, or for twice that if its identity isn't
+            // known
+            detail::process_end end()
+            {
+                detail::process_identity which;
+                if (identity.wait_for(end_timeout) ==
+                        hpx::future_status::ready &&
+                    !identity.has_exception())
+                    which = identity.get();
+
+                if (!host.empty())
+                {
+                    detail::process_end const result = detail::end_process(
+                        hpx::process::initializers::on_host(
+                            host, hpx::process::ssh(ssh_options)),
+                        which, end_timeout);
+
+                    // ssh may still wait for a host that doesn't answer
+                    child.terminate().wait();
+                    return result;
+                }
+
+                child.terminate().wait();
+                detail::process_end const result =
+                    detail::end_process(which, end_timeout);
+                if (result != detail::process_end::unknown)
+                    return result;
+
+                // Without its identity, only the end of the child itself tells
+                hpx::future<int> exited = child.wait_for_exit();
+                bool const has_ended =
+                    exited.wait_for(end_timeout) == hpx::future_status::ready &&
+                    !exited.has_exception();
+                return has_ended ? detail::process_end::ended : result;
+            }
+        };
+
         // Becomes ready when a started locality is gone. Set by whichever
         // comes first: supervision's observer, for a locality that was lost or
         // has ended (see start()), leave() for one that has left, and
@@ -215,6 +278,12 @@ namespace agents {
             // tries to reach it, and waits until its own timeout.
             hpx::promise<void> cleaned_promise;
             hpx::shared_future<void> cleaned = cleaned_promise.get_future();
+
+            // What is known about the end of its process: a locality that was
+            // lost may still run. Empty until somebody has looked. Guarded by
+            // end_mtx, which is held while the process is ended.
+            hpx::mutex end_mtx;
+            std::optional<detail::process_end> process_state;
 
             // Whether supervision suspects the locality: it has missed
             // heartbeats, and is about to be taken for lost
@@ -337,6 +406,52 @@ namespace agents {
 
                 cleaned_promise.set_value();
             }
+
+            // Records that the process of the locality has ended by itself
+            void set_ended()
+            {
+                std::lock_guard<hpx::mutex> l(end_mtx);
+                process_state = detail::process_end::ended;
+            }
+
+            // Ends the process of the locality, unless that has happened
+            // already: supervision may have taken it for lost while it only
+            // didn't answer. Returns whether it has ended for certain. If not,
+            // for instance as its host doesn't answer, another call tries it
+            // again.
+            bool end_process(hpx::id_type const& id, started_process process)
+            {
+                std::lock_guard<hpx::mutex> l(end_mtx);
+                if (process_state == detail::process_end::ended)
+                    return true;
+
+                detail::process_end result = detail::process_end::unknown;
+                try
+                {
+                    result = process.end();
+                }
+                catch (std::exception const& e)
+                {
+                    std::fprintf(stderr, "ending a lost locality failed: %s\n",
+                        e.what());
+                }
+
+                if (process_state != result)
+                {
+                    char const* what = "may still run";
+                    if (result == detail::process_end::ended)
+                        what = "has ended";
+                    else if (result == detail::process_end::running)
+                        what = "still runs";
+                    std::fprintf(stderr, "locality %u: its process on %s %s\n",
+                        hpx::naming::get_locality_id_from_id(id),
+                        process.host.empty() ? "this machine" :
+                                               process.host.c_str(),
+                        what);
+                    process_state = result;
+                }
+                return result == detail::process_end::ended;
+            }
         };
 
         // A locality that locality 0 has started
@@ -344,9 +459,7 @@ namespace agents {
         {
             hpx::id_type id;
 
-            // the process that runs it. With ssh, this is ssh on this
-            // machine, which ends together with the locality.
-            process::child child;
+            started_process process;
 
             // ready when the locality is gone (on_gone->future)
             std::shared_ptr<gone_state> on_gone;
@@ -368,6 +481,13 @@ namespace agents {
                 return on_gone->future.is_ready();
             }
 
+            // Whether it is gone, but hasn't left on purpose
+            bool was_lost() const
+            {
+                return is_gone() &&
+                    !on_gone->left.load(std::memory_order_acquire);
+            }
+
             // Whether it is gone, or was killed and will be gone soon. Reads
             // flags only: whoever acts on it waits for a future, which
             // synchronizes.
@@ -382,15 +502,27 @@ namespace agents {
         // takes longer than the given time. A locality that leaves can hang
         // while it ends: HPX may crash then, and its handler of the crash
         // waits for good.
-        void wait_for_end(process::child& child, std::chrono::seconds timeout)
+        void wait_for_end(
+            started_locality const& s, std::chrono::seconds const timeout)
         {
-            // the futures hold an error if the process is already gone
+            // With an exit code from this one on, ssh doesn't tell that the
+            // process on the other host has ended: 255 if it has lost the
+            // connection, 128 and more if it was killed itself
+            constexpr int not_from_process = 128;
+
+            process::child child = s.process.child;
             hpx::future<int> exited = child.wait_for_exit();
-            if (exited.wait_for(timeout) != hpx::future_status::ready)
+            if (exited.wait_for(timeout) == hpx::future_status::ready)
             {
-                child.terminate().wait();
-                exited.wait();
+                hpx::error_code ec(hpx::throwmode::lightweight);
+                int const code = exited.get(ec);
+                if (!ec && (s.process.host.empty() || code < not_from_process))
+                {
+                    s.on_gone->set_ended();
+                    return;
+                }
             }
+            s.on_gone->end_process(s.id, s.process);
         }
     }    // namespace
 
@@ -415,6 +547,10 @@ namespace agents {
         mutable hpx::mutex mtx;
         std::vector<started_locality> started;
 
+        // Those that have connected, but weren't joined in time, and whose
+        // process may still run. Nobody uses them.
+        std::vector<started_locality> unjoined;
+
         // whether finish() has run
         std::atomic<bool> finished{false};
 
@@ -425,6 +561,76 @@ namespace agents {
             auto const it = std::ranges::find_if(started,
                 [&](started_locality const& s) { return s.id == locality; });
             return it == started.end() ? nullptr : &*it;
+        }
+
+        // The localities that were lost on the given host (empty: this machine)
+        std::vector<started_locality> lost_on(std::string const& host) const
+        {
+            std::vector<started_locality> lost;
+            std::lock_guard<hpx::mutex> l(mtx);
+            for (std::vector<started_locality> const* const all :
+                {&started, &unjoined})
+            {
+                std::ranges::copy_if(*all, std::back_inserter(lost),
+                    [&](started_locality const& s) {
+                        return s.process.host == host && s.was_lost();
+                    });
+            }
+            return lost;
+        }
+
+        // Ends the processes of the localities that were lost on the given host
+        // (empty: this machine). Returns whether none of them can still run.
+        bool end_lost_on(std::string const& host)
+        {
+            // Ending them takes a while: others may have been lost meanwhile
+            std::size_t before = 0;
+            while (true)
+            {
+                std::vector<started_locality> const lost = lost_on(host);
+                if (lost.size() == before)
+                    return true;
+                before = lost.size();
+
+                auto const still_there =
+                    std::ranges::count_if(lost, [](started_locality const& s) {
+                        return !s.on_gone->end_process(s.id, s.process);
+                    });
+                if (still_there != 0)
+                    return false;
+            }
+        }
+
+        // The next host in turn, empty for this machine, once no lost locality
+        // can run there any more. Two may not work side by side on one machine,
+        // for instance two models on one card. Agents may, so they don't wait:
+        // the lost ones are being ended anyway (see start()). Skips a host that
+        // doesn't answer, and throws if there is no other one until the
+        // deadline.
+        std::string next_free_host(locality_use const use, bool const on_hosts,
+            std::chrono::steady_clock::time_point const deadline)
+        {
+            while (true)
+            {
+                std::string const host = on_hosts && !options.hosts.empty() ?
+                    options.hosts[next_host++ % options.hosts.size()] :
+                    std::string();
+                if (use == locality_use::agents)
+                    return host;
+
+                // Ending them may have taken all of the time
+                bool const is_free = end_lost_on(host);
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::network_error,
+                        "agents::started_localities::start",
+                        "a lost locality on {} hasn't ended in time",
+                        host.empty() ? "this machine" : host);
+                }
+                if (is_free)
+                    return host;
+                hpx::this_thread::sleep_for(std::chrono::seconds(1));
+            }
         }
 
         // What is known about the end of a started locality, empty for one
@@ -518,14 +724,20 @@ namespace agents {
         // The started localities, each with whether it is leaving, which
         // the mutex guards (see occupancy)
         std::vector<std::pair<started_locality, bool>> started;
+        std::vector<started_locality> unjoined;
         {
             std::lock_guard<hpx::mutex> l(d->mtx);
+            unjoined = d->unjoined;
             started.reserve(d->started.size());
             std::ranges::transform(d->started, std::back_inserter(started),
                 [](started_locality const& s) {
                     return std::pair(s, s.occupied->leaving);
                 });
         }
+
+        // Nothing else ends these
+        for (started_locality const& s : unjoined)
+            s.on_gone->end_process(s.id, s.process);
 
         // The localities that are still there end together with this one:
         // hpx::finalize on locality 0 shuts all of them down, and their
@@ -545,12 +757,14 @@ namespace agents {
         {
             if (!ends_before(s, leaving))
                 continue;
+            if (!leaving && s.was_lost())
+            {
+                s.on_gone->end_process(s.id, s.process);
+                continue;
+            }
             if (leaving)
                 s.on_gone->future.wait_for(d->options.leave_timeout);
-            else if (s.is_gone() &&
-                !s.on_gone->left.load(std::memory_order_acquire))
-                s.child.terminate().wait();
-            wait_for_end(s.child, d->options.leave_timeout);
+            wait_for_end(s, d->options.leave_timeout);
         }
 
         // A locality that left has removed itself from AGAS. One that is
@@ -597,6 +811,14 @@ namespace agents {
         auto const deadline =
             std::chrono::steady_clock::now() + options.start_timeout;
 
+        // It connects to this one, and runs hpx_main as well: there it
+        // calls run_started_locality()
+        locality_options::own_locality how{.threads = options.threads,
+            .on_hosts = use == locality_use::agents};
+        if (use == locality_use::hub)
+            how = options.hub;
+        else if (use == locality_use::model)
+            how = options.model;
         // A new locality joins the supervision of all others it finds, and
         // waits for those that are gone but still listed until its own
         // timeout. So first wait until those that are gone, or were killed
@@ -619,27 +841,15 @@ namespace agents {
                 "localities that are gone weren't cleaned up within {} s",
                 options.start_timeout.count());
         }
+        std::string const host = d->next_free_host(use, how.on_hosts, deadline);
+        std::string const where = host.empty() ? "this machine" : host;
 
-        // It connects to this one, and runs hpx_main as well: there it
-        // calls run_started_locality()
-        locality_options::own_locality how{.threads = options.threads,
-            .on_hosts = use == locality_use::agents};
-        if (use == locality_use::hub)
-            how = options.hub;
-        else if (use == locality_use::model)
-            how = options.model;
         std::vector<std::string> arguments = options.arguments;
         arguments.push_back(hpx::util::format("--hpx:threads={}", how.threads));
         arguments.emplace_back("--hpx:connect");
 
         // launch_connecting_locality waits without a limit until the
         // locality has connected, so it runs in a task of its own
-        std::string host;
-        if (how.on_hosts && !options.hosts.empty())
-        {
-            host = options.hosts[d->next_host++ % options.hosts.size()];
-        }
-        std::string const where = host.empty() ? "this machine" : host;
         // The task may outlast this call and this object: it has copies of
         // what it needs
         hpx::future<process::child> launched = hpx::async(
@@ -673,10 +883,17 @@ namespace agents {
         hpx::id_type const id = child.locality(hpx::launch::sync);
         if (!id)
         {
+            child.terminate().wait();
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "agents::started_localities::start",
                 "the new locality on {} wasn't found", where);
         }
+
+        // How to end its process, should it be lost
+        started_process const process{.child = std::move(child),
+            .identity = hpx::async<agents_this_process_action>(id),
+            .host = host,
+            .ssh_options = options.ssh_options};
 
         // Join the new locality. Its supervision may not run yet: it starts
         // in run_started_locality(), after the locality has connected.
@@ -685,12 +902,34 @@ namespace agents {
         // A locality that hasn't been joined in time isn't returned; a join
         // that completes later is left again by discover_and_join() itself.
         auto const remaining = deadline - std::chrono::steady_clock::now();
-        std::vector<hpx::supervision::discovered_peer> const discovered =
-            hpx::supervision::discover_and_join(d->registry,
+        std::vector<hpx::supervision::discovered_peer> discovered;
+        std::exception_ptr failed;
+        try
+        {
+            discovered = hpx::supervision::discover_and_join(d->registry,
                 hpx::supervision::discovery_policy::only({id}),
                 hpx::chrono::steady_duration(remaining));
+        }
+        catch (...)
+        {
+            failed = std::current_exception();
+        }
         if (discovered.empty())
         {
+            // Nobody will use or watch it. Not in the catch block, as this
+            // waits.
+            auto const unused = std::make_shared<gone_state>();
+            unused->set_gone(id);
+            bool const has_ended = unused->end_process(id, process);
+            unused->clean_up(id);
+            if (!has_ended)
+            {
+                std::lock_guard<hpx::mutex> l2(d->mtx);
+                d->unjoined.push_back(started_locality{
+                    .id = id, .process = process, .on_gone = unused});
+            }
+            if (failed)
+                std::rethrow_exception(failed);
             HPX_THROW_EXCEPTION(hpx::error::network_error,
                 "agents::started_localities::start",
                 "the new locality {} hasn't been joined within {} s", id,
@@ -746,6 +985,9 @@ namespace agents {
                     // when it ends, and new localities when they start. That
                     // takes a while, and the callback must not block.
                     hpx::post([id, gone]() { gone->clean_up(id); });
+                    hpx::post([id, gone, process]() {
+                        gone->end_process(id, process);
+                    });
                 }
                 return false;    // nothing more to watch
             },
@@ -754,11 +996,15 @@ namespace agents {
         {
             std::lock_guard<hpx::mutex> l(d->mtx);
             d->started.push_back(started_locality{.id = id,
-                .child = std::move(child),
+                .process = process,
                 .on_gone = gone,
                 .joined = joined,
                 .for_agents = use == locality_use::agents});
         }
+
+        // Until it has told its identity, its end can't be made certain. If it
+        // is lost before, whoever uses it learns that as at any other time.
+        hpx::when_any(process.identity, gone->future).wait_until(deadline);
         return joined;
     }
 
@@ -866,10 +1112,10 @@ namespace agents {
             hpx::async<agents_request_leave_action>(s.id).get(ec);
             if (s.on_gone->future.wait_for(timeout) !=
                 hpx::future_status::ready)
-                s.child.terminate().wait();
+                s.on_gone->end_process(s.id, s.process);
 
             // Its process ends once it has disconnected
-            wait_for_end(s.child, timeout);
+            wait_for_end(s, timeout);
 
             // In case it couldn't disconnect: remove what is left of it.
             // This does nothing if supervision lost it meanwhile, and has
