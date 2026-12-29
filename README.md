@@ -8,14 +8,14 @@
 
 Agents answer questions about a heated rod and a heated plate. Each agent asks a language model what to do next, calls a tool, looks at the result, and goes on until it can answer. HPX runs the agents as components that can migrate, on localities that can come and go, on the host and on the RISC-V cores of a Tenstorrent Blackhole card.
 
-The task is small, but complete: running a tool, judging its result and trying again is what agents do, and steering simulations is close to what HPX is used for. It needs no internet and no other service; only the weights of the model are downloaded once. The right answers can be calculated directly, so a run with a failed locality has to give the same answers as one without. The model runs in [llama.cpp with an HPX engine](https://github.com/TheHPXProject/llama.cpp), which lets many agents share one model, and a scripted replacement for the model tests the rest without it, with the same result each time.
+The task is small, but complete: running a tool, judging its result and trying again is what agents do, and steering simulations is close to what HPX is used for. It needs no internet and no other service; only the weights of the model are downloaded once. The right answers can be calculated directly, so a run with a failed locality has to give the same answers as one without. The model runs in [llama.cpp with an HPX engine](https://github.com/TheHPXProject/llama.cpp), developed in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), which lets many agents share one model, and a scripted replacement for the model tests the rest without it, with the same result each time.
 
 ## Stages
 
 | | what | state | sections of [PLAN.md](PLAN.md) |
 |---|---|---|---|
 | [1](PLAN.md#stage-1) | hub, agents, tools, and a scripted replacement for the model, on one machine | works | [5.1](PLAN.md#51-the-agent-system-hub-agents-coordinator-router) |
-| [2](PLAN.md#stage-2) | the HPX engine of llama.cpp with a small model, as a component | works: Qwen3-4B answers 30 of 30 right, Qwen3-1.7B 22 | [5.5](PLAN.md#55-the-language-model) |
+| [2](PLAN.md#stage-2) | the HPX engine of llama.cpp (from [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp)) with a small model, as a component | works: Qwen3-4B answers 30 of 30 right, Qwen3-1.7B 22 | [5.5](PLAN.md#55-the-language-model) |
 | [3](PLAN.md#stage-3) | localities on the card that start, join, leave and are killed | works: 42 of 42 runs right on the card (host and four nodes) | [5.2](PLAN.md#52-localities-that-come-and-go), [5.10](PLAN.md#510-communication-the-network-on-chip-parcelport-host-and-card), [5.11](PLAN.md#511-the-card-platform) |
 | [4a](PLAN.md#stage-4a) | the tools' kernels on the Tensix cores | works: the rod on every node of the card, the plate on simulated Tensix cores | [5.7](PLAN.md#57-the-tools-kernels-on-the-tensix-cores), [5.8](PLAN.md#58-the-datapar-backend-for-the-tensix-cores) |
 | [4b](PLAN.md#stage-4b) | the model's matrix products on the Tensix cores | in progress: AccretiX runs on a node of the card with Qwen3-4B on the Tensix cores, 8 of 8 questions right, 23 tokens/s with one conversation and 80 with 8; the model there on a locality of its own is missing | [5.6](PLAN.md#56-the-models-matrix-products-on-the-tensix-cores) |
@@ -121,7 +121,7 @@ For the card's nodes, build everything with the vector extension of their X280 c
 
 ### With a language model
 
-The language model runs in the HPX engine of llama.cpp, in the branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) of TheHPXProject/llama.cpp (tested at [`95d04ebc67`](https://github.com/TheHPXProject/llama.cpp/commit/95d04ebc67), see [Reproducing](#reproducing)). llama.cpp is then built as a part of the demonstrator:
+The language model runs in the HPX engine of llama.cpp, which comes from [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), in the branch [`hpx-engine`](https://github.com/TheHPXProject/llama.cpp/tree/hpx-engine) of TheHPXProject/llama.cpp (tested at [`95d04ebc67`](https://github.com/TheHPXProject/llama.cpp/commit/95d04ebc67), see [Reproducing](#reproducing)). llama.cpp is then built as a part of the demonstrator:
 
 ```bash
 git clone -b hpx-engine https://github.com/TheHPXProject/llama.cpp
