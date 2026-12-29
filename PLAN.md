@@ -139,6 +139,23 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 - **Still to try with plugins:** a kind of agent with a component of its own (`ACCRETIX_REGISTER_AGENT_COMPONENT` exists, no kind uses it yet).
 - **Failing tools** ([AccretiX#80](https://github.com/TheHPXProject/AccretiX/pull/80), open): a tool that fails while its agent is fine gives an error in the conversation, which the model can react to; until now the agent counted as lost, or the question ended. If a locality is lost while a coordinator waits for another agent, the step is still done again. A step that fails three times although no locality was lost, for instance because a tool hangs, ends the question with the reason. Left: a hanging tool is noticed only after `--step-timeout` (600 s).
 - **A tool written in Python**, as an example of code that users provide (after the model runs on the card as part of AccretiX): the agent's locality loads Python as a library and calls the tool as a function, without a Python process of its own. An exception in the tool becomes an error in the conversation, as for the other tools. Bindings: [nanobind](https://github.com/wjakob/nanobind), the more modern successor of [pybind11](https://github.com/pybind/pybind11). It [doesn't support starting the interpreter](https://nanobind.readthedocs.io/en/latest/porting.html#removed-features) from a C++ program, so to try first is whether Python's C API for that part and nanobind for the bindings work together; pybind11 can do both. Python: the [free-threaded build](https://docs.python.org/3/howto/free-threading-python.html), officially supported since 3.14, so that several agents can run Python tools at the same time. It is a build of its own (the default one still has the global lock), and importing a module that isn't marked as ready for it switches the lock on again.
+  The proposed interface is a function with type hints and a docstring, as the MCP Python SDK, LangChain and the OpenAI Agents SDK have it:
+
+  ```python
+  from accretix import tool
+
+  @tool
+  def cooling_time(length: float, material: str, points: int = 100) -> float:
+      """Time in seconds until the rod has cooled to 10 % of its start value.
+
+      Args:
+          length: length of the rod in meters
+          material: copper, steel or aluminum
+          points: number of grid points
+      """
+  ```
+
+  The function's name and docstring become the name and the descriptions that the model reads; `float`, `int` and `str` become the parameter types `number`, `integer` and `string` of [`struct tool`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/definition.hpp). The return value is the step's result, an exception its error. Python's own `inspect` and `typing` are enough to read this, and the function can be tested without AccretiX. First with numbers and texts as parameters and one number as the result, which is what a tool has today. Needed in AccretiX: a `run` that knows its Python function (today it is a plain function pointer), names and descriptions that the definition owns, an option that loads the file, and which agent gets its tools. Later: parameters with default values, and results that are texts or structures.
 - **Services as classes of their own:** the model, the KV store and the conversation store ([step 21a3](https://github.com/TheHPXProject/AccretiX/issues/20)) are components of their own; an owner of the card is missing.
 - A generic coordinator (today it knows rod and plate by name), and a router that chooses between implementations of the same problem.
 - The hub's role name `/0/accretix/hub`.
