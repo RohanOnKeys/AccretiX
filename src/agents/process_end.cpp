@@ -43,8 +43,11 @@ namespace agents::detail {
         // threads the 18th, the start time the 20th. A process whose first
         // thread has ended is a zombie (Z), but it has ended only once it has
         // no other threads. The script kills the process only while it finds
-        // the right start time there. A process that can't be seen in /proc may
-        // be hidden: it has ended only if there is nothing to send a signal to.
+        // the right start time there, right after it has looked: a shell can't
+        // do both in one step, but the pid would have to be given to another
+        // process in between, after all other pids. A process that can't be seen
+        // in /proc may be hidden: it has ended only if there is nothing to send
+        // a signal to.
         //
         // One line, as some login shells (csh) don't take more
         constexpr char const* end_script =
@@ -68,11 +71,11 @@ namespace agents::detail {
             "elif [ \"$1 ${18}\" = \"Z 1\" ]; then state=ended; "
             "else state=runs; fi; }; "
             "now=$(date +%s) || exit 42; end=$((now + seconds)); "
-            "while look; [ $state != ended ]; do "
+            "while look; [ $state = runs ] && kill -9 \"$pid\" 2>/dev/null; "
+            "[ $state != ended ]; do "
             "now=$(date +%s) || exit 42; "
             "if [ \"$now\" -ge \"$end\" ]; then "
             "[ $state = runs ] && exit 41; exit 42; fi; "
-            "[ $state = runs ] && kill -9 \"$pid\" 2>/dev/null; "
             "sleep 0.1 2>/dev/null || sleep 1; "
             "done; exit 40";
 

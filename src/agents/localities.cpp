@@ -547,6 +547,10 @@ namespace agents {
         mutable hpx::mutex mtx;
         std::vector<started_locality> started;
 
+        // Those that have connected, but weren't joined in time, and whose
+        // process may still run. Nobody uses them.
+        std::vector<started_locality> unjoined;
+
         // whether finish() has run
         std::atomic<bool> finished{false};
 
@@ -559,30 +563,50 @@ namespace agents {
             return it == started.end() ? nullptr : &*it;
         }
 
-        // Ends the processes of the localities that were lost on the given host
-        // (empty: this machine). Returns whether none of them can still run.
-        bool end_lost_on(std::string const& host)
+        // The localities that were lost on the given host (empty: this machine)
+        std::vector<started_locality> lost_on(std::string const& host) const
         {
             std::vector<started_locality> lost;
+            std::lock_guard<hpx::mutex> l(mtx);
+            for (std::vector<started_locality> const* const all :
+                {&started, &unjoined})
             {
-                std::lock_guard<hpx::mutex> l(mtx);
-                std::ranges::copy_if(started, std::back_inserter(lost),
+                std::ranges::copy_if(*all, std::back_inserter(lost),
                     [&](started_locality const& s) {
                         return s.process.host == host && s.was_lost();
                     });
             }
-            auto const still_there =
-                std::ranges::count_if(lost, [](started_locality const& s) {
-                    return !s.on_gone->end_process(s.id, s.process);
-                });
-            return still_there == 0;
+            return lost;
+        }
+
+        // Ends the processes of the localities that were lost on the given host
+        // (empty: this machine). Returns whether none of them can still run.
+        bool end_lost_on(std::string const& host)
+        {
+            // Ending them takes a while: others may have been lost meanwhile
+            std::size_t before = 0;
+            while (true)
+            {
+                std::vector<started_locality> const lost = lost_on(host);
+                if (lost.size() == before)
+                    return true;
+                before = lost.size();
+
+                auto const still_there =
+                    std::ranges::count_if(lost, [](started_locality const& s) {
+                        return !s.on_gone->end_process(s.id, s.process);
+                    });
+                if (still_there != 0)
+                    return false;
+            }
         }
 
         // The next host in turn, empty for this machine, once no lost locality
         // can run there any more. Two may not work side by side on one machine,
-        // for instance two models on one card. Agents may: for them this only
-        // tries to end the lost ones. Skips a host that doesn't answer, and
-        // throws if there is no other one until the deadline.
+        // for instance two models on one card. Agents may, so they don't wait:
+        // the lost ones are being ended anyway (see start()). Skips a host that
+        // doesn't answer, and throws if there is no other one until the
+        // deadline.
         std::string next_free_host(locality_use const use, bool const on_hosts,
             std::chrono::steady_clock::time_point const deadline)
         {
@@ -591,16 +615,20 @@ namespace agents {
                 std::string const host = on_hosts && !options.hosts.empty() ?
                     options.hosts[next_host++ % options.hosts.size()] :
                     std::string();
-                if (end_lost_on(host) || use == locality_use::agents)
+                if (use == locality_use::agents)
                     return host;
 
+                // Ending them may have taken all of the time
+                bool const is_free = end_lost_on(host);
                 if (std::chrono::steady_clock::now() >= deadline)
                 {
                     HPX_THROW_EXCEPTION(hpx::error::network_error,
                         "agents::started_localities::start",
-                        "a lost locality may still run on {}",
+                        "a lost locality on {} hasn't ended in time",
                         host.empty() ? "this machine" : host);
                 }
+                if (is_free)
+                    return host;
                 hpx::this_thread::sleep_for(std::chrono::seconds(1));
             }
         }
@@ -696,14 +724,20 @@ namespace agents {
         // The started localities, each with whether it is leaving, which
         // the mutex guards (see occupancy)
         std::vector<std::pair<started_locality, bool>> started;
+        std::vector<started_locality> unjoined;
         {
             std::lock_guard<hpx::mutex> l(d->mtx);
+            unjoined = d->unjoined;
             started.reserve(d->started.size());
             std::ranges::transform(d->started, std::back_inserter(started),
                 [](started_locality const& s) {
                     return std::pair(s, s.occupied->leaving);
                 });
         }
+
+        // Nothing else ends these
+        for (started_locality const& s : unjoined)
+            s.on_gone->end_process(s.id, s.process);
 
         // The localities that are still there end together with this one:
         // hpx::finalize on locality 0 shuts all of them down, and their
@@ -885,8 +919,15 @@ namespace agents {
             // Nobody will use or watch it. Not in the catch block, as this
             // waits.
             auto const unused = std::make_shared<gone_state>();
-            unused->end_process(id, process);
+            unused->set_gone(id);
+            bool const has_ended = unused->end_process(id, process);
             unused->clean_up(id);
+            if (!has_ended)
+            {
+                std::lock_guard<hpx::mutex> l2(d->mtx);
+                d->unjoined.push_back(started_locality{
+                    .id = id, .process = process, .on_gone = unused});
+            }
             if (failed)
                 std::rethrow_exception(failed);
             HPX_THROW_EXCEPTION(hpx::error::network_error,
