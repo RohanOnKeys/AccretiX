@@ -40,9 +40,9 @@ The target is one HPX program over the x86 host and the card's four RISC-V nodes
 
 ![Host and card work as one machine for AI agents](docs/accretix-architecture.svg)
 
-The same system as software: the parts, what they do for each other, and where each one can run.
+The same system as software: the parts, what they do for each other, and where they run.
 
-![Agents, tools and model run on host or card; saved work stays on the host](docs/accretix-software.svg)
+![The agents work on the card, and the host keeps their work safe](docs/accretix-software.svg)
 
 What the figure doesn't show: on the card, the model has run only in one program with the agents, on one node; giving it a locality of its own there is still to do. The table below has the state of each part.
 
