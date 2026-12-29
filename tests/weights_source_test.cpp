@@ -446,7 +446,7 @@ namespace {
         dying.set = [&](ggml_tensor const* t, std::size_t offset,
                         std::size_t size, void const* data) {
             bool const dies = second == ggml_get_name(t);
-            stand_in.set(t, offset, dies ? page_size : size, data);
+            stand_in.set(t, offset, dies ? size / 2 : size, data);
             return !dies;
         };
         HPX_TEST(throws([&]() { load(converted, dying); }, "doesn't take"));
