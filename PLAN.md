@@ -6,7 +6,7 @@
 
 # AccretiX: the plan, where it stands, and what is missing
 
-This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request. Last updated 2026-12-28.
+This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request. Last updated 2026-12-29.
 
 AccretiX has its core working: agents answer questions about two simulations on the host (the rod also on the card's four RISC-V nodes), survive localities that join, leave and are killed, and run their kernels on Tensix cores. With the language model on the card's Tensix cores, one node of the card has answered questions about the rod (2026-12-28), at about 20 tokens/s with one conversation and 80 with eight. The MCP server takes questions from other programs. Missing are the model on the card as a part of the whole program, started with it, an MCP server that is reached over the network and starts AccretiX again when locality 0 is lost, a third simulation and more cards. This document is for people who want to contribute: what AccretiX is meant to become, what works, what is missing, and where each missing piece starts.
 
@@ -335,7 +335,7 @@ AccretiX's engine decodes several conversations in one step. That needed, in thi
 | the engine lets the device pick the tokens | [llama.cpp#21](https://github.com/TheHPXProject/llama.cpp/pull/21), merged; its test passes with the Tensix backend in the simulator |
 | the tokens of all conversations picked on the Tensix cores, not only the first one of a step | [llama.cpp#25](https://github.com/TheHPXProject/llama.cpp/pull/25), merged; passes the layer tests and the engine's test with several conversations in the simulator, and works on the card (below) |
 | AccretiX sets the engine's `sample_on_device`, and llama.cpp's `n_outputs_max_per_seq = 1` and `n_ubatch = 32` | [AccretiX#68](https://github.com/TheHPXProject/AccretiX/pull/68), merged; all tests pass on the CPU, and in the simulator the Tensix cores pick the tokens of two agents (a model cut to one layer), the same ones as on the CPU |
-| a run on the card with several conversations | done 2026-12-28, with llama.cpp's test program ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), open) and with AccretiX |
+| a run on the card with several conversations | done 2026-12-28, with llama.cpp's test program ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), merged) and with AccretiX |
 
 On the card, one run each, every conversation with the same tokens as alone, all tokens picked on the Tensix cores:
 
@@ -356,8 +356,9 @@ On the card, one run each, every conversation with the same tokens as alone, all
 - **Memory:** a section has room for 4096 tokens and takes 576 MiB, so about 20 fit beside the weights (computed; 16 tried). AccretiX reserves one for each agent by default (`--model-kept`), so this limits the agents, too. A cache shared by all conversations (`--model-kv-unified`) has its attention on the node's CPU.
 - **The KV backup** (5.3) after every answer isn't viable with today's code (measured with llama.cpp's test program; AccretiX's store hasn't run with it yet):
   - The node takes 2.0 s to read an answer of 80 tokens from the card's memory, one 32-bit word at a time, and 17 s for a conversation of 1037 tokens. Sending 80 tokens to the host over TCP takes 0.29 s.
-  - Restoring the 1037 tokens takes 21.3 s, computing them again 4.4 s. Without a needless read about 4.7 s are expected ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), open).
-  - So a lost conversation is computed again for now. The backup needs faster reads of the card's memory, and a faster conversion between the number formats or a copy in the card's own.
+  - Restoring the 1037 tokens takes 21.3 s, computing them again 4.4 s. Without a needless read ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), merged), and with the card's tiles kept as they are ([llama.cpp#29](https://github.com/TheHPXProject/llama.cpp/pull/29) to [#31](https://github.com/TheHPXProject/llama.cpp/pull/31), [AccretiX#75](https://github.com/TheHPXProject/AccretiX/pull/75), merged; [AccretiX#77](https://github.com/TheHPXProject/AccretiX/pull/77), open), about 2.8 s are expected (calculated). Not run on the card yet.
+  - So a lost conversation is computed again for now. What is left is the reading: about 14 of the 16 ms for each token that is saved.
+  - **Next: wider reads of the card's memory** in [`chip_memory`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/main/libs/core/async_tensix/src/chip_memory.cpp) of hpx-blackhole-modules, with vector loads instead of single 32-bit words. Between host and card they were about 30 times as fast as 8-byte loads; for the card's own memory nobody has measured it. First a small test on the card that only reads (prepared 2026-12-29), then `chip_memory`, then saving and restoring measured again.
 
 **Planned: faster tokens and prompts** (2026-12-28, [AccretiX#65](https://github.com/TheHPXProject/AccretiX/issues/65))
 
