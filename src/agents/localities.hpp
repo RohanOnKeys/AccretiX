@@ -90,6 +90,11 @@ namespace agents {
         // further arguments of each locality, for instance --detect-ms=2000
         std::vector<std::string> arguments;
 
+        // Lists the processes of the localities, for whoever has to end them
+        // if this program fails (see end_listed() in process_end.hpp). Empty:
+        // no list
+        std::string processes_file;
+
         // HPX worker threads of each locality, but for the hub's and the
         // model's
         std::size_t threads = 4;
@@ -115,6 +120,7 @@ namespace agents {
 
         // how long a new locality may take until it has connected and joined.
         // HPX's launch_connecting_locality has no limit of its own.
+        // The locality ends itself if it needs more, as locality 0 may be gone.
         std::chrono::seconds start_timeout{60};
 
         // how long a locality may take to end once it was asked to leave.
@@ -224,8 +230,8 @@ namespace agents {
 
         // Starts one more locality, on the next host in turn (the state
         // locality always on this machine, the hub's and the model's as
-        // locality_options::own_locality::on_hosts says), and waits until it has
-        // connected and joined the supervision. Returns how locality 0 has
+        // locality_options::own_locality::on_hosts says), and waits until it
+        // has connected and joined the supervision. Returns how locality 0 has
         // joined it: its id (target), and its epoch (join_epoch), which calls
         // through supervision need, see hpx::supervision::dispatch_work.
         //
@@ -321,7 +327,8 @@ namespace agents {
     // the supervision, which locality 0 joins, and returns at once with the
     // exit code of hpx_main. The locality runs on until it is asked to leave
     // (started_localities::leave), hpx::finalize on locality 0 ends it, or
-    // locality 0 is lost.
+    // locality 0 is lost. It ends itself if starting or ending takes too long,
+    // when nothing else would notice that locality 0 is lost.
     //
     // \param detect  as in locality_options: the localities watch each other,
     //                 so all of them need the same value

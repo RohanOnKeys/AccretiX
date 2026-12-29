@@ -17,9 +17,11 @@
 
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -262,6 +264,56 @@ namespace {
         HPX_TEST(p.runs());
         p.end();
     }
+
+    // The list of processes: all of them are ended, those that have ended
+    // already do no harm, and a last line that isn't complete is told
+    void test_list()
+    {
+        using agents::detail::add_to_list;
+        using agents::detail::end_listed;
+
+        std::string const list = waiting_process::file() + ".list";
+        std::filesystem::remove(list);
+        HPX_TEST_THROW(end_listed(list, 10s), std::runtime_error);    // no file
+
+        waiting_process const first, second, other;
+        add_to_list(list, {.identity = first.identity});
+        add_to_list(list, {.identity = second.identity});
+
+        // its pid belongs to another process now
+        process_identity ended = other.identity;
+        --ended.start_time;
+        add_to_list(list, {.identity = ended});
+
+        // nobody else can read or write it
+        HPX_TEST(std::filesystem::status(list).permissions() ==
+            (std::filesystem::perms::owner_read |
+                std::filesystem::perms::owner_write));
+
+        std::ofstream(list, std::ios::app)
+            << other.identity.pid << ' ' << other.identity.start_time;
+
+        HPX_TEST_EQ(end_listed(list, 10s), std::size_t(1));
+        HPX_TEST(first.was_killed());
+        HPX_TEST(second.was_killed());
+        HPX_TEST(other.runs());
+
+        // A process on another host, with options that contain spaces and
+        // quotes: ssh gets them as they are, and fails here. So the process may
+        // still run.
+        std::filesystem::remove(list);
+        add_to_list(list,
+            {.identity = other.identity,
+                .host = "host.invalid",
+                .ssh_options = {"-o", "BatchMode=yes", "-o",
+                    "ProxyCommand=sh -c \"exit 1\""}});
+        HPX_TEST_EQ(end_listed(list, 10s), std::size_t(1));
+        HPX_TEST(other.runs());
+        other.end();
+
+        std::filesystem::remove(list);
+        HPX_TEST_THROW(add_to_list("/none/list", {}), std::runtime_error);
+    }
 }    // namespace
 
 int hpx_main()
@@ -270,6 +322,7 @@ int hpx_main()
     test_other_process();
     test_still_runs();
     test_no_answer();
+    test_list();
     return hpx::finalize();
 }
 

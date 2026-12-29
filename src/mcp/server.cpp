@@ -142,6 +142,8 @@ namespace {
             // answered, or it was asked to end already.
             signals_.clear();
             int const status = instance_.finish();
+            if (status != 0)
+                end_left_behind();
             if (error)
                 std::rethrow_exception(error);
             return status;
@@ -151,11 +153,45 @@ namespace {
         std::vector<std::string> command(
             std::vector<std::string> const& options) const
         {
-            std::vector<std::string> result{
-                fs::read_symlink("/proc/self/exe").parent_path() / "accretix",
-                "--serve-mcp=" + url_file_.string()};
+            std::vector<std::string> result{program_,
+                "--serve-mcp=" + url_file_.string(),
+                "--processes-file=" + processes_file_.string()};
             result.insert(result.end(), options.begin(), options.end());
             return result;
+        }
+
+        // AccretiX has failed. Ends the processes of the localities that it
+        // has started, also those on other hosts: they notice the failure only
+        // after a while, or never if they hang, and would be in the way of the
+        // next instance. AccretiX does it, as it knows how. Only those that it
+        // has listed: hold_card has to go on, as the card can hang if it is
+        // killed, and so does bh-host-keeper, which looks like AccretiX.
+        void end_left_behind()
+        {
+            std::error_code ec;
+            if (fs::file_size(processes_file_, ec) == 0 || ec)
+                return;    // it hasn't started any
+            try
+            {
+                accretix::child_process ending(
+                    {program_, "--end-processes=" + processes_file_.string(),
+                        "--hpx:threads=1"},
+                    "ACCRETIX_MCP_TOKEN=");
+                // (each process gets 11 s, all at the same time)
+                if (ending.finish(std::chrono::seconds(30)) != 0)
+                {
+                    std::fprintf(stderr,
+                        "accretix_mcp: some processes of AccretiX may still "
+                        "run, see above\n");
+                }
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr,
+                    "accretix_mcp: can't end what AccretiX has left behind: "
+                    "%s\n",
+                    e.what());
+            }
         }
 
         // Reacts to signals, until serve has ended. Cancelling them isn't
@@ -245,6 +281,9 @@ namespace {
 
         private_directory const directory_;
         fs::path const url_file_ = directory_.path() / "url";
+        fs::path const processes_file_ = directory_.path() / "processes";
+        std::string const program_ =
+            fs::read_symlink("/proc/self/exe").parent_path() / "accretix";
         std::string const token_ = make_token();
         asio::io_context context_{1};
         // before AccretiX starts, to notice its end in any case

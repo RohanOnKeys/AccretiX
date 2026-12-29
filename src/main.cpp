@@ -20,6 +20,7 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "agents/process_end.hpp"
 #include "agents/questions.hpp"
 #include "agents/state_locality.hpp"
 #include "model/held_device.hpp"
@@ -476,6 +477,9 @@ namespace {
         if (!vm["hold-card"].as<std::string>().empty())
             lo.leave_timeout = std::chrono::seconds(120);
 
+        if (vm.count("processes-file") != 0)
+            lo.processes_file = vm["processes-file"].as<std::string>();
+
         // the started localities watch locality 0 as well, with the same
         // time: without --detect-ms, the one configured here
         lo.detect =
@@ -859,6 +863,24 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         return agents::run_started_locality(
             std::chrono::milliseconds(vm["detect-ms"].as<std::size_t>()));
+    }
+
+    // Ends what an instance that has failed has left behind, and nothing else
+    if (vm.count("end-processes") != 0)
+    {
+        std::size_t left = 1;
+        try
+        {
+            left = agents::detail::end_listed(
+                vm["end-processes"].as<std::string>(),
+                std::chrono::seconds(10));
+        }
+        catch (std::exception const& e)
+        {
+            std::fprintf(stderr, "%s\n", e.what());
+        }
+        hpx::finalize();
+        return left == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
     }
 
     if (std::string const why = check_options(vm); !why.empty())
@@ -1379,6 +1401,12 @@ namespace {
              value<std::size_t>()->default_value(static_cast<std::size_t>(
                  locality_defaults.start_timeout.count())),
              "seconds a started locality may take to connect and join")
+            ("processes-file", value<std::string>(),
+             "list the processes of the started localities in this new file, "
+             "for --end-processes")
+            ("end-processes", value<std::string>(),
+             "do nothing but end the processes that are listed in this file "
+             "and still run, after the program that has started them failed")
             ("detect-ms", value<std::size_t>()->default_value(0),
              "supervision's failure-detection timeout in milliseconds, see "
              "agents::locality_options::detect; 0: HPX's "
@@ -1449,8 +1477,16 @@ int main(int argc, char* argv[])
     // Localities that the program starts connect to it while it runs
     // (--start-localities and others). HPX accepts them only with this
     // setting, the default here, which --hpx:ini can change.
+    //
+    // Not with --end-processes: that needs nobody else, and HPX would open the
+    // port, which the processes to end or another instance may still use.
+    bool const only_ends =
+        std::any_of(argv + 1, argv + argc, [](std::string_view const arg) {
+            return arg.starts_with("--end-processes");
+        });
     params.cfg = {"hpx.agas.max_pending_refcnt_requests!=1",
-        "hpx.expect_connecting_localities=1"};
+        only_ends ? "hpx.expect_connecting_localities=0" :
+                    "hpx.expect_connecting_localities=1"};
 
     // Locality 0 shares the machine with those that it starts, for the model,
     // the stores and others, so by default it doesn't take all cores, as HPX
@@ -1464,9 +1500,13 @@ int main(int argc, char* argv[])
 #if defined(ACCRETIX_HAVE_TENSIX)
     // Every locality sets up its pool of Tensix cores when it starts, also
     // those that hpxrun.py starts, where hpx_main doesn't run, and releases
-    // it before HPX ends
-    params.startup = [&desc] { agents::tensix::start_locality(desc); };
-    params.shutdown = [] { agents::tensix::stop_locality(); };
+    // it before HPX ends. --end-processes needs none, and must not touch a card
+    // that another instance uses.
+    if (!only_ends)
+    {
+        params.startup = [&desc] { agents::tensix::start_locality(desc); };
+        params.shutdown = [] { agents::tensix::stop_locality(); };
+    }
 #endif
 
     // Localities may be killed while the application runs. Messages to them

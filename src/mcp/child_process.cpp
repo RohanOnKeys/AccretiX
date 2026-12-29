@@ -9,10 +9,12 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <iterator>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -127,5 +129,17 @@ namespace accretix {
         if (!status_)
             status_ = wait_for(pid_, 0);
         return *status_;
+    }
+
+    int child_process::finish(std::chrono::seconds const timeout)
+    {
+        if (int const input = std::exchange(input_, -1); input != -1)
+            ::close(input);
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        while (is_running() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (is_running())
+            ::kill(pid_, SIGKILL);
+        return finish();
     }
 }    // namespace accretix
