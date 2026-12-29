@@ -16,8 +16,9 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <numeric>
-#include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -37,12 +38,14 @@ namespace agents {
 
         // the bytes of the payloads of the parts from `first` on
         std::size_t parts_bytes(
-            std::vector<session_part> const& parts, std::size_t first = 0)
+            session_parts_store::session const& parts, std::size_t first = 0)
         {
             return std::transform_reduce(
                 parts.begin() + static_cast<std::ptrdiff_t>(first), parts.end(),
                 std::size_t(0), std::plus<>(),
-                [](session_part const& p) { return p.payload.size(); });
+                [](session_parts_store::stored_part const& p) {
+                    return p->payload.size();
+                });
         }
     }    // namespace
 
@@ -53,8 +56,8 @@ namespace agents {
         // the hash of the tokens before it, continued over its tokens before
         // `at`, which begin its payload
         auto const it = std::find_if(s.begin(), s.end(),
-            [&](session_part const& p) { return at <= p.header.to; });
-        session_part const& part = *it;
+            [&](stored_part const& p) { return at <= p->header.to; });
+        session_part const& part = **it;
         return session_fnv1a(part.payload.data(),
             sizeof(llama_token) *
                 static_cast<std::size_t>(at - part.header.from),
@@ -80,9 +83,10 @@ namespace agents {
             // everything that can throw happens before the store changes
             std::size_t const bytes = part.payload.size();
             session fresh;
-            fresh.push_back(std::move(part));
+            fresh.push_back(
+                std::make_shared<session_part const>(std::move(part)));
             auto const [it, inserted] =
-                sessions_.try_emplace(fresh.front().header.session_id);
+                sessions_.try_emplace(fresh.front()->header.session_id);
             payload_bytes_ = payload_bytes_ - parts_bytes(it->second) + bytes;
             it->second.swap(fresh);
             return inserted ? added::appended : added::started_over;
@@ -94,8 +98,8 @@ namespace agents {
             refuse(h, "the store has no part of the session before it");
         }
         session& s = found->second;
-        session_part_header const& first = s.front().header;
-        std::uint32_t const end = s.back().header.to;
+        session_part_header const& first = s.front()->header;
+        std::uint32_t const end = s.back()->header.to;
         if (h.model_id != first.model_id)
         {
             refuse(h, "its model differs from the session's");
@@ -116,28 +120,32 @@ namespace agents {
         }
 
         // Everything that can throw happens before the session changes: the
-        // head below, and the room for the parts, so that the push_backs
-        // don't allocate. A failed add leaves the session as it was.
+        // two new parts, and the room for them, so that the push_backs don't
+        // allocate. A failed add leaves the session as it was.
         s.reserve(s.size() + 1);
-        if (h.from == end)
+        std::uint32_t const from = h.from;
+        stored_part added_part =
+            std::make_shared<session_part const>(std::move(part));
+        if (from == end)
         {
-            payload_bytes_ += part.payload.size();
-            s.push_back(std::move(part));
+            payload_bytes_ += added_part->payload.size();
+            s.push_back(std::move(added_part));
             return added::appended;
         }
 
-        // Cut the session back to h.from: the parts before the one that holds
-        // position h.from stay, that one is shortened to its tokens before
-        // h.from (or goes, if it starts there), the later ones go. At most
+        // Cut the session back to `from`: the parts before the one that holds
+        // that position stay, that one is shortened to its tokens before it
+        // (or goes, if it starts there), the later ones go. At most
         // the head and the part come after the parts kept, so the session
         // grows by one part at most, which the reserve above made room for.
         auto const holder = std::find_if(s.begin(), s.end(),
-            [&](session_part const& p) { return h.from < p.header.to; });
+            [&](stored_part const& p) { return from < p->header.to; });
         auto const at = static_cast<std::size_t>(holder - s.begin());
-        std::optional<session_part> head;
-        if (holder->header.from < h.from)
+        stored_part head;
+        if ((*holder)->header.from < from)
         {
-            head = session_part_head(*holder, h.from);
+            head = std::make_shared<session_part const>(
+                session_part_head(**holder, from));
         }
 
         payload_bytes_ -= parts_bytes(s, at);
@@ -145,27 +153,28 @@ namespace agents {
         if (head)
         {
             payload_bytes_ += head->payload.size();
-            s.push_back(std::move(*head));
+            s.push_back(std::move(head));
         }
-        payload_bytes_ += part.payload.size();
-        s.push_back(std::move(part));
+        payload_bytes_ += added_part->payload.size();
+        s.push_back(std::move(added_part));
         return added::truncated;
     }
 
-    std::vector<session_part> session_parts_store::parts(
+    session_parts_store::session session_parts_store::parts(
         std::string const& session_id) const
     {
         auto const found = sessions_.find(session_id);
-        if (found == sessions_.end())
-            return {};
+        return found == sessions_.end() ? session{} : found->second;
+    }
 
-        // session_part_copy copies the payloads with memmove (see
-        // session_bytes_copy)
-        std::vector<session_part> copies;
-        copies.reserve(found->second.size());
-        std::transform(found->second.begin(), found->second.end(),
-            std::back_inserter(copies), session_part_copy);
-        return copies;
+    std::vector<session_parts_store::session> session_parts_store::all_parts()
+        const
+    {
+        std::vector<session> all;
+        all.reserve(sessions_.size());
+        std::ranges::copy(
+            sessions_ | std::views::values, std::back_inserter(all));
+        return all;
     }
 
     std::size_t session_parts_store::part_count() const noexcept

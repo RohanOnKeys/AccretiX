@@ -9,10 +9,11 @@
 // sessions, and the store moving to every other locality with its sessions
 // and its owner. The moves need more than one locality: the test
 // kv_store_moved runs it with hpxrun.py on 2, and it prints to how many other
-// localities it moved the store.
+// localities it moved the store. And the store's checkpoints, on each locality.
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_main.hpp>
+#include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "model/kv_store.hpp"
@@ -21,12 +22,23 @@
 #include "session_parts.h"
 #include "synthetic_parts.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <ios>
 #include <iostream>
+#include <iterator>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 using added = agents::session_parts_store::added;
 using synthetic::continue_tokens;
@@ -181,12 +193,215 @@ namespace {
         HPX_TEST_EQ(s.refused, std::size_t(2));
         HPX_TEST_EQ(s.owner, owner);
     }
+
+    void save(agents::kv_store const& store, std::filesystem::path const& path)
+    {
+        hpx::util::save_checkpoint_to_file(store, path.string()).get();
+    }
+
+    agents::kv_store load(
+        hpx::id_type const& where, std::filesystem::path const& path)
+    {
+        return hpx::util::restore_checkpoint_from_file<agents::kv_store>(
+            where, path.string())
+            .get();
+    }
+
+    std::set<std::filesystem::path> files(
+        std::filesystem::path const& directory)
+    {
+        std::set<std::filesystem::path> found;
+        for (auto const& entry : std::filesystem::directory_iterator(directory))
+            found.insert(entry.path());
+        return found;
+    }
+
+    // With a directory, each part is written once, and a checkpoint has the
+    // state of its time. Without one, the checkpoint has the parts itself.
+    void test_checkpoints(hpx::id_type const& where,
+        std::filesystem::path const& directory, std::string const& parts)
+    {
+        std::filesystem::path const path = directory / "kv-store";
+        agents::kv_store const store = agents::create_kv_store(where, parts);
+        std::uint64_t const owner = store.claim().get();
+        std::vector<llama_token> t;
+        fill(store, "a", t, owner);
+        std::vector<llama_token> const big = make_tokens(2000, 1000);
+        store.add_part(make_part(big, 0, 2000, "big"), owner).get();
+        store.add_part(make_part(big, 0, 5, "gone"), owner).get();
+        store.erase("gone", owner).get();
+        save(store, path);
+        std::vector<session_part> const before = store.parts("a").get();
+
+        std::set<std::filesystem::path> first;
+        if (!parts.empty())
+        {
+            first = files(parts);
+            HPX_TEST_EQ(first.size(), std::size_t(4));
+
+            // all 64 bits of the two checksums make the name
+            session_part_header const& h = before.front().header;
+            std::ostringstream name;
+            name << std::hex << std::setfill('0') << std::setw(16)
+                 << h.header_checksum << '-' << std::setw(16)
+                 << h.payload_checksum;
+            HPX_TEST(first.contains(std::filesystem::path(parts) / name.str()));
+        }
+
+        // later changes aren't in it
+        std::vector<llama_token> const later = continue_tokens(t, 20, 5, 700);
+        store.add_part(make_part(later, 20, 25, "a"), owner).get();
+        store.erase("big", owner).get();
+
+        agents::kv_store const loaded = load(where, path);
+        HPX_TEST(loaded.get_id() != store.get_id());
+        HPX_TEST(hpx::get_colocation_id(loaded.get_id()).get() == where);
+        HPX_TEST(same_parts(loaded.parts("a").get(), before));
+        HPX_TEST(hold(loaded.parts("big").get(), big, "big"));
+        agents::kv_store_stats const s = loaded.stats().get();
+        HPX_TEST_EQ(s.sessions, std::size_t(2));
+        HPX_TEST_EQ(s.parts, std::size_t(4));
+        HPX_TEST_EQ(s.owner, owner);
+
+        // an erased session stays erased until the next claim, and the
+        // earlier owner is refused after it
+        HPX_TEST_THROW(
+            loaded.add_part(make_part(big, 0, 5, "gone"), owner).get(),
+            std::exception);
+        std::uint64_t const next = loaded.claim().get();
+        HPX_TEST(next > owner);
+        HPX_TEST_THROW(
+            loaded.add_part(make_part(later, 20, 25, "a"), owner).get(),
+            std::exception);
+        HPX_TEST(loaded.add_part(make_part(later, 20, 25, "a"), next).get() ==
+            added::appended);
+        HPX_TEST(hold(loaded.parts("a").get(), later, "a"));
+
+        // the next checkpoint adds one file
+        save(store, path);
+        HPX_TEST(hold(load(where, path).parts("a").get(), later, "a"));
+        if (!parts.empty())
+        {
+            std::set<std::filesystem::path> const second = files(parts);
+            HPX_TEST_EQ(second.size(), std::size_t(5));
+            HPX_TEST(std::ranges::includes(second, first));
+        }
+    }
+
+    // A part's file that is damaged or missing: the conversation ends before
+    // it, the others are whole
+    void test_damaged_parts(
+        hpx::id_type const& where, std::filesystem::path const& directory)
+    {
+        std::filesystem::path const parts = directory / "damaged";
+        std::filesystem::path const path = directory / "kv-store";
+        agents::kv_store const store =
+            agents::create_kv_store(where, parts.string());
+        std::uint64_t const owner = store.claim().get();
+        std::vector<llama_token> const t = make_tokens(30, 100);
+        store.add_part(make_part(t, 0, 10, "a"), owner).get();
+        store.add_part(make_part(t, 0, 10, "b"), owner).get();
+        save(store, path);
+        std::set<std::filesystem::path> const first = files(parts);
+        store.add_part(make_part(t, 10, 20, "a"), owner).get();
+        save(store, path);
+        std::set<std::filesystem::path> const second = files(parts);
+        std::vector<std::filesystem::path> middle;
+        std::ranges::set_difference(second, first, std::back_inserter(middle));
+        HPX_TEST_EQ(middle.size(), std::size_t(1));
+        store.add_part(make_part(t, 20, 30, "a"), owner).get();
+        save(store, path);
+
+        auto const check = [&]() {
+            agents::kv_store const loaded = load(where, path);
+            HPX_TEST(hold(loaded.parts("a").get(), make_tokens(10, 100), "a"));
+            HPX_TEST(hold(loaded.parts("b").get(), make_tokens(10, 100), "b"));
+        };
+        std::uintmax_t const size = std::filesystem::file_size(middle.front());
+        std::filesystem::resize_file(middle.front(), size - 1);
+        check();
+        {
+            // one other byte of the payload
+            std::filesystem::resize_file(middle.front(), size);
+            std::fstream f(middle.front(),
+                std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(-1, std::ios::end);
+            f.put('\x55');
+        }
+        check();
+        std::filesystem::remove(middle.front());
+        check();
+
+        // the next checkpoint writes the missing file again
+        save(store, path);
+        HPX_TEST(hold(load(where, path).parts("a").get(), t, "a"));
+
+        // the parts can't be written where a file is
+        agents::kv_store const nowhere =
+            agents::create_kv_store(where, path.string());
+        std::uint64_t const other = nowhere.claim().get();
+        nowhere.add_part(make_part(t, 0, 10, "a"), other).get();
+        HPX_TEST_THROW(save(nowhere, directory / "other"), std::exception);
+        HPX_TEST(hold(nowhere.parts("a").get(), make_tokens(10, 100), "a"));
+    }
+
+    // The model sends parts while checkpoints are taken: each has the
+    // conversation as it was at some time
+    void test_concurrent(
+        hpx::id_type const& where, std::filesystem::path const& directory)
+    {
+        std::filesystem::path const path = directory / "kv-store";
+        agents::kv_store const store =
+            agents::create_kv_store(where, (directory / "concurrent").string());
+        std::uint64_t const owner = store.claim().get();
+        std::vector<llama_token> const all = make_tokens(4000, 1);
+        store.add_part(make_part(all, 0, 4), owner).get();
+
+        std::atomic<bool> stop(false);
+        hpx::future<std::uint32_t> model = hpx::async([&]() {
+            std::uint32_t end = 4;
+            do
+            {
+                store.add_part(make_part(all, end, end + 4), owner).get();
+                end += 4;
+            } while (end != 4000 && !stop.load(std::memory_order_relaxed));
+            return end;
+        });
+        std::size_t last = 0;
+        for (int i = 0; i != 10; ++i)
+        {
+            save(store, path);
+            std::vector<session_part> const parts =
+                load(where, path).parts("s").get();
+            HPX_TEST(!parts.empty() && parts.back().header.to >= last);
+            last = parts.empty() ? last : parts.back().header.to;
+            HPX_TEST(hold(parts,
+                std::vector<llama_token>(all.begin(), all.begin() + last)));
+        }
+        stop.store(true, std::memory_order_relaxed);
+        std::uint32_t const end = model.get();
+        save(store, path);
+        HPX_TEST(hold(load(where, path).parts("s").get(),
+            std::vector<llama_token>(all.begin(), all.begin() + end)));
+    }
 }    // namespace
 
 int main()
 {
     test_here();
     test_owners();
+    std::filesystem::path const directory =
+        std::filesystem::temp_directory_path() /
+        hpx::util::format("accretix-kv-store-{}", ::getpid());
+    for (hpx::id_type const& where : hpx::find_all_localities())
+    {
+        std::filesystem::create_directories(directory);
+        test_checkpoints(where, directory, "");
+        test_checkpoints(where, directory, (directory / "parts").string());
+        test_damaged_parts(where, directory);
+        test_concurrent(where, directory);
+        std::filesystem::remove_all(directory);
+    }
     std::vector<hpx::id_type> const others = hpx::find_remote_localities();
     for (hpx::id_type const& there : others)
         test_moved(there);

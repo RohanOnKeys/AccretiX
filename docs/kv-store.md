@@ -38,6 +38,28 @@ The model knows a conversation by its kind, its number and its question. A hub t
 
 With `--state-locality` ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20)), the store lives on a locality of its own on the host, the state locality, so that a failure in it can't take down locality 0. Locality 0 starts that locality (one without agents), creates the store there and watches it (`state_locality`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and sends its parts there from then on; it reads the current store at each send, import and erasure. The new store has none of the sessions, so it refuses a part that doesn't start at 0, and the engine sends the session from its beginning with its next part. A conversation the new store can't import yet is prefilled, which can change its next answers (see above: prefill changes the batch shape and, with Q4_K weights, the logits); what is lost besides is the time of the imports. Until the loss is noticed, the parts of a session wait behind its failed send, without holding up a step; an import or an erasure that was under way waits as long. A model created later gets the current store. `--kill-after=state:<n>` kills the state locality for tests, with `--model-locality` or `--hub-locality`. With `--hub-locality`, the conversation store lives on the same locality (see the README), and the hub gets a new one in the same way.
 
+## Checkpoints
+
+With `--checkpoint-dir` ([AccretiX#69](https://github.com/TheHPXProject/AccretiX/issues/69)), the state locality writes the store to that directory from time to time (`--checkpoint-every`). It uses HPX's checkpoints of a component, `save_checkpoint_to_file` and `restore_checkpoint_from_file` with the store's client.
+
+- **Each part is written once.** The conversations have some 100 MB each, so a checkpoint has only the list of their parts. The parts are files of their own in `kv-parts`, named by their checksums. A checkpoint writes those that aren't there yet: with each step of a conversation, the part of that step.
+- **The model doesn't wait for the files.** The parts in the store don't change, so a checkpoint takes references to them under the store's lock, and writes them without it.
+- **A checkpoint is always complete.** A part is written under another name and then renamed, and so is the list, after its parts. Files of parts that the new list doesn't have are deleted after that.
+- **Restoring checks each part** as if the model had sent it. A conversation ends before the first part that is missing or damaged; the model computes the rest again.
+- The restored store keeps the owner epoch, so the next claim gets a higher one than any before the checkpoint.
+
+The program doesn't restore the store yet.
+
+Measured with synthetic parts of Qwen3-4B's size (147456 bytes a token) on one node of a cluster, medians of 7 but for the first and the last line, which are single runs:
+
+| | local disk | NFS |
+|---|---|---|
+| the first checkpoint, 4 conversations of 700 tokens, 413 MB | 282 ms | 545 ms |
+| one turn of 80 tokens more, 11.8 MB | 8.1 ms | 20.3 ms |
+| nothing new | 0.25 ms | 1.54 ms |
+| the model adds a turn: alone, during a checkpoint | 15.2 ms, 15.2 ms | 15.2 ms, 15.2 ms |
+| restoring 743 MB | 1.26 s | 1.84 s |
+
 ## Memory
 
 - With Qwen3-4B a token takes 144 KiB of cache. A conversation of 750 to 1300 tokens is therefore 105 to 183 MiB, and 30 of them are 3.1 to 5.4 GiB.
