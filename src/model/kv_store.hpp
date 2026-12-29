@@ -10,10 +10,14 @@
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/checkpoint.hpp>
+#include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -23,8 +27,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,6 +53,13 @@ namespace agents {
         // until the next claim, so a part still on its way when the
         // conversation ends can't bring the session back.
         //
+        // A checkpoint (hpx::util::save_checkpoint_to_file with the client)
+        // of a store with a directory for its parts holds only which parts
+        // there are. Each part is a file of its own there, written with the
+        // first checkpoint that needs it: parts don't change, and those of a
+        // conversation are some 100 MB. A store without a directory saves
+        // the parts with the rest.
+        //
         // A component around session_parts_store, so that every locality
         // can reach it. It supports migration, so that it can be created
         // with hpx::named_target (its id is managed on locality 0) and can
@@ -55,6 +69,13 @@ namespace agents {
                 hpx::components::component_base<kv_store>>
         {
             kv_store() = default;
+
+            // \param parts_directory  where checkpoints keep the parts, an
+            //                         absolute path; empty: in themselves
+            explicit kv_store(std::string parts_directory)
+              : parts_directory_(std::move(parts_directory))
+            {
+            }
 
             // see the client below
             std::uint64_t claim();
@@ -79,17 +100,37 @@ namespace agents {
               , refused_(rhs.refused_)
               , owner_(rhs.owner_)
               , ended_(std::move(rhs.ended_))
+              , parts_directory_(std::move(rhs.parts_directory_))
             {
             }
             kv_store& operator=(kv_store&&) = delete;
 
+            // For a migration, and for a checkpoint, which HPX takes while
+            // the model goes on sending parts
             template <typename Archive>
             void serialize(Archive& ar, unsigned)
             {
+                bool const checkpoint =
+                    ar.template try_get_extra_data<
+                        hpx::util::checkpointing_tag>() != nullptr;
+                ar & parts_directory_;
+                if (checkpoint && !parts_directory_.empty())
+                {
+                    serialize_listed(ar);
+                    return;
+                }
+                std::unique_lock<hpx::mutex> l(mtx_, std::defer_lock);
+                if (checkpoint)
+                    l.lock();
                 ar & store_ & added_ & refused_ & owner_ & ended_;
             }
 
         private:
+            // the state, with the names of the parts' files instead of the
+            // parts
+            void serialize_listed(hpx::serialization::output_archive& ar);
+            void serialize_listed(hpx::serialization::input_archive& ar);
+
             mutable hpx::mutex mtx_;
             session_parts_store store_;
             std::size_t added_ = 0;
@@ -97,6 +138,7 @@ namespace agents {
             std::uint64_t owner_ = 0;
             // the sessions erased since the last claim
             std::set<std::string> ended_;
+            std::string parts_directory_;    // see the constructor
 
             // throws if `owner` isn't the current owner epoch
             void check_owner(std::uint64_t owner, char const* what) const;
@@ -164,11 +206,26 @@ namespace agents {
         {
             return hpx::async<server::kv_store::stats_action>(this->get_id());
         }
+
+    private:
+        // How HPX creates the store again from a checkpoint
+        // (hpx::util::restore_checkpoint_from_file): with its id managed on
+        // locality 0, like that of a new one
+        friend kv_store tag_invoke(hpx::util::restore_component_state_t,
+            std::type_identity<kv_store>,
+            std::shared_ptr<server::kv_store>&& state,
+            hpx::id_type const& where)
+        {
+            return hpx::new_<server::kv_store>(
+                hpx::named_target(where, hpx::find_root_locality()),
+                std::move(*state));
+        }
     };
 
     // Creates the KV store on the given locality, with its id managed on
-    // locality 0
-    kv_store create_kv_store(hpx::id_type const& where = hpx::find_here());
+    // locality 0. The directory: see server::kv_store
+    kv_store create_kv_store(hpx::id_type const& where = hpx::find_here(),
+        std::string const& parts_directory = {});
 }    // namespace agents
 
 HPX_REGISTER_ACTION_DECLARATION(

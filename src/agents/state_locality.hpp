@@ -21,11 +21,18 @@
 
 namespace agents {
 
-    // The checkpoints of the conversation store (#69)
+    // The checkpoints of the stores (#69)
     struct checkpoint_options
     {
         // where the state locality writes them, an absolute path; empty: none
         std::string directory;
+
+        // The KV store is created with it (see server::kv_store); empty
+        // without checkpoints
+        std::string kv_parts_directory() const
+        {
+            return directory.empty() ? directory : directory + "/kv-parts";
+        }
 
         // the time between two of them
         std::chrono::milliseconds every{10000};
@@ -45,11 +52,10 @@ namespace agents {
     // into the new conversation store with its next step. No answer
     // changes.
     //
-    // With a directory for checkpoints, the state locality writes the open
-    // conversations there from time to time, and once more at the end. If
-    // locality 0 is lost, they are what is left of them. The program
-    // doesn't read them yet (hpx::util::restore_checkpoint_from_file creates
-    // a store from one).
+    // With a directory for checkpoints, the state locality writes both
+    // stores there from time to time, and once more at the end. If locality
+    // 0 is lost, they are what is left. The program doesn't read them yet
+    // (hpx::util::restore_checkpoint_from_file creates a store from one).
     class state_locality
     {
     public:

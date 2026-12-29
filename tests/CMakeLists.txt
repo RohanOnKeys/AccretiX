@@ -338,7 +338,7 @@ function(add_demo_tests prefix)
   )
   set_tests_properties(
     demo.${prefix}hub_locality_killed_stored demo.${prefix}state_and_hub_killed
-    PROPERTIES FAIL_REGULAR_EXPRESSION " 0 checkpoints written"
+    PROPERTIES FAIL_REGULAR_EXPRESSION " 0 checkpoints of the conversations"
   )
 endfunction()
 
@@ -484,10 +484,22 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   )
 
   # The KV store on the state locality, killed after the first answer: locality
-  # 0 creates a new store on a new locality, and the model sends its parts there
+  # 0 creates a new store on a new locality, and the model sends its parts
+  # there. Both stores write checkpoints.
   add_model_test(
-    state_locality_killed ${started_localities} --model-threads=1
-    --model-kv-store=1 --state-locality --kill-after=state:1
+    state_locality_killed
+    ${started_localities}
+    --model-threads=1
+    --model-kv-store=1
+    --state-locality
+    --kill-after=state:1
+    --checkpoint-dir=${PROJECT_BINARY_DIR}/checkpoints/model
+    --checkpoint-every=200
+  )
+  set_property(
+    TEST demo.model.state_locality_killed
+    APPEND
+    PROPERTY FAIL_REGULAR_EXPRESSION " and 0 of the KV store"
   )
 endif()
 

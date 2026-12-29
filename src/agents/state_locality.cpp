@@ -12,6 +12,7 @@
 #include "agents/conversation_store.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "model/kv_store_stats.hpp"
 #include "model/model.hpp"
 
 #include <chrono>
@@ -23,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -153,45 +155,66 @@ namespace agents {
             return where;
         }
 
-        // The checkpoints of the conversation stores, one after the other in
-        // the same file
-        class conversation_checkpoints
+        state_locality::in_use present(state_locality::shared& s)
+        {
+            std::lock_guard<hpx::mutex> l(s.mtx);
+            return s.current;
+        }
+
+        // The answer of a store of the given generation. A lost store may
+        // never answer: this waits until it is replaced, or at the end of the
+        // program for 10 s. So no two stores write a file at the same time.
+        template <typename T>
+        T answer(state_locality::shared& s, std::uint64_t const generation,
+            hpx::future<T> f)
+        {
+            std::chrono::seconds const wait(10);
+            while (f.wait_for(wait) != hpx::future_status::ready)
+            {
+                if (s.stopped.is_ready() || present(s).generation != generation)
+                    throw std::runtime_error("the store doesn't answer");
+            }
+            return f.get();
+        }
+
+        // The checkpoints of a store and of those that replace it, one after
+        // the other in the same file
+        class store_checkpoints
         {
         public:
-            explicit conversation_checkpoints(std::filesystem::path path)
+            explicit store_checkpoints(std::filesystem::path path)
               : path_(std::move(path))
             {
             }
 
-            // Saves the present store, unless nothing has changed since the
-            // last time. Its locality writes the file, under another name
-            // first, so that the one with the right name is always complete.
-            void save(state_locality::shared& s)
+            // Saves the store of the given generation, unless nothing has
+            // changed since the last time. Returns whether it did.
+            //
+            // \param accepted  how many writes the store has accepted so far
+            // \param held      how many conversations it has. Each change
+            //                  shows in one of the two.
+            // \param save      lets the store's locality write the file with
+            //                  the given name
+            template <typename Save>
+            bool save(state_locality::shared& s, std::uint64_t const generation,
+                std::size_t const accepted, std::size_t const held,
+                Save const& save)
             {
-                state_locality::in_use const current = present(s);
-                if (!current.conversations)
-                    return;    // lost, the next one isn't there yet
+                // A new store that nothing was written to yet leaves the
+                // checkpoint of the lost one alone
+                std::tuple const state(generation, accepted, held);
+                if (accepted == 0 || state == saved_)
+                    return false;
 
-                // Each change shows in one of the two numbers. A new store
-                // that nothing was written to yet leaves the checkpoint of
-                // the lost one alone.
-                conversation_store const store(current.conversations);
-                conversation_store_stats const now =
-                    answer(s, current.generation, store.stats());
-                std::tuple const state(
-                    current.generation, now.written, now.conversations);
-                if (now.written == 0 || state == saved_)
-                    return;
-
-                std::filesystem::create_directories(path_.parent_path());
+                // under another name first, so that the file with the right
+                // name is always complete
                 std::filesystem::path unfinished = path_;
                 unfinished += ".new";
-                answer(s, current.generation,
-                    hpx::util::save_checkpoint_to_file(
-                        store, unfinished.string()));
+                answer(s, generation, save(unfinished.string()));
                 std::filesystem::rename(unfinished, path_);
                 saved_ = state;
                 ++written_;
+                return true;
             }
 
             std::size_t written() const
@@ -200,51 +223,100 @@ namespace agents {
             }
 
         private:
-            static state_locality::in_use present(state_locality::shared& s)
-            {
-                std::lock_guard<hpx::mutex> l(s.mtx);
-                return s.current;
-            }
-
-            // The store's answer. A lost store may never answer: this waits
-            // until it is replaced, or at the end of the program for 10 s. So
-            // no two stores write the file at the same time.
-            template <typename T>
-            static T answer(state_locality::shared& s,
-                std::uint64_t const generation, hpx::future<T> f)
-            {
-                std::chrono::seconds const wait(10);
-                while (f.wait_for(wait) != hpx::future_status::ready)
-                {
-                    if (s.stopped.is_ready() ||
-                        present(s).generation != generation)
-                        throw std::runtime_error("the store doesn't answer");
-                }
-                return f.get();
-            }
-
             std::filesystem::path path_;
             // the generation and the two numbers of the last one
             std::tuple<std::uint64_t, std::size_t, std::size_t> saved_;
             std::size_t written_ = 0;
         };
 
+        void save_conversations(
+            state_locality::shared& s, store_checkpoints& checkpoints)
+        {
+            state_locality::in_use const current = present(s);
+            if (!current.conversations)
+                return;    // lost, the next one isn't there yet
+
+            conversation_store const store(current.conversations);
+            conversation_store_stats const now =
+                answer(s, current.generation, store.stats());
+            checkpoints.save(s, current.generation, now.written,
+                now.conversations, [&](std::string const& path) {
+                    return hpx::util::save_checkpoint_to_file(store, path);
+                });
+        }
+
+#if defined(ACCRETIX_HAVE_LLAMA)
+        // Deletes the files of the parts that no checkpoint from `since` on
+        // has listed: each checkpoint sets the time of all it lists
+        void remove_unlisted_parts(std::filesystem::path const& directory,
+            std::filesystem::file_time_type const since)
+        {
+            for (auto const& entry :
+                std::filesystem::directory_iterator(directory))
+            {
+                if (entry.last_write_time() < since)
+                    std::filesystem::remove(entry.path());
+            }
+        }
+
+        // unlisted_since: set while there may be files that the checkpoint
+        // doesn't list, see remove_unlisted_parts. It stays set if deleting
+        // them fails: the next call tries again.
+        void save_kv_parts(state_locality::shared& s,
+            store_checkpoints& checkpoints, std::string const& parts_directory,
+            std::optional<std::filesystem::file_time_type>& unlisted_since)
+        {
+            // While the state locality is lost, the KV store's id is still
+            // that of the lost one
+            state_locality::in_use const current = present(s);
+            if (!current.conversations || !current.kv_store)
+                return;
+
+            // some file systems keep whole seconds only
+            auto const begin = std::filesystem::file_time_type::clock::now() -
+                std::chrono::seconds(2);
+            kv_store_stats const now = answer(
+                s, current.generation, get_kv_store_stats(current.kv_store));
+            bool const saved = checkpoints.save(s, current.generation,
+                now.added, now.sessions, [&](std::string const& path) {
+                    return save_kv_store(current.kv_store, path);
+                });
+
+            // The present checkpoint doesn't need them any more
+            if (saved)
+                unlisted_since = begin;
+            if (unlisted_since)
+            {
+                remove_unlisted_parts(parts_directory, *unlisted_since);
+                unlisted_since.reset();
+            }
+        }
+#endif
+
         // Writes the checkpoints until the state locality isn't watched any
-        // more, and then the last one
+        // more, and then the last ones
         void write_checkpoints(
             state_locality::shared& s, checkpoint_options const& options)
         {
-            std::filesystem::path const path =
-                std::filesystem::path(options.directory) / "conversations";
-            conversation_checkpoints checkpoints(path);
-            bool failed = false;    // the last one
+            std::filesystem::path const directory = options.directory;
+            store_checkpoints conversations(directory / "conversations");
+            store_checkpoints kv_store(directory / "kv-store");
+#if defined(ACCRETIX_HAVE_LLAMA)
+            std::optional<std::filesystem::file_time_type> unlisted_since;
+#endif
+            bool failed = false;    // the last time
             for (bool last = false; !last;)
             {
                 last = s.stopped.wait_for(options.every) ==
                     hpx::future_status::ready;
                 try
                 {
-                    checkpoints.save(s);
+                    std::filesystem::create_directories(directory);
+                    save_conversations(s, conversations);
+#if defined(ACCRETIX_HAVE_LLAMA)
+                    save_kv_parts(s, kv_store, options.kv_parts_directory(),
+                        unlisted_since);
+#endif
                     failed = false;
                 }
                 catch (std::exception const& e)
@@ -258,8 +330,9 @@ namespace agents {
                     failed = true;
                 }
             }
-            std::printf("state locality: %zu checkpoints written to %s\n",
-                checkpoints.written(), path.c_str());
+            std::printf("state locality: %zu checkpoints of the conversations "
+                        "and %zu of the KV store written to %s\n",
+                conversations.written(), kv_store.written(), directory.c_str());
         }
     }    // namespace
 

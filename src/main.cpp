@@ -382,9 +382,9 @@ namespace {
                  "--model-locality or --hub-locality",
                 kills.state != 0, on("state-locality") &&
                     (model_is_apart || hub_is_apart)},
-            need{"--checkpoint-dir needs --state-locality and --hub-locality",
+            need{"--checkpoint-dir needs --state-locality",
                 !vm["checkpoint-dir"].as<std::string>().empty(),
-                on("state-locality") && hub_is_apart},
+                on("state-locality")},
             need{"--checkpoint-every is from 1 to 86400000 (a day)",
                 true, count("checkpoint-every") != 0 &&
                     count("checkpoint-every") <= 86400000},
@@ -852,7 +852,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::function<hpx::id_type(hpx::id_type const&)> make_kv_store;
 #if defined(ACCRETIX_HAVE_LLAMA)
     if (vm["model-kv-store"].as<bool>())
-        make_kv_store = agents::create_kv_store_id;
+    {
+        make_kv_store = [parts = checkpoints_from(vm).kv_parts_directory()](
+                            hpx::id_type const& where) {
+            return agents::create_kv_store_id(where, parts);
+        };
+    }
 #endif
     hpx::id_type kv_store_id;
     // For tests: the state locality is killed once so many questions have an
@@ -1019,7 +1024,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         try
         {
             agents::kv_store_stats const k =
-                agents::get_kv_store_stats(kv_store_id);
+                agents::get_kv_store_stats(kv_store_id).get();
             std::printf("KV store: %zu conversations, %zu parts, %.1f MiB, "
                         "%zu parts added, %zu refused, owner epoch %llu\n",
                 k.sessions, k.parts,
@@ -1215,9 +1220,10 @@ namespace {
              "which a new hub continues the questions of a lost one; needs "
              "--model-kv-store or --hub-locality")
             ("checkpoint-dir", value<std::string>()->default_value(""),
-             "the state locality writes the open conversations to a file in "
-             "this directory from time to time; needs --state-locality and "
-             "--hub-locality; empty: no checkpoints")
+             "the state locality writes its stores to this directory from "
+             "time to time: with --hub-locality the open conversations, with "
+             "--model-kv-store the caches of the conversations; needs "
+             "--state-locality; empty: no checkpoints")
             ("checkpoint-every",
              value<std::size_t>()->default_value(static_cast<std::size_t>(
                  agents::checkpoint_options().every.count())),

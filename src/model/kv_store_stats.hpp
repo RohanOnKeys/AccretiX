@@ -7,10 +7,12 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 // What of the KV store (kv_store.hpp) is needed without llama.cpp's headers:
 // main creates the store, hands its id to the model and reports on it.
@@ -31,8 +33,14 @@ namespace agents {
     };
 
     // Creates the KV store on the given locality, with its id managed on
-    // locality 0, and returns its id
-    hpx::id_type create_kv_store_id(hpx::id_type const& where);
+    // locality 0, and returns its id. The directory is that of the parts in
+    // its checkpoints, see server::kv_store.
+    hpx::id_type create_kv_store_id(
+        hpx::id_type const& where, std::string const& parts_directory = {});
 
-    kv_store_stats get_kv_store_stats(hpx::id_type const& store);
+    hpx::future<kv_store_stats> get_kv_store_stats(hpx::id_type const& store);
+
+    // Writes a checkpoint of the store to the file, on the store's locality
+    hpx::future<void> save_kv_store(
+        hpx::id_type const& store, std::string const& path);
 }    // namespace agents

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -82,6 +83,13 @@ namespace agents {
             started_over    // it started at 0, the session was replaced
         };
 
+        // A part in the store never changes, so it is handed out without a
+        // copy
+        using stored_part = std::shared_ptr<session_part const>;
+
+        // the parts of a session, in order, from 0 without a gap
+        using session = std::vector<stored_part>;
+
         // Add a part of a session. Throws std::runtime_error, and keeps the
         // session as it was, if the part fails session_part_check, if it
         // doesn't start at 0 and the store has no part of its session, if
@@ -91,9 +99,12 @@ namespace agents {
         // sends the session again from 0 with its next part.
         added add(session_part part);
 
-        // The session's parts, in order, for engine::import_parts. Empty
-        // for a session the store doesn't have.
-        std::vector<session_part> parts(std::string const& session_id) const;
+        // The session's parts, in order. Empty for a session the store
+        // doesn't have.
+        session parts(std::string const& session_id) const;
+
+        // the parts of all sessions
+        std::vector<session> all_parts() const;
 
         // Forget a session, when its conversation has ended
         void erase(std::string const& session_id);
@@ -103,7 +114,7 @@ namespace agents {
             return sessions_.size();
         }
 
-        // the parts of all sessions
+        // the number of parts of all sessions
         std::size_t part_count() const noexcept;
 
         // the bytes of all parts' payloads
@@ -113,9 +124,6 @@ namespace agents {
         }
 
     private:
-        // the parts of a session, in order, from 0 without a gap
-        using session = std::vector<session_part>;
-
         // the hash of the session's tokens before position `at`, in
         // (0, end]
         static std::uint64_t tokens_hash_before(
@@ -124,10 +132,37 @@ namespace agents {
         friend class hpx::serialization::access;
 
         // for the component around the store, which moves with its locality
-        template <typename Archive>
-        void serialize(Archive& ar, unsigned)
+        void serialize(hpx::serialization::output_archive& ar, unsigned)
         {
-            ar & sessions_ & payload_bytes_;
+            ar << payload_bytes_ << sessions_.size();
+            for (auto const& [id, parts] : sessions_)
+            {
+                ar << id << parts.size();
+                for (stored_part const& p : parts)
+                    ar << *p;
+            }
+        }
+
+        void serialize(hpx::serialization::input_archive& ar, unsigned)
+        {
+            std::size_t sessions = 0;
+            ar >> payload_bytes_ >> sessions;
+            for (; sessions != 0; --sessions)
+            {
+                std::string id;
+                std::size_t parts = 0;
+                ar >> id >> parts;
+                session& s = sessions_[id];
+                s.reserve(parts);
+                for (; parts != 0; --parts)
+                {
+                    // in its place before it is read: the payload may arrive
+                    // after this has returned
+                    auto const p = std::make_shared<session_part>();
+                    s.push_back(p);
+                    ar >> *p;
+                }
+            }
         }
 
         std::map<std::string, session> sessions_;
