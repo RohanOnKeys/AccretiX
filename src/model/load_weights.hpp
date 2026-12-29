@@ -27,11 +27,15 @@ namespace agents::detail {
         std::function<std::size_t(ggml_tensor const*, std::size_t* page_size)>
             size;
 
-        // copies whole tiles to the device; false if it can't. Called from one
-        // thread at a time.
+        // Copy whole tiles to the device, and back from it; false if that isn't
+        // possible. Called from one thread at a time. Without get, all tiles
+        // are sent.
         std::function<bool(ggml_tensor const*, std::size_t offset,
             std::size_t size, void const* data)>
             set;
+        std::function<bool(ggml_tensor const*, std::size_t offset,
+            std::size_t size, void* data)>
+            get;
     };
 
     // Those of the device in this process; empty if it has none
@@ -42,11 +46,16 @@ namespace agents::detail {
     {
         std::size_t tiles = 0;
         std::size_t values = 0;
+        std::size_t kept = 0;    // not sent: the device had these tiles
     };
 
     // Makes a model whose weights come from the source: as tiles, if the
     // device takes them and the source has them, otherwise as ggml's values,
     // which the device converts if it has to. Throws if that fails.
+    //
+    // A device that stays open when a model ends still has its tiles, and the
+    // next model of the same file gets the same places for them. Those whose
+    // checksums are right aren't sent again.
     llama_model_ptr load_model(weights_source const& source,
         llama_model_params params, tile_functions const& tiles,
         loaded_weights* loaded = nullptr);

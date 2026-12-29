@@ -212,7 +212,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--think-us` | 1000 | how long the scripted model thinks per request |
 | `--model-file` | | a language model (GGUF) instead of the scripted one, needs `ACCRETIX_WITH_LLAMA` |
 | `--model-send-weights` | off | locality 0 reads the model file and sends the weights to the language model, also to one that replaces a lost one; the model's locality needs no file then |
-| `--model-converted-weights` | | with `--model-send-weights`: the file that llama.cpp's `llama-tensix-weights` has made from the model file, so that a model on Tensix cores doesn't convert the weights itself. It has to be made again when the model file changes: AccretiX can't tell a model whose weights have only got other values |
+| `--model-converted-weights` | | with `--model-send-weights`: the file that llama.cpp's `llama-tensix-weights` has made from the model file, so that a model on Tensix cores doesn't convert the weights itself. Weights that are still on the card from the model before, with the right checksums, aren't sent again. It has to be made again when the model file changes: AccretiX can't tell a model whose weights have only got other values |
 | `--model-threads` | 8 | llama.cpp's compute threads, which are HPX threads; the model's locality gets at least as many worker threads |
 | `--model-sample-on-device` | on | a device that computes the model's logits also picks the tokens, so that the logits aren't copied to the host; without effect on the CPU |
 | `--model-kept` | -1 | the conversations whose caches are kept beyond `--places`, each in a sequence of the engine that doesn't decode; -1: `--agents` minus `--places` |
