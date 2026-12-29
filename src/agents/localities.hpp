@@ -105,6 +105,10 @@ namespace agents {
 
             // whether it runs on one of the hosts, not on this machine
             bool on_hosts = false;
+
+            // Always on the first of the hosts, not on the next one in turn. If
+            // a lost locality may still run there, a new one can't be started.
+            bool on_first_host = false;
         };
         own_locality hub;
         own_locality model;
@@ -158,6 +162,7 @@ namespace agents {
             bool leaving(hpx::id_type const& locality) const;
             hpx::future<void> leave(hpx::id_type const& locality) const;
             bool kill(hpx::id_type const& locality) const;
+            bool end_process(hpx::id_type const& locality) const;
             void finish();
 
             // Counts an agent on a locality until release() is called with
@@ -175,6 +180,7 @@ namespace agents {
             HPX_DEFINE_COMPONENT_ACTION(started_localities, leaving)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, leave)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, kill)
+            HPX_DEFINE_COMPONENT_ACTION(started_localities, end_process)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, finish)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, occupy)
             HPX_DEFINE_COMPONENT_ACTION(started_localities, release)
@@ -275,6 +281,11 @@ namespace agents {
         // already.
         bool kill(hpx::id_type const& locality) const;
 
+        // Whether the process of a started locality that is gone has ended for
+        // certain. Ends it if it still runs. False for a locality that is
+        // still there, or that wasn't started on locality 0.
+        bool end_process(hpx::id_type const& locality) const;
+
         // Prepares the end of the application, when the hub has finished:
         // waits for the localities that leave, ends those that supervision
         // took for lost, and removes those that were killed. Becomes ready
@@ -340,6 +351,9 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents_started_leave_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::kill_action, agents_started_kill_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::started_localities::end_process_action,
+    agents_started_end_process_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::started_localities::finish_action,
     agents_started_finish_action)

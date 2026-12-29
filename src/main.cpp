@@ -22,6 +22,7 @@
 #include "agents/localities.hpp"
 #include "agents/questions.hpp"
 #include "agents/state_locality.hpp"
+#include "model/held_device.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model.hpp"
 
@@ -160,7 +161,9 @@ namespace {
     agents::locality_options::own_locality model_locality_from(
         hpx::program_options::variables_map const& vm)
     {
-        return own_locality_from(vm, "model-locality", true);
+        auto result = own_locality_from(vm, "model-locality", true);
+        result.on_first_host = !vm["hold-card"].as<std::string>().empty();
+        return result;
     }
 
     // Whether the model runs on one of the --hosts
@@ -379,6 +382,13 @@ namespace {
                 kills.hub != 0, hub_is_apart},
             need{"--kill-after=model needs --model-locality",
                 kills.model != 0, model_is_apart},
+            need{"--hold-card needs --model-locality",
+                !vm["hold-card"].as<std::string>().empty(), model_is_apart},
+            need{"--hold-card and --tensix=card would both use the card's "
+                 "Tensix cores",
+                !vm["hold-card"].as<std::string>().empty(),
+                vm.count("tensix") == 0 ||
+                    !vm["tensix"].as<std::string>().starts_with("card")},
             need{"--fail-next-model needs --kill-after=model",
                 on("fail-next-model"), kills.model != 0},
             need{"--state-locality needs --model-kv-store or --hub-locality",
@@ -460,6 +470,11 @@ namespace {
         lo.model = model_locality_from(vm);
         lo.start_timeout =
             std::chrono::seconds(vm["start-timeout"].as<std::size_t>());
+
+        // A model that is ended before its process has exited doesn't give the
+        // device's queue back
+        if (!vm["hold-card"].as<std::string>().empty())
+            lo.leave_timeout = std::chrono::seconds(120);
 
         // the started localities watch locality 0 as well, with the same
         // time: without --detect-ms, the one configured here
@@ -551,6 +566,34 @@ namespace {
             return hpx::new_<agents::model>(
                 hpx::named_target(where, hpx::find_root_locality()), options);
         };
+    }
+
+    // The exit code if all is right, but the device wasn't closed (--hold-card)
+    constexpr int device_left_open = 3;
+
+    // Opens the device that the models use, if they get its queue from a holder
+    void hold_device(std::optional<agents::held_device>& held,
+        hpx::program_options::variables_map const& vm,
+        agents::started_localities const& started)
+    {
+        std::string const program = vm["hold-card"].as<std::string>();
+        if (program.empty())
+            return;
+
+        agents::locality_options const localities = locality_options_from(vm);
+        agents::held_device_options options{
+            .holder = {.program = program,
+                .directory = vm["hold-card-dir"].as<std::string>()}};
+        if (localities.model.on_hosts)
+        {
+            options.host = localities.hosts.front();
+            options.ssh_options = localities.ssh_options;
+        }
+
+        hpx::chrono::high_resolution_timer const timer;
+        held.emplace(std::move(options), started);
+        std::printf("opened the device in %.3f s\n", timer.elapsed());
+        std::fflush(stdout);
     }
 
     // The same with the KV store on the state locality: each model gets the
@@ -920,41 +963,80 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     // The model on a locality of its own, which locality 0 replaces with a
     // new one on a new locality if it is lost
+    std::optional<agents::held_device> held;    // outlives the models
     std::optional<agents::kept_model> kept_apart;
-    if (model_apart(vm))
+    bool failed = false;
+    try
     {
-        hpx::chrono::high_resolution_timer const timer;
-        // for tests: only the first model can be created
-        agents::model_maker const make_first =
-            [&make_model, first = std::make_shared<std::atomic<bool>>(true)](
-                hpx::id_type const& where) {
-                if (!first->exchange(false, std::memory_order_relaxed))
-                    throw std::runtime_error("--fail-next-model");
-                return make_model(where);
-            };
-        kept_apart.emplace(
-            vm["fail-next-model"].as<bool>() ? make_first : make_model,
-            started);
-        std::printf(
-            "started the model's locality, with %zu threads, in %.3f s\n",
-            model_locality_from(vm).threads, timer.elapsed());
-        std::fflush(stdout);    // the questions may take a long time
+        if (model_apart(vm))
+        {
+            hold_device(held, vm, started);
+            agents::model_maker const make_apart =
+                held ? held->with_queue(make_model) : make_model;
+
+            hpx::chrono::high_resolution_timer const timer;
+            // for tests: only the first model can be created
+            agents::model_maker const make_first =
+                [make_apart, first = std::make_shared<std::atomic<bool>>(true)](
+                    hpx::id_type const& where) {
+                    if (!first->exchange(false, std::memory_order_relaxed))
+                        throw std::runtime_error("--fail-next-model");
+                    return make_apart(where);
+                };
+            kept_apart.emplace(
+                vm["fail-next-model"].as<bool>() ? make_first : make_apart,
+                started);
+            std::printf(
+                "started the model's locality, with %zu threads, in %.3f s\n",
+                model_locality_from(vm).threads, timer.elapsed());
+            std::fflush(stdout);    // the questions may take a long time
+        }
+    }
+    catch (std::exception const& e)
+    {
+        std::fprintf(stderr, "there is no model: %s\n", e.what());
+        failed = true;
+    }
+
+    // Ends the localities, once nobody uses the model and the stores any more.
+    // Not in a catch block, as this waits. An exception that leaves hpx_main
+    // would abort the program, and with it their orderly end.
+    bool closed = true;    // the device, if there is one to close
+    auto const end_localities = [&]() {
+        kept_apart.reset();
+        state.reset();
+        std::size_t const names_left = agents::count_agent_names();
+        if (names_left != 0)
+            std::fprintf(stderr, "names of agents left: %zu\n", names_left);
+        if (held)
+            closed = held->close();
+        if (started)
+            started.finish().get();
+        return names_left == 0;
+    };
+    if (failed)
+    {
+        end_localities();
+        hpx::finalize();
+        return 1;
     }
 
 #if defined(ACCRETIX_HAVE_MCP)
     if (serve)
     {
-        int const result = answer_mcp(vm, make_model, kept_apart, options);
-        // stop watching the localities before they end
-        kept_apart.reset();
-        state.reset();
-        std::size_t const names_left = agents::count_agent_names();
-        if (names_left != 0)
-            std::printf("names of agents left: %zu\n", names_left);
-        if (started)
-            started.finish().get();
+        int result = 1;
+        try
+        {
+            result = answer_mcp(vm, make_model, kept_apart, options);
+        }
+        catch (std::exception const& e)
+        {
+            std::fprintf(stderr, "--serve-mcp: %s\n", e.what());
+        }
+        if (!end_localities())
+            result = 1;
         hpx::finalize();
-        return names_left == 0 ? result : 1;
+        return result == 0 && !closed ? device_left_open : result;
     }
 #endif
 
@@ -963,7 +1045,6 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool const hub_locality = hub_apart(vm);
     hpx::chrono::high_resolution_timer const timer;
     agents::answered_questions answered;
-    bool failed = false;
     try
     {
         answered = hub_locality ?
@@ -982,18 +1063,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     }
     double const seconds = timer.elapsed();
 
-    // An exception that leaves hpx_main aborts the program, and with it the
-    // orderly end of the started localities. Not in the catch block, as this
-    // waits.
     if (failed)
     {
-        kept_apart.reset();
-        state.reset();
-        std::size_t const names_left = agents::count_agent_names();
-        if (names_left != 0)
-            std::fprintf(stderr, "names of agents left: %zu\n", names_left);
-        if (started)
-            started.finish().get();
+        end_localities();
         hpx::finalize();
         return 1;
     }
@@ -1014,12 +1086,12 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::size_t stores = 0;
     if (state)
     {
-        agents::state_locality::in_use const last = state->get();
-        stores = state->created();
-        kv_store_id = last.kv_store;
-        std::printf("stores created on the state locality: %zu\n", stores);
         try
         {
+            // Waits for the next ones if they were lost, and throws if there
+            // are none
+            agents::state_locality::in_use const last = state->get();
+            kv_store_id = last.kv_store;
             agents::conversation_store_stats const c =
                 agents::conversation_store(last.conversations).stats().get();
             std::printf("conversation store: %zu conversations, %zu written, "
@@ -1027,13 +1099,23 @@ int hpx_main(hpx::program_options::variables_map& vm)
                 c.conversations, c.written, c.refused,
                 static_cast<unsigned long long>(c.owner));
         }
-        catch (hpx::exception const& e)
+        catch (std::exception const& e)
         {
             // the state locality may be lost again just now
             std::printf("conversation store: no stats: %s\n", e.what());
         }
+        stores = state->created();
+        std::printf("stores created on the state locality: %zu\n", stores);
         state.reset();
     }
+
+    agents::locality_counts localities;
+    if (started)
+        localities = started.counts();
+
+    // As early as possible: nothing that fails later leaves the device open
+    if (held)
+        closed = held->close();
 
     tally const t =
         print_answers(tasks, answered, seconds, vm["print-steps"].as<bool>());
@@ -1088,9 +1170,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // those that are still there, together with this one.
     if (started)
     {
-        agents::locality_counts const n = started.counts();
         std::printf("localities started: %zu, gone during the run: %zu\n",
-            n.started, n.gone);
+            localities.started, localities.gone);
         started.finish().get();
     }
     hpx::finalize();
@@ -1125,10 +1206,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
             "the hub was killed, but no question was continued from the "
             "conversation store\n");
     }
-    return answers_ok && kinds_ok && kernels_ok && hubs_ok && models_ok &&
-            stores_ok && continued_ok && names_left == 0 ?
-        0 :
-        1;
+    bool const all_ok = answers_ok && kinds_ok && kernels_ok && hubs_ok &&
+        models_ok && stores_ok && continued_ok && names_left == 0;
+    if (all_ok && !closed)
+        return device_left_open;
+    return all_ok ? 0 : 1;
 }
 
 namespace {
@@ -1252,6 +1334,15 @@ namespace {
              "--hosts; off: next to the hub. With --hub-locality every hub "
              "uses it, so that it outlives a lost hub. Default: here with "
              "--model-file, unless hpxrun.py starts several localities")
+            ("hold-card", value<std::string>()->default_value(""),
+             "path of hold_card, a program of TheHPXProject's tt-metal on "
+             "this machine, which has to be the card's: it opens the card "
+             "once, and each model gets the card's command queue from it, so "
+             "that a new model can go on after a lost one. The model runs on "
+             "the first of the --hosts then; needs --model-locality")
+            ("hold-card-dir", value<std::string>()->default_value("/tmp"),
+             "an existing directory, here and on the model's host, for the "
+             "files of --hold-card")
             ("state-locality", flag(false),
              "the stores live on a locality of their own on this machine, "
              "the state locality, which locality 0 starts, and replaces with "
