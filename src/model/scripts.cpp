@@ -9,9 +9,19 @@
 #include "agents/conversation.hpp"
 #include "agents/router.hpp"
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 namespace agents {
+
+    namespace {
+
+        bool has_failed(step const& s)
+        {
+            return !s.error.empty();
+        }
+    }    // namespace
 
     tool_call choose_next_call(conversation const& c)
     {
@@ -25,6 +35,16 @@ namespace agents {
                 return {"ask_coordinator_agent", {}};
             return {
                 is_about("plate") ? "ask_plate_agent" : "ask_rod_agent", {}};
+        }
+
+        // The scripts count the calls and take their results. Calls that have
+        // failed gave none, so without them a script chooses the same call
+        // again, until the agent has used up its steps.
+        if (std::ranges::any_of(c.steps, has_failed))
+        {
+            conversation valid = c;
+            std::erase_if(valid.steps, has_failed);
+            return choose_next_call(valid);
         }
 
         // each kind of agent has a script of its own, the rod by default

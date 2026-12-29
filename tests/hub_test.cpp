@@ -358,6 +358,27 @@ namespace {
         HPX_TEST(failed_with(hub.ask(point_question, kind), "no room for it"));
         hub.finish().get();
     }
+
+    // Every step takes longer than the hub waits for it, as if a tool hung,
+    // although all localities are there. The hub doesn't try it forever: the
+    // question ends without an answer, but with the reason.
+    void test_hanging_step()
+    {
+        agents::hub_options options;
+        options.step_timeout = std::chrono::seconds(1);
+        agents::model const m = new_model(2000000);    // 2 s for each request
+        agents::hub const hub = agents::create_hub(m, options);
+
+        agents::outcome const o =
+            hub.ask(point_question, agents::rod_definition().kind()).get();
+        HPX_TEST(!o.history.is_done());
+        HPX_TEST(o.history.steps.empty());
+        HPX_TEST(o.failure.find("failed 3 times") != std::string::npos);
+        HPX_TEST_EQ(o.reasons.size(), std::size_t(3));
+        HPX_TEST_EQ(o.restored, std::size_t(2));
+        HPX_TEST_EQ(m.get_requests(), std::size_t(3));
+        hub.finish().get();
+    }
 }    // namespace
 
 int main()
@@ -372,6 +393,7 @@ int main()
     test_destroyed();
     test_remote();
     test_no_next_model();
+    test_hanging_step();
 
     // Every hub releases its agents: no name of one is left
     HPX_TEST_EQ(agents::count_agent_names(), std::size_t(0));

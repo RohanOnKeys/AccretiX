@@ -63,7 +63,7 @@ namespace agents {
         // none of them empty. The conversation has the steps before this one.
         //
         // A wrong call must not throw: the model sees the error, and can try
-        // again.
+        // again. What a tool throws means that it has failed (see run_tool).
         void (*run)(conversation const& c, step& s, services& available);
     };
 
@@ -125,6 +125,11 @@ namespace agents {
     //
     // A wrong call doesn't throw, as it isn't an error of the program. It gives
     // a step with an error text. The model sees that and can try again.
+    //
+    // The same goes for a tool that throws: the agent is fine, only its tool
+    // has failed. Except for an agent that asks others
+    // (definition::coordinates): its tools throw if the hub or the other agent
+    // is lost, which is the hub's to handle, so this throws again.
     //
     // \param d          the definition of the agent, which has the tool
     // \param c          the conversation so far

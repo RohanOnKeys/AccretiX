@@ -248,7 +248,7 @@ The program sets HPX's `--hpx:expect-connecting-localities` itself, so it doesn'
 | `--kill-every` | 0 | kill a started locality after this many steps of all agents together; needs `--start-localities` |
 | `--leave-every` | 0 | let a started locality leave after this many steps of all agents together; needs `--start-localities` |
 | `--replace-gone` | off | start a new locality for each started one that is gone; needs `--start-localities` |
-| `--step-timeout` | 600 | seconds the hub waits for one step of an agent before it gives the agent up |
+| `--step-timeout` | 600 | seconds the hub waits for one step of an agent before it gives the agent up, and a new one does the step again; if the same step fails three times although no locality was lost, the question ends without an answer |
 | `--max-steps` | 30 | steps of an agent before it gives up its question |
 | `--require-right` | on | off: the exit code doesn't depend on the answers, for the tests with a small language model, which check the rest |
 | `--hub-locality` | `here` with `--model-file`, unless `hpxrun.py` starts several localities or with `--serve-mcp` | the hub, and the model unless it has a locality of its own (`--model-locality`), live on a locality of their own, which the host starts, and starts again if it is lost: `here`, on this machine (also `--hub-locality` alone), or `hosts`, on one of the `--hosts`. `off`: on the first locality |

@@ -855,6 +855,12 @@ namespace agents {
         // the model that p asks
         detail::model_in_use used;
 
+        // How often the next step has failed although nobody was lost: the
+        // agent's tool or the model hangs, or the model fails. A step that
+        // fails because a locality is lost doesn't count.
+        std::size_t failures = 0;
+        constexpr std::size_t max_failures = 3;
+
         // The limit is for real models, which can go round in circles.
         while (!c.is_done() && c.steps.size() < options.max_steps)
         {
@@ -866,6 +872,7 @@ namespace agents {
             // the agent's locality if the agent is lost, empty if there was
             // no agent
             hpx::id_type where;
+            bool in_step = false;
             try
             {
                 // Creating can fail: the chosen locality may have ended just
@@ -887,7 +894,10 @@ namespace agents {
                     ++o.cleared;
                 }
 
+                in_step = true;
                 c = do_step(p, options);
+                in_step = false;
+                failures = 0;
                 stored.write(c);
                 if (!c.is_done() &&
                     !exercise(p, o, state_.storage, options, state_.shared))
@@ -941,8 +951,18 @@ namespace agents {
             bool const agent_lost = where && options.started &&
                 options.started.wait_for_fate(where, wait_until::suspected) !=
                     locality_fate::answers;
-            if (!agent_lost)
-                models.wait_to_ask_again(used, options.started);
+            if (agent_lost || models.wait_to_ask_again(used, options.started) ||
+                !in_step)
+                continue;
+
+            if (++failures == max_failures)
+            {
+                o.failure =
+                    hpx::util::format("the same step has failed {} times: {}",
+                        failures, o.reasons.back());
+                --o.restored;    // no new agent continues
+                break;
+            }
         }
 
         // The outcome stands: the model forgets the conversation
