@@ -7,14 +7,17 @@
 """Asks AccretiX's agents through the MCP server, as a client that shares no
 code with it: it writes and reads the messages of the protocol itself.
 
-    mcp_test.py --questions=FILE [--tool=ask] [--expect-lost] [--kill]
+    mcp_test.py --questions=FILE [--tool=ask] [--require-right=N]
+        [--expect-tool=NAME:TEXT] [--expect-lost] [--kill]
         -- accretix_mcp [options]
 
 All questions of the file are asked at the same time. Succeeds if all answers
 are right, the server refuses what it should, and ends with 0. With
---expect-lost, agents have to be lost while they work. With --kill, AccretiX is
-killed after the answers: a call then has an error, and the server doesn't end
-with 0.
+--require-right, N right answers are enough, for small language models. With
+--expect-tool, the server has to offer this tool, with TEXT in its description.
+With --expect-lost, agents have to be lost while they work. With --kill,
+AccretiX is killed after the answers: a call then has an error, and the server
+doesn't end with 0.
 """
 
 import argparse
@@ -88,6 +91,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--questions", required=True)
     parser.add_argument("--tool", default="ask")
+    parser.add_argument("--require-right", type=int)
+    parser.add_argument("--expect-tool")
     parser.add_argument("--expect-lost", action="store_true")
     parser.add_argument("--kill", action="store_true")
     parser.add_argument("command", nargs="+")
@@ -96,13 +101,19 @@ def main():
     client = Client(args.command)
     client.initialize()
 
-    tools = [t["name"] for t in client.request("tools/list")["result"]["tools"]]
+    tools = {t["name"]: t["description"]
+             for t in client.request("tools/list")["result"]["tools"]}
     print("tools:", ", ".join(tools))
     failed = 0
     for name in ("ask", "ask_rod_agent", "ask_plate_agent",
                  "ask_coordinator_agent"):
         if name not in tools:
             print("missing:", name)
+            failed += 1
+    if args.expect_tool:
+        name, text = args.expect_tool.split(":", 1)
+        if text not in tools.get(name, ""):
+            print("missing:", name, "with the description", text)
             failed += 1
 
     questions = parse_questions(args.questions)
@@ -122,7 +133,10 @@ def main():
         else:
             print("wrong:", question, json.dumps(r))
     print(right, "of", len(questions), "right,", lost, "agents lost")
-    failed += len(questions) - right
+    required = args.require_right
+    if required is None:
+        required = len(questions)
+    failed += max(required - right, 0)
     if args.expect_lost and lost == 0:
         print("no agent was lost")
         failed += 1

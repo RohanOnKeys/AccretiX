@@ -902,6 +902,47 @@ if(ACCRETIX_WITH_MCP)
     --kill
   )
 
+  # An agent from a Python file is offered like the others, with the description
+  # from the file. The scripted model doesn't know its questions, a small
+  # language model answers some of them.
+  if(ACCRETIX_WITH_PYTHON)
+    set(cooling "--expect-tool=ask_cooling_agent:Answers how long a hot rod")
+    add_mcp_test(
+      python_listed
+      TOOL
+      ask_rod_agent
+      QUESTIONS
+      heat.txt
+      CHECKS
+      "${cooling}"
+      OPTIONS
+      --python-tools=${PROJECT_SOURCE_DIR}/examples/cooling.py
+    )
+    if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
+      add_mcp_test(
+        python_asked
+        TOOL
+        ask_cooling_agent
+        QUESTIONS
+        ../examples/cooling.txt
+        CHECKS
+        "${cooling}"
+        --require-right=1
+        OPTIONS
+        --python-tools=${PROJECT_SOURCE_DIR}/examples/cooling.py
+        --model-file=${model_file}
+        --model-threads=1
+        --places=1
+        --agents=1
+        --max-steps=6
+      )
+      set_tests_properties(
+        mcp.python_asked PROPERTIES TIMEOUT 900 WORKING_DIRECTORY
+                                    "${PROJECT_BINARY_DIR}"
+      )
+    endif()
+  endif()
+
   # The server and AccretiX end while a call is open or during the start
   add_test(
     NAME mcp.end
