@@ -18,8 +18,13 @@ namespace agents {
     // members).
     struct language_model_options
     {
-        // the model, a GGUF file
+        // The model, a GGUF file. With weights below it is only its name in
+        // messages.
         std::string path;
+
+        // The source (weights_source.hpp) that the model gets its weights from,
+        // instead of reading the file; invalid: none
+        hpx::id_type weights;
 
         // A file for a measurement of the prefill that sessions save, one
         // line for each request; empty: none. A model that is created again

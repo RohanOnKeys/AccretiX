@@ -7,8 +7,11 @@
 #include "model/engine_setup.hpp"
 
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/timing.hpp>
 
 #include "model/language_model_options.hpp"
+#include "model/load_weights.hpp"
+#include "model/weights_source.hpp"
 
 // llama.cpp: the model and its chat templates, and its HPX engine
 #include "chat.h"
@@ -21,6 +24,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -58,8 +62,22 @@ namespace agents::detail {
 
         init_llama();
 
-        model_.reset(llama_model_load_from_file(
-            options.path.c_str(), llama_model_default_params()));
+        if (options.weights)
+        {
+            hpx::chrono::high_resolution_timer const timer;
+            loaded_weights loaded;
+            model_ = load_model(weights_source(options.weights),
+                llama_model_default_params(), device_tile_functions(), &loaded);
+            std::printf("language model: %zu bytes of weights sent, %zu of "
+                        "them as tiles, in %.3f s\n",
+                loaded.tiles + loaded.values, loaded.tiles, timer.elapsed());
+            std::fflush(stdout);    // this process may be killed later
+        }
+        else
+        {
+            model_.reset(llama_model_load_from_file(
+                options.path.c_str(), llama_model_default_params()));
+        }
         if (!model_)
         {
             throw std::runtime_error(
