@@ -153,13 +153,8 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 **Done**
 
 - [`src/agents/localities.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/localities.cpp) starts localities while the program runs (`--start-localities`, on this machine or over ssh with `--hosts`) and adds them to HPX's supervision. It notices when they are gone, lets them leave (`--leave-every`), kills them for tests (`--kill-every`) and replaces them (`--replace-gone`). Agents on a lost locality continue elsewhere from their last step.
-- Stage 3 found 18 problems in HPX, and all of them are fixed on HPX's master, in [section 6.2](#62-merged) under "Localities that come and go, and supervision" and the groups after it. HPX had to learn to:
-  - disconnect a locality while calls are waiting, and shut down although others were killed or have left;
-  - notice a loss in bounded time, that of locality 0 as well, and tell every observer. A silent locality is suspected after half the detection time ([#8982](https://github.com/TheHPXProject/hpx/pull/8982));
-  - find supervision registries again, and give each launched locality an id that is never used again;
-  - migrate components while localities are lost.
+- Stage 3 found 18 problems in HPX, all fixed on HPX's master since ([section 6.2](#62-merged), "Localities that come and go, and supervision" and the groups after it). HPX can now disconnect a locality while calls are waiting, shut down although others were killed or have left, and migrate components while localities are lost. It notices a loss in bounded time, that of locality 0 as well, and suspects a silent locality after half the detection time.
 - **The hub and the language model on localities of their own by default** ([AccretiX#62](https://github.com/TheHPXProject/AccretiX/pull/62), 2026-12-27): locality 0 starts and watches them, and has little else that can fail. If no new model can be created after a loss, the questions end with an error instead of waiting forever ([AccretiX#63](https://github.com/TheHPXProject/AccretiX/pull/63)).
-- `discovery_lost_locality` and `discovery_auto_join` in HPX's CI: they hung now and then, when the root locality stood still for some seconds and a worker took it for dead. Since [hpx#8973](https://github.com/TheHPXProject/hpx/pull/8973) (merged 2026-12-26) they survive such a pause of up to about 10 s, and fail instead of hanging after a longer one. Two other supervision tests miss their peer in the same way; [hpx#9096](https://github.com/TheHPXProject/hpx/pull/9096) (merged 2026-12-29) fixes them.
 
 **Missing**
 
