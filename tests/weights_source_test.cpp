@@ -337,7 +337,8 @@ namespace {
     {
         llama_backend_init();
         llama_model_params params = llama_model_default_params();
-        params.use_extra_bufts = false;    // as in load_model
+        // as llama_model_init_from_user() does, with which load_model() loads
+        params.use_extra_bufts = false;
         std::vector<float> const expected = logits(
             llama_model_ptr(llama_model_load_from_file(model.c_str(), params))
                 .get());
