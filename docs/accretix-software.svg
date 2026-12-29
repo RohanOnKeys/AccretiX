@@ -42,7 +42,9 @@
 <text x='414' y='213' font-size='11.5' fill='#57606a'>plan, and call tools</text>
 </g>
 <g>
-<rect x='592' y='172' width='128' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<path d='M704 180A8 8 0 0 1 712 188V228A8 8 0 0 1 704 236H608A8 8 0 0 1 600 228' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
+<path d='M712 188A8 8 0 0 1 720 196V236A8 8 0 0 1 712 244H616A8 8 0 0 1 608 236' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
+<rect x='592' y='172' width='112' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
 <text x='606' y='195' font-size='13' font-weight='600' fill='#1f2328'>Tools</text>
 <text x='606' y='213' font-size='11.5' fill='#57606a'>run simulations</text>
 </g>
