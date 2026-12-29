@@ -6,7 +6,7 @@
 
 # Builds the demonstrator in three ways, and runs the tests of each: without and
 # with the language model (job "build"), and with the tools on Tensix cores and
-# MCP (job "tensix").
+# MCP (job "tensix"). The last two can also run tools written in Python.
 #
 # CMake leaves out the tests whose needs aren't met, for instance without the
 # simulator of the Tensix cores. So before the tests run, the number of tests
@@ -84,14 +84,18 @@ jobs:
         fi
         echo "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031  $f" | sha256sum -c
 
+    - name: Get Python for the tools written in it
+      uses: ./.github/actions/get-python
+
     # The language model through the engine installed in the image. This adds the
-    # tests of the KV store and of the replies, which need no model, and those
-    # with the test model (demo.model.*).
+    # tests of the KV store and of the replies, which need no model, those with
+    # the test model (demo.model.*), and those of the tools written in Python.
     - name: Configure with the language model
       shell: bash
       run: |
         cmake -S . -B build-llama -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DACCRETIX_WITH_LLAMA=ON \
+          -DACCRETIX_WITH_LLAMA=ON -DACCRETIX_WITH_PYTHON=ON \
+          -DPython_ROOT_DIR="$PWD/python" -DPython_FIND_ABI="ANY;ANY;ANY;ON" \
           -DACCRETIX_TEST_MODEL="$PWD/test-model/Qwen3-0.6B-Q8_0.gguf"
 
     - name: Build with the language model
@@ -102,8 +106,9 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 65
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 7
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 72
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 8
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'python_agents')" -ge 6
         ctest --test-dir build-llama --output-on-failure
 
   # The demonstrator with the tools' kernels on Tensix cores, simulated: in the
@@ -128,11 +133,16 @@ jobs:
         apt-get update
         apt-get install -y --no-install-recommends libssl-dev
 
+    - name: Get Python for the tools written in it
+      uses: ./.github/actions/get-python
+
     - name: Configure
       shell: bash
       run: |
         cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-          -DACCRETIX_WITH_TENSIX=ON -DACCRETIX_WITH_MCP=ON
+          -DACCRETIX_WITH_TENSIX=ON -DACCRETIX_WITH_MCP=ON \
+          -DACCRETIX_WITH_PYTHON=ON -DPython_ROOT_DIR="$PWD/python" \
+          -DPython_FIND_ABI="ANY;ANY;ANY;ON"
 
     - name: Build
       shell: bash
@@ -142,7 +152,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 100
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 107
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 40
-        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 7
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 9
         ctest --test-dir build --output-on-failure
