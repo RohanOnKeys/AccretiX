@@ -25,6 +25,15 @@ The design of AccretiX's KV store (2026-12-24), the component behind the KV back
 
 Reusing the longest common prefix trims what the engine kept past `matched`, but leaves the cache of `[0, matched)` unchanged, so the store's parts of that range stay right. Each part carries `from` and a hash of the session's tokens before `from`. On an append whose hash matches, the store cuts the session back to `from` first. The engine's next part then starts at the kept prefix ([llama.cpp#9](https://github.com/TheHPXProject/llama.cpp/pull/9), [AccretiX#17](https://github.com/TheHPXProject/AccretiX/pull/17)).
 
+## Rows and tiles
+
+llama.cpp's cache has a row of numbers for each token. The Tensix cores keep theirs in tiles of 32 x 32 numbers, so a part with rows has to be converted twice, once on its way to the store and once on its way back, by the cores of the card's node. A part can therefore also have the tiles as they are (`session_kv_layout::tile`):
+
+- **The store keeps the parts as they come.** Appending, cutting back and checkpoints work the same way with both.
+- **It converts only when a model asks for the other layout** (`parts(session_id, layout)`), for instance if the model goes on without the card. The conversion runs on the host, outside the store's lock: about 0.5 s for 1056 tokens of Qwen3-4B on one core. It rounds, as the rows have F16 and the tiles BF16 numbers; without it a restored cache is the same byte for byte.
+- **A part with tiles has whole rows of tiles, 32 tokens each,** also if it begins or ends inside one. Two parts can therefore share a row of tiles; the later part's counts. `from` and `to` stay exact.
+- **All parts of a conversation have the same layout.** The store refuses a part with another one, and the engine then sends the conversation from its beginning.
+
 ## Order and stale writers
 
 - HPX doesn't order the actions sent to one component. So the engine sends a session's next part only after the previous one has arrived (a chain of futures per session, [llama.cpp#8](https://github.com/TheHPXProject/llama.cpp/pull/8)); the model's `part_sink` returns the future of `add_part`. Parts of different sessions go in parallel.
@@ -97,4 +106,4 @@ Done:
    - evictions from one shared cache to the store and imports back at the next turn ([llama.cpp#12](https://github.com/TheHPXProject/llama.cpp/pull/12), [AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38)); `heat.txt` with 8192 cells, more conversations than fit at once, 30 of 30;
    - the store on the state locality ([AccretiX#52](https://github.com/TheHPXProject/AccretiX/pull/52)).
 
-Open: runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.
+Open: the engine sending and loading parts with tiles, and the model asking for its engine's layout; runs of `mixed.txt` with more conversations than fit, and a migration of the store during a run.

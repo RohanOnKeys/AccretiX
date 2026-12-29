@@ -14,6 +14,7 @@
 #include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -29,6 +30,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -52,6 +54,12 @@ namespace agents {
         // its replacement started. An erased session takes no more parts
         // until the next claim, so a part still on its way when the
         // conversation ends can't bring the session back.
+        //
+        // The store keeps the parts as they come: with the rows of
+        // llama.cpp's cache, or with the tiles of a device that keeps its
+        // cache so (the Tensix cores; session_parts.h has the formats). It
+        // converts them when a model asks for the other layout, here, as the
+        // host is faster at it than the cores of the card's nodes.
         //
         // A checkpoint (hpx::util::save_checkpoint_to_file with the client)
         // of a store with a directory for its parts holds only which parts
@@ -81,7 +89,8 @@ namespace agents {
             std::uint64_t claim();
             session_parts_store::added add_part(
                 session_part part, std::uint64_t owner);
-            std::vector<session_part> parts(std::string session_id) const;
+            std::vector<session_part> parts(std::string session_id,
+                std::optional<session_kv_layout> layout) const;
             void erase(std::string session_id, std::uint64_t owner);
             kv_store_stats stats() const;
 
@@ -183,12 +192,14 @@ namespace agents {
                 this->get_id(), std::move(part), owner);
         }
 
-        // see session_parts_store::parts
-        hpx::future<std::vector<session_part>> parts(
-            std::string session_id) const
+        // The session's parts, see session_parts_store::parts. With a layout
+        // that differs from theirs, the store converts them, see
+        // session_parts_with_layout; the future holds an error if it can't.
+        hpx::future<std::vector<session_part>> parts(std::string session_id,
+            std::optional<session_kv_layout> layout = {}) const
         {
             return hpx::async<server::kv_store::parts_action>(
-                this->get_id(), std::move(session_id));
+                this->get_id(), std::move(session_id), layout);
         }
 
         // Forgets a session, when its conversation has ended. It takes no

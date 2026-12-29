@@ -18,7 +18,7 @@
 #include <type_traits>
 #include <vector>
 
-// A layout is seven 32-bit integers without padding: HPX copies it as it
+// A layout is eight 32-bit integers without padding: HPX copies it as it
 // is, and calls serialize() only where the two ends differ in endianness.
 static_assert(std::has_unique_object_representations_v<session_kv_layout>);
 HPX_IS_BITWISE_SERIALIZABLE(session_kv_layout)
@@ -27,7 +27,7 @@ template <typename Archive>
 void serialize(Archive& ar, session_kv_layout& l, unsigned)
 {
     ar & l.n_layer & l.n_head_kv & l.head_dim_k & l.head_dim_v;
-    ar & l.k_type & l.v_type & l.v_trans;
+    ar & l.k_type & l.v_type & l.v_trans & l.tile;
 }
 
 // HPX serializes a part field by field and its payload as it is, not a

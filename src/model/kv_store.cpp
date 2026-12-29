@@ -28,6 +28,7 @@
 #include <ios>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -205,7 +206,8 @@ namespace agents {
             }
         }
 
-        std::vector<session_part> kv_store::parts(std::string session_id) const
+        std::vector<session_part> kv_store::parts(std::string session_id,
+            std::optional<session_kv_layout> const layout) const
         {
             session_parts_store::session stored;
             {
@@ -213,15 +215,17 @@ namespace agents {
                 stored = store_.parts(session_id);
             }
 
-            // session_part_copy copies the payloads with memmove (see
-            // session_bytes_copy)
-            std::vector<session_part> copies;
-            copies.reserve(stored.size());
-            std::ranges::transform(stored, std::back_inserter(copies),
+            // The parts don't change, so they are read without the lock
+            if (stored.empty())
+                return {};
+            std::vector<session_part const*> parts;
+            parts.reserve(stored.size());
+            std::ranges::transform(stored, std::back_inserter(parts),
                 [](session_parts_store::stored_part const& p) {
-                    return session_part_copy(*p);
+                    return p.get();
                 });
-            return copies;
+            return session_parts_with_layout(
+                parts, layout.value_or(stored.front()->header.layout));
         }
 
         void kv_store::erase(std::string session_id, std::uint64_t const owner)
