@@ -65,6 +65,36 @@ namespace {
         HPX_TEST_EQ(answer.arguments.size(), std::size_t(1));
         HPX_TEST_EQ(answer.arguments[0], 18.0);
     }
+
+    // A call that has failed is chosen again, and its result isn't used
+    void test_failed_calls()
+    {
+        using agents::choose_next_call;
+
+        agents::conversation c;
+        c.kind.name = "rod";
+        c.question = "The left end has 100 degrees, the right end 0, and the "
+                     "rest starts at 20 degrees. What is the temperature of "
+                     "point 10 after 200 steps?";
+
+        for (double const result : {0.0, 42.0})
+        {
+            agents::tool_call const call = choose_next_call(c);
+            agents::step failed = done(call, 7);
+            failed.error = "the tool has failed";
+            c.steps.push_back(failed);
+
+            agents::tool_call const again = choose_next_call(c);
+            HPX_TEST_EQ(again.name, call.name);
+            HPX_TEST(again.arguments == call.arguments);
+            c.steps.push_back(done(again, result));
+        }
+
+        agents::tool_call const answer = choose_next_call(c);
+        HPX_TEST_EQ(answer.name, std::string("answer"));
+        HPX_TEST_EQ(answer.arguments.size(), std::size_t(1));
+        HPX_TEST_EQ(answer.arguments[0], 42.0);
+    }
 }    // namespace
 
 int main()
@@ -76,6 +106,8 @@ int main()
     // other words between the step and the points
     test_difference(
         "After 200 steps, how much warmer is point 3 than point 11?");
+
+    test_failed_calls();
 
     return hpx::util::report_errors();
 }

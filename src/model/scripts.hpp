@@ -19,6 +19,7 @@ namespace agents {
     // a tool. The routing (router.hpp) gets the kind of agent whose words the
     // question has, each kind of agent the call of its script below, the rod
     // by default.
+    // The scripts don't see calls that have failed.
     tool_call choose_next_call(conversation const& c);
 
     // The next call of a tool of agents/rod.cpp, for the questions about the
