@@ -122,6 +122,13 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The conversation store with its checkpoints, on one locality and on both
+add_unit_test(
+  conversation_store conversation_store MOVED
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # The KV store's parts of each conversation (model/session_parts_store.hpp),
 # with synthetic parts in llama.cpp's format
 if(ACCRETIX_WITH_LLAMA)
@@ -297,6 +304,7 @@ function(add_demo_tests prefix)
   # program fails if it continues none. The state locality is killed: the hub
   # writes its open questions into the new store. Both: first the hub's
   # locality, then the state locality, whose next store the new hub writes to.
+  # The first and the last also write checkpoints.
   add_demo_test(
     ${prefix}hub_locality_killed_stored
     1
@@ -304,6 +312,8 @@ function(add_demo_tests prefix)
     --hub-locality
     --state-locality
     --kill-after=hub:10
+    --checkpoint-dir=${PROJECT_BINARY_DIR}/checkpoints/${prefix}hub
+    --checkpoint-every=50
     ${ARGN}
   )
   add_demo_test(
@@ -322,7 +332,13 @@ function(add_demo_tests prefix)
     --hub-locality
     --state-locality
     --kill-after=hub:10,state:20
+    --checkpoint-dir=${PROJECT_BINARY_DIR}/checkpoints/${prefix}state_and_hub
+    --checkpoint-every=50
     ${ARGN}
+  )
+  set_tests_properties(
+    demo.${prefix}hub_locality_killed_stored demo.${prefix}state_and_hub_killed
+    PROPERTIES FAIL_REGULAR_EXPRESSION " 0 checkpoints written"
   )
 endfunction()
 

@@ -48,7 +48,7 @@ namespace agents {
 
         std::uint64_t conversation_store::claim()
         {
-            std::lock_guard<hpx::mutex> l(mtx_);
+            std::lock_guard<hpx::spinlock> l(mtx_);
             return ++owner_;
         }
 
@@ -60,7 +60,7 @@ namespace agents {
                 throw std::invalid_argument(
                     "the conversation store keeps numbered questions only");
             }
-            std::lock_guard<hpx::mutex> l(mtx_);
+            std::lock_guard<hpx::spinlock> l(mtx_);
             check_owner(owner, "a write");
             std::uint64_t const number = c.number;
             conversations_.insert_or_assign(number, std::move(c));
@@ -69,7 +69,7 @@ namespace agents {
 
         conversation conversation_store::read(std::uint64_t const number) const
         {
-            std::lock_guard<hpx::mutex> l(mtx_);
+            std::lock_guard<hpx::spinlock> l(mtx_);
             auto const it = conversations_.find(number);
             return it != conversations_.end() ? it->second : conversation{};
         }
@@ -77,14 +77,14 @@ namespace agents {
         void conversation_store::erase(
             std::uint64_t const number, std::uint64_t const owner)
         {
-            std::lock_guard<hpx::mutex> l(mtx_);
+            std::lock_guard<hpx::spinlock> l(mtx_);
             check_owner(owner, "an erasure");
             conversations_.erase(number);
         }
 
         conversation_store_stats conversation_store::stats() const
         {
-            std::lock_guard<hpx::mutex> l(mtx_);
+            std::lock_guard<hpx::spinlock> l(mtx_);
             return {conversations_.size(), written_, refused_, owner_};
         }
     }    // namespace server

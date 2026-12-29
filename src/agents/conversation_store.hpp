@@ -7,6 +7,10 @@
 #pragma once
 
 #include <hpx/hpx.hpp>
+#include <hpx/modules/checkpoint.hpp>
+#include <hpx/modules/distribution_policies.hpp>
+#include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include "agents/conversation.hpp"
@@ -14,6 +18,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <type_traits>
 #include <utility>
 
 namespace agents {
@@ -75,14 +82,18 @@ namespace agents {
             }
             conversation_store& operator=(conversation_store&&) = delete;
 
+            // Also what a checkpoint holds, which HPX takes while the hub goes
+            // on writing. A spinlock, as a migration may get here on a thread
+            // that isn't HPX's.
             template <typename Archive>
             void serialize(Archive& ar, unsigned)
             {
+                std::lock_guard<hpx::spinlock> l(mtx_);
                 ar & conversations_ & written_ & refused_ & owner_;
             }
 
         private:
-            mutable hpx::mutex mtx_;
+            mutable hpx::spinlock mtx_;
             std::map<std::uint64_t, conversation> conversations_;
             std::size_t written_ = 0;
             std::size_t refused_ = 0;
@@ -150,6 +161,21 @@ namespace agents {
         {
             return hpx::async<server::conversation_store::stats_action>(
                 this->get_id());
+        }
+
+    private:
+        // How HPX creates the store again from a checkpoint
+        // (hpx::util::restore_checkpoint_from_file): with its id managed on
+        // locality 0, like that of a new one
+        friend conversation_store tag_invoke(
+            hpx::util::restore_component_state_t,
+            std::type_identity<conversation_store>,
+            std::shared_ptr<server::conversation_store>&& state,
+            hpx::id_type const& where)
+        {
+            return hpx::new_<server::conversation_store>(
+                hpx::named_target(where, hpx::find_root_locality()),
+                std::move(*state));
         }
     };
 

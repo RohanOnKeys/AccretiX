@@ -382,6 +382,12 @@ namespace {
                  "--model-locality or --hub-locality",
                 kills.state != 0, on("state-locality") &&
                     (model_is_apart || hub_is_apart)},
+            need{"--checkpoint-dir needs --state-locality and --hub-locality",
+                !vm["checkpoint-dir"].as<std::string>().empty(),
+                on("state-locality") && hub_is_apart},
+            need{"--checkpoint-every is from 1 to 86400000 (a day)",
+                true, count("checkpoint-every") != 0 &&
+                    count("checkpoint-every") <= 86400000},
             need{"--kill-every needs --start-localities",
                 count("kill-every") != 0, started_for_agents},
             need{"--leave-every needs --start-localities",
@@ -393,6 +399,18 @@ namespace {
         auto const missing = std::ranges::find_if(
             needs, [](need const& n) { return n.given && !n.met; });
         return missing == needs.end() ? std::string() : missing->why;
+    }
+
+    // The state locality may have another working directory
+    agents::checkpoint_options checkpoints_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        std::string const& directory = vm["checkpoint-dir"].as<std::string>();
+        return {directory.empty() ?
+                std::string() :
+                std::filesystem::absolute(directory).string(),
+            std::chrono::milliseconds(
+                vm["checkpoint-every"].as<std::size_t>())};
     }
 
     // The options of the hub from the command line, without the started
@@ -845,7 +863,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (vm["state-locality"].as<bool>())
     {
         hpx::chrono::high_resolution_timer const timer;
-        state.emplace(started, make_kv_store);
+        state.emplace(started, make_kv_store, checkpoints_from(vm));
         std::printf("started the state locality in %.3f s\n", timer.elapsed());
         kill_state = {kills.state, [&state] { return state->kill(); }};
     }
@@ -1196,6 +1214,14 @@ namespace {
              "store, and with --hub-locality the conversation store, from "
              "which a new hub continues the questions of a lost one; needs "
              "--model-kv-store or --hub-locality")
+            ("checkpoint-dir", value<std::string>()->default_value(""),
+             "the state locality writes the open conversations to a file in "
+             "this directory from time to time; needs --state-locality and "
+             "--hub-locality; empty: no checkpoints")
+            ("checkpoint-every",
+             value<std::size_t>()->default_value(static_cast<std::size_t>(
+                 agents::checkpoint_options().every.count())),
+             "milliseconds between two checkpoints, at most a day")
             ("hosts", value<std::string>()->default_value(""),
              "where the started localities run, in turn, separated by "
              "commas; empty: on this machine. They are started with ssh")

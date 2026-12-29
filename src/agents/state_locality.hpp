@@ -12,12 +12,24 @@
 #include "agents/localities.hpp"
 #include "model/model.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace agents {
+
+    // The checkpoints of the conversation store (#69)
+    struct checkpoint_options
+    {
+        // where the state locality writes them, an absolute path; empty: none
+        std::string directory;
+
+        // the time between two of them
+        std::chrono::milliseconds every{10000};
+    };
 
     // The state locality (--state-locality, #20): a started locality of its
     // own, without agents, on the host, with the conversation store and the
@@ -32,6 +44,12 @@ namespace agents {
     // the new KV store can't import yet; the hub writes each open question
     // into the new conversation store with its next step. No answer
     // changes.
+    //
+    // With a directory for checkpoints, the state locality writes the open
+    // conversations there from time to time, and once more at the end. If
+    // locality 0 is lost, they are what is left of them. The program
+    // doesn't read them yet (hpx::util::restore_checkpoint_from_file creates
+    // a store from one).
     class state_locality
     {
     public:
@@ -47,10 +65,12 @@ namespace agents {
         // \param started        the started localities, on locality 0
         // \param make_kv_store  creates a KV store on the given locality, and
         //                       returns its id; empty: no KV store
+        // \param checkpoints    see checkpoint_options
         state_locality(started_localities const& started,
-            std::function<hpx::id_type(hpx::id_type const&)> make_kv_store);
+            std::function<hpx::id_type(hpx::id_type const&)> make_kv_store,
+            checkpoint_options checkpoints = {});
 
-        // Stops watching the state locality
+        // Stops watching the state locality, after the last checkpoint
         ~state_locality();
 
         state_locality(state_locality const&) = delete;
@@ -81,5 +101,6 @@ namespace agents {
     private:
         std::shared_ptr<shared> shared_;
         hpx::future<void> watching_;
+        hpx::future<void> saving_;    // invalid without checkpoints
     };
 }    // namespace agents
