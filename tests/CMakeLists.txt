@@ -122,6 +122,13 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# Ending a process on another host, which this machine stands in for
+add_unit_test(
+  process_end process_end
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # The conversation store with its checkpoints, on one locality and on both
 add_unit_test(
   conversation_store conversation_store MOVED
@@ -664,6 +671,22 @@ add_test(
     --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
 )
 set_tests_properties(demo.model_paused PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
+# The model's locality on another host is lost while its process still runs:
+# locality 0 ends it, or tells that the host doesn't answer
+foreach(host answers silent)
+  add_test(
+    NAME demo.remote_model_lost.${host}
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/remote_model_lost_test.py" ${host}
+      $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+      --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
+  )
+  set_tests_properties(
+    demo.remote_model_lost.${host} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+  )
+endforeach()
 
 # The agents over MCP: a client that shares no code with the server asks all
 # questions of a file at the same time
