@@ -37,16 +37,17 @@
 <text x='54' y='213' font-size='11.5' fill='#57606a'>creates an agent per question</text>
 </g>
 <g>
-<rect x='400' y='172' width='144' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
-<text x='414' y='195' font-size='13' font-weight='600' fill='#1f2328'>Agents</text>
-<text x='414' y='213' font-size='11.5' fill='#57606a'>plan, and call tools</text>
+<path d='M704 176A8 8 0 0 1 712 184V240A8 8 0 0 1 704 248H416A8 8 0 0 1 408 240' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
+<path d='M712 184A8 8 0 0 1 720 192V248A8 8 0 0 1 712 256H424A8 8 0 0 1 416 248' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
+<rect x='400' y='168' width='304' height='72' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<rect x='412' y='180' width='134' height='48' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='424' y='200' font-size='13' font-weight='600' fill='#1f2328'>Agents</text>
+<text x='424' y='217' font-size='11.5' fill='#57606a'>plan, and call tools</text>
 </g>
 <g>
-<path d='M704 180A8 8 0 0 1 712 188V228A8 8 0 0 1 704 236H608A8 8 0 0 1 600 228' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
-<path d='M712 188A8 8 0 0 1 720 196V236A8 8 0 0 1 712 244H616A8 8 0 0 1 608 236' fill='none' stroke='#8a8f98' stroke-width='1.25' stroke-dasharray='4 4'/>
-<rect x='592' y='172' width='112' height='56' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
-<text x='606' y='195' font-size='13' font-weight='600' fill='#1f2328'>Tools</text>
-<text x='606' y='213' font-size='11.5' fill='#57606a'>run simulations</text>
+<rect x='580' y='180' width='112' height='48' rx='8' fill='none' stroke='#8a8f98' stroke-width='1.25'/>
+<text x='592' y='200' font-size='13' font-weight='600' fill='#1f2328'>Tools</text>
+<text x='592' y='217' font-size='11.5' fill='#57606a'>run simulations</text>
 </g>
 <g>
 <rect x='40' y='284' width='208' height='56' rx='8' fill='#eef1f5' stroke='#8a8f98' stroke-width='1.25'/>
@@ -60,10 +61,10 @@
 </g>
 <path d='M248 188H400' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-end='url(#n-e)'/>
 <text x='324' y='180' font-size='11.5' text-anchor='middle' fill='#57606a'>creates</text>
-<path d='M544 200H592' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#n-s)' marker-end='url(#n-e)'/>
-<text x='568' y='191' font-size='11.5' text-anchor='middle' fill='#57606a'>call</text>
-<path d='M472 228V284' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#n-s)' marker-end='url(#n-e)'/>
-<text x='482' y='260' font-size='11.5' fill='#57606a'>ask</text>
+<path d='M546 208H580' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#n-s)' marker-end='url(#n-e)'/>
+<text x='563' y='199' font-size='11.5' text-anchor='middle' fill='#57606a'>call</text>
+<path d='M472 256V284' fill='none' stroke='#8a8f98' stroke-width='1.25' marker-start='url(#n-s)' marker-end='url(#n-e)'/>
+<text x='482' y='274' font-size='11.5' fill='#57606a'>ask</text>
 <g>
 <path d='M248 312H400' fill='none' stroke='#2f6fdf' stroke-width='2.25' marker-start='url(#hi-s)' marker-end='url(#hi-e)'/>
 <path d='M364 312V212H400' fill='none' stroke='#2f6fdf' stroke-width='2.25' marker-end='url(#hi-e)'/>
