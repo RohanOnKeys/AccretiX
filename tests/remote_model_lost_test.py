@@ -28,8 +28,9 @@ import time
 
 LIMIT = 100    # seconds for everything, less than the test may take
 
-# Writes the process of each locality it starts, and when, to the file pids.
-# The host named in the file silent doesn't answer.
+# Writes the process of each locality it starts to the file pids, and creates the
+# file too_early if the one before still runs then. The host named in the file
+# silent doesn't answer.
 SSH = """#!/bin/sh
 dir=$(dirname "$0")
 while [ "$1" != "--" ]; do shift; done
@@ -39,14 +40,17 @@ case $command in
 *--hpx:connect*)
     old=$(tail -n 1 "$dir/pids" 2>/dev/null)
     if grep -qs ") [^Z] " "/proc/$old/stat"; then
-        echo "the process before still runs"
+        touch "$dir/too_early"
     fi
     setsid /bin/sh -c "$command" &
     echo $! >> "$dir/pids"
     wait $!
     ;;
 *)
-    sleep 2    # the next model has to wait for this
+    # The next model has to wait for this. Longer than it takes to remove the lost
+    # locality (5 s), which it waits for anyway, and less than the 10 s that the
+    # program gives the end of a process
+    sleep 8
     exec /bin/sh -c "$command"
     ;;
 esac
@@ -110,7 +114,7 @@ def run(program, directory, output, silent):
             problems.append("the process is still there")
     code = program.wait(max(1, END - time.monotonic()))
 
-    if not silent and "the process before still runs" in read(output):
+    if not silent and os.path.exists(f"{directory}/too_early"):
         problems.append("the next model started before the end of the last")
 
     pids = pids_in(directory)
@@ -137,8 +141,8 @@ def main():
                     f"--hosts={hosts}", "--think-us=400000",
                     "--detect-ms=2000"],
                 stdout=out, stderr=subprocess.STDOUT,
-                env=os.environ | {
-                    "PATH": f"{directory}:{os.environ['PATH']}"})
+                env={**os.environ,
+                     "PATH": f"{directory}:{os.environ['PATH']}"})
         try:
             code, problems = run(program, directory, output, silent)
         except subprocess.TimeoutExpired:
