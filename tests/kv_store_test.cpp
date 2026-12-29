@@ -5,11 +5,12 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // The KV store as a component: parts added and read back through its
-// actions, a refused part as an error at the sender, owner epochs and erased
-// sessions, and the store moving to every other locality with its sessions
-// and its owner. The moves need more than one locality: the test
-// kv_store_moved runs it with hpxrun.py on 2, and it prints to how many other
-// localities it moved the store. And the store's checkpoints, on each locality.
+// actions, also in the other layout, a refused part as an error at the
+// sender, owner epochs and erased sessions, and the store moving to every
+// other locality with its sessions and its owner. The moves need more than
+// one locality: the test kv_store_moved runs it with hpxrun.py on 2, and it
+// prints to how many other localities it moved the store. And the store's
+// checkpoints, on each locality.
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_main.hpp>
@@ -38,6 +39,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -92,6 +94,65 @@ namespace {
         store.erase("a", owner).get();
         HPX_TEST(store.parts("a").get().empty());
         HPX_TEST_EQ(store.stats().get().payload_bytes, std::size_t(0));
+    }
+
+    // A session with tiles and one with rows, on the given locality: each comes
+    // back as it is, and in the other layout if the model asks for that
+    void test_layouts(
+        hpx::id_type const& where, std::filesystem::path const& directory)
+    {
+        agents::kv_store const store = agents::create_kv_store(where);
+        std::uint64_t const owner = store.claim().get();
+        session_kv_layout const rows = synthetic::wide_layout();
+        session_kv_layout const tiles = session_layout_with_tiles(rows);
+        std::vector<llama_token> const t = make_tokens(70, 100);
+        std::vector<session_part> with_tiles;
+        std::vector<session_part> with_rows;
+        for (auto const& [from, to] :
+            {std::pair(0u, 40u), std::pair(40u, 50u), std::pair(50u, 70u)})
+        {
+            with_tiles.push_back(
+                synthetic::make_tiles_part(t, from, to, "tiles"));
+            store.add_part(with_tiles.back(), owner).get();
+            with_rows.push_back(make_part(t, from, to, "rows", 7, rows));
+            store.add_part(with_rows.back(), owner).get();
+        }
+
+        HPX_TEST(same_parts(store.parts("tiles").get(), with_tiles));
+        HPX_TEST(same_parts(store.parts("tiles", tiles).get(), with_tiles));
+        HPX_TEST(same_parts(store.parts("rows", rows).get(), with_rows));
+
+        std::vector<session_part> const as_rows =
+            store.parts("tiles", rows).get();
+        HPX_TEST_EQ(as_rows.size(), std::size_t(3));
+        HPX_TEST(as_rows.front().header.layout == rows);
+        HPX_TEST(same_parts(as_rows,
+            session_parts_with_layout(
+                {&with_tiles[0], &with_tiles[1], &with_tiles[2]}, rows)));
+
+        std::vector<session_part> const as_tiles =
+            store.parts("rows", tiles).get();
+        HPX_TEST(same_parts(
+            as_tiles, {synthetic::make_tiles_part(t, 0, 70, "rows")}));
+
+        // the store has what it had
+        HPX_TEST(same_parts(store.parts("tiles").get(), with_tiles));
+        HPX_TEST(store.parts("unknown", tiles).get().empty());
+
+        // a store from a checkpoint has them with their layouts, too
+        std::filesystem::path const path = directory / "kv-store-layouts";
+        hpx::util::save_checkpoint_to_file(store, path.string()).get();
+        agents::kv_store const loaded =
+            hpx::util::restore_checkpoint_from_file<agents::kv_store>(
+                where, path.string())
+                .get();
+        HPX_TEST(same_parts(loaded.parts("tiles").get(), with_tiles));
+        HPX_TEST(same_parts(loaded.parts("rows").get(), with_rows));
+
+        // another model's layout
+        session_kv_layout other = tiles;
+        other.n_layer = 3;
+        HPX_TEST_THROW(store.parts("tiles", other).get(), std::exception);
     }
 
     // Only the current owner writes, and an erased session takes no parts
@@ -165,6 +226,11 @@ namespace {
             added::appended);
         HPX_TEST(hold(store.parts("big").get(), big, "big"));
 
+        // a session with tiles
+        std::vector<session_part> const tiles = {
+            synthetic::make_tiles_part(big, 0, 40, "tiles")};
+        HPX_TEST(store.add_part(tiles.front(), owner).get() == added::appended);
+
         // an erased session, which stays erased after the moves
         std::vector<llama_token> const c = make_tokens(10, 900);
         HPX_TEST(store.add_part(make_part(c, 0, 10, "c"), owner).get() ==
@@ -187,11 +253,12 @@ namespace {
         HPX_TEST(hpx::get_colocation_id(store.get_id()).get() == there);
         HPX_TEST(hold(store.parts("b").get(), t, "b"));
         HPX_TEST(hold(store.parts("big").get(), big, "big"));
+        HPX_TEST(same_parts(store.parts("tiles").get(), tiles));
         HPX_TEST_THROW(store.add_part(make_part(c, 0, 10, "c"), owner).get(),
             std::exception);
         agents::kv_store_stats const s = store.stats().get();
-        HPX_TEST_EQ(s.parts, std::size_t(5));
-        HPX_TEST_EQ(s.added, std::size_t(6));
+        HPX_TEST_EQ(s.parts, std::size_t(6));
+        HPX_TEST_EQ(s.added, std::size_t(7));
         HPX_TEST_EQ(s.refused, std::size_t(2));
         HPX_TEST_EQ(s.owner, owner);
     }
@@ -421,6 +488,7 @@ int main()
     for (hpx::id_type const& where : hpx::find_all_localities())
     {
         std::filesystem::create_directories(directory);
+        test_layouts(where, directory);
         test_checkpoints(where, directory, "");
         test_checkpoints(where, directory, (directory / "parts").string());
         test_damaged_parts(where, directory);

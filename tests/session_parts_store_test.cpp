@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <stdexcept>
 #include <string>
@@ -48,6 +49,47 @@ namespace {
         std::ranges::transform(s, std::back_inserter(parts),
             [](session_parts_store::stored_part const& p) { return *p; });
         return parts;
+    }
+
+    // Parts with tiles: neighbours can share a row of tiles, also after the
+    // session was cut back inside one
+    void test_tiles()
+    {
+        using added = session_parts_store::added;
+        using synthetic::make_tiles_part;
+        session_parts_store store;
+        auto const holds = [&](std::vector<llama_token> const& t) {
+            session_part const whole =
+                make_tiles_part(t, 0, static_cast<std::uint32_t>(t.size()));
+            return same_parts(
+                {session_parts_merge(copies(store.parts("s")))}, {whole});
+        };
+
+        std::vector<llama_token> const t = make_tokens(100, 100);
+        HPX_TEST(store.add(make_tiles_part(t, 0, 40)) == added::appended);
+        HPX_TEST(store.add(make_tiles_part(t, 40, 45)) == added::appended);
+        HPX_TEST(store.add(make_tiles_part(t, 45, 100)) == added::appended);
+        HPX_TEST(holds(t));
+
+        // inside a part, and at the end of one inside a row of tiles
+        std::vector<llama_token> const t2 = continue_tokens(t, 70, 20, 500);
+        HPX_TEST(store.add(make_tiles_part(t2, 70, 90)) == added::truncated);
+        HPX_TEST(holds(t2));
+        std::vector<llama_token> const t3 = continue_tokens(t2, 45, 3, 900);
+        HPX_TEST(store.add(make_tiles_part(t3, 45, 48)) == added::truncated);
+        HPX_TEST_EQ(store.parts("s").size(), std::size_t(3));
+        HPX_TEST(holds(t3));
+        HPX_TEST_EQ(store.payload_bytes(), bytes_of(store, {"s"}));
+
+        // The model goes on with rows, for instance on a CPU: the store
+        // refuses the next part, and takes the session from its beginning
+        std::vector<llama_token> const t4 = continue_tokens(t3, 48, 4, 1300);
+        HPX_TEST_THROW(
+            store.add(make_part(t4, 48, 52, "s", 7, synthetic::wide_layout())),
+            std::runtime_error);
+        HPX_TEST(holds(t3));
+        HPX_TEST(store.add(make_part(t4, 0, 52, "s", 7,
+                     synthetic::wide_layout())) == added::started_over);
     }
 }    // namespace
 
@@ -143,6 +185,8 @@ int main()
     HPX_TEST(store.parts("s").empty());
     HPX_TEST_EQ(store.sessions(), std::size_t(1));
     HPX_TEST_EQ(store.payload_bytes(), bytes_of(store, {"u"}));
+
+    test_tiles();
 
     return hpx::util::report_errors();
 }

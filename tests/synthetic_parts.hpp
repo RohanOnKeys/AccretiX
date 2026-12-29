@@ -73,6 +73,35 @@ namespace synthetic {
         return p;
     }
 
+    // A layout whose rows can become tiles
+    inline session_kv_layout wide_layout()
+    {
+        session_kv_layout l = layout();
+        l.head_dim_k = 64;
+        l.head_dim_v = 32;
+        return l;
+    }
+
+    // The part [from, to) with tiles, as a device would send it: whole rows of
+    // tiles, with the session's values before `from`
+    inline session_part make_tiles_part(std::vector<llama_token> const& tokens,
+        std::uint32_t from, std::uint32_t to, std::string const& id = "s")
+    {
+        std::uint32_t const start = from / session_tile * session_tile;
+        session_part const rows =
+            make_part(tokens, start, to, id, 7, wide_layout());
+        session_part p = session_parts_with_layout(
+            {&rows}, session_layout_with_tiles(wide_layout()))
+                             .front();
+        p.header.from = from;
+        p.header.prefix_hash = session_tokens_hash(tokens.data(), from);
+        p.payload.erase(p.payload.begin(),
+            p.payload.begin() +
+                static_cast<std::ptrdiff_t>(4 * std::size_t(from - start)));
+        session_part_seal(p);
+        return p;
+    }
+
     inline std::vector<llama_token> make_tokens(
         std::size_t n, llama_token first)
     {
@@ -116,6 +145,8 @@ namespace synthetic {
                     x.header.from == y.header.from &&
                     x.header.to == y.header.to &&
                     x.header.prefix_hash == y.header.prefix_hash &&
+                    x.header.model_id == y.header.model_id &&
+                    x.header.layout == y.header.layout &&
                     x.payload == y.payload;
             });
     }
