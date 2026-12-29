@@ -46,24 +46,81 @@ namespace agents {
         std::size_t created = 0;
         std::exception_ptr failed;    // no next stores, get() throws it
 
+        // the last checkpoints of this run, empty: none yet
+        std::string saved_conversations;
+        std::string saved_kv_store;
+
         hpx::promise<void> stop;
         hpx::shared_future<void> stopped = stop.get_future().share();
     };
 
     namespace {
 
+        // Restores a store from its checkpoint if there is one, otherwise or
+        // if that fails creates a new one. Both return the store's id.
+        template <typename Restore, typename Create>
+        hpx::id_type restored_or_new(char const* const what,
+            std::string const& path, Restore const& restore,
+            Create const& create)
+        {
+            if (!path.empty())
+            {
+                try
+                {
+                    hpx::id_type id = restore(path);
+                    std::printf("state locality: the next %s comes from its "
+                                "checkpoint\n",
+                        what);
+                    return id;
+                }
+                catch (std::exception const& e)
+                {
+                    std::fprintf(stderr,
+                        "state locality: the next %s is empty, its "
+                        "checkpoint can't be read: %s\n",
+                        what, e.what());
+                }
+            }
+            return create();
+        }
+
         // Creates the stores on a newly started locality on this machine
         // (the host), which gets no agents, and returns them and the
         // locality
         std::pair<state_locality::in_use, hpx::id_type> start_stores(
-            state_locality::shared const& s, std::uint64_t const generation)
+            state_locality::shared& s, std::uint64_t const generation)
         {
             hpx::id_type const where =
                 s.started.start(locality_use::state).target;
+            std::string saved_conversations;
+            std::string saved_kv_store;
+            {
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                saved_conversations = s.saved_conversations;
+                saved_kv_store = s.saved_kv_store;
+            }
+
             state_locality::in_use stores;
-            stores.conversations = create_conversation_store(where);
+            stores.conversations = restored_or_new(
+                "conversation store", saved_conversations,
+                [&](std::string const& path) {
+                    return hpx::util::restore_checkpoint_from_file<
+                        conversation_store>(where, path)
+                        .get()
+                        .get_id();
+                },
+                [&]() { return create_conversation_store(where); });
+#if defined(ACCRETIX_HAVE_LLAMA)
             if (s.make_kv_store)
-                stores.kv_store = s.make_kv_store(where);
+            {
+                stores.kv_store = restored_or_new(
+                    "KV store", saved_kv_store,
+                    [&](std::string const& path) {
+                        return restore_kv_store_id(where, path);
+                    },
+                    [&]() { return s.make_kv_store(where); });
+            }
+#endif
             stores.generation = generation;
             return {stores, where};
         }
@@ -222,6 +279,11 @@ namespace agents {
                 return written_;
             }
 
+            std::string path() const
+            {
+                return path_.string();
+            }
+
         private:
             std::filesystem::path path_;
             // the generation and the two numbers of the last one
@@ -239,10 +301,15 @@ namespace agents {
             conversation_store const store(current.conversations);
             conversation_store_stats const now =
                 answer(s, current.generation, store.stats());
-            checkpoints.save(s, current.generation, now.written,
-                now.conversations, [&](std::string const& path) {
+            bool const saved = checkpoints.save(s, current.generation,
+                now.written, now.conversations, [&](std::string const& path) {
                     return hpx::util::save_checkpoint_to_file(store, path);
                 });
+            if (saved)
+            {
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                s.saved_conversations = checkpoints.path();
+            }
         }
 
 #if defined(ACCRETIX_HAVE_LLAMA)
@@ -282,9 +349,14 @@ namespace agents {
                     return save_kv_store(current.kv_store, path);
                 });
 
-            // The present checkpoint doesn't need them any more
+            // The present checkpoint doesn't need the files of other parts any
+            // more
             if (saved)
+            {
                 unlisted_since = begin;
+                std::lock_guard<hpx::mutex> l(s.mtx);
+                s.saved_kv_store = checkpoints.path();
+            }
             if (unlisted_since)
             {
                 remove_unlisted_parts(parts_directory, *unlisted_since);

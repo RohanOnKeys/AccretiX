@@ -42,20 +42,24 @@ namespace agents {
     // own, without agents, on the host, with the conversation store and the
     // KV store if there is one, so that a failure in them can't take down
     // locality 0. Lives on locality 0: creates the stores on a locality it
-    // starts, and once that locality is gone creates new, empty stores on
-    // another new one and gives them to the model (model::use_kv_store) and
-    // the hub (hub::replace_conversation_store) it serves.
-    //
-    // What the lost stores held is gone. The model sends each session from
-    // its beginning again with its next part, and prefills a conversation
-    // the new KV store can't import yet; the hub writes each open question
-    // into the new conversation store with its next step. No answer
-    // changes.
+    // starts, and once that locality is gone creates new stores on another
+    // new one and gives them to the model (model::use_kv_store) and the hub
+    // (hub::replace_conversation_store) it serves.
     //
     // With a directory for checkpoints, the state locality writes both
-    // stores there from time to time, and once more at the end. If locality
-    // 0 is lost, they are what is left. The program doesn't read them yet
-    // (hpx::util::restore_checkpoint_from_file creates a store from one).
+    // stores there from time to time, and once more at the end. The new
+    // stores are created from the last checkpoints of this run, or empty
+    // where there is none or it can't be read.
+    //
+    // What the new stores lack comes again: the hub writes each open question
+    // with its next step. The model sends a session from its beginning again
+    // if the store misses a part before the next one, and prefills what it
+    // can't import. What they have too much goes: the hub and the model erase
+    // what has ended since the checkpoint. A session with more tokens than
+    // its conversation is cut back by the model's engine. No answer changes.
+    //
+    // If locality 0 is lost, the checkpoints are what is left. The program
+    // doesn't start from them yet.
     class state_locality
     {
     public:

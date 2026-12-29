@@ -11,6 +11,7 @@
 #include <hpx/hpx_main.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include "agents/conversation_store.hpp"
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
 #include "agents/hub.hpp"
@@ -232,6 +233,47 @@ namespace {
         full.finish().get();
     }
 
+    // The next conversation store may come from a checkpoint: the hub erases
+    // the questions answered since, and writes the open ones there
+    void test_next_store()
+    {
+        agents::hub_options options;
+        options.numbered = 3;
+        options.conversations.store =
+            agents::create_conversation_store(hpx::find_here());
+        agents::hub const hub = agents::create_hub(new_model(20000), options);
+        agents::agent_kind const kind = agents::rod_definition().kind();
+        hpx::future<agents::outcome> open =
+            hub.ask(search_question, kind, {}, 3);
+        HPX_TEST(is_right(hub.ask(point_question, kind, {}, 1).get()));
+
+        agents::conversation_store const next(
+            agents::create_conversation_store(hpx::find_here()));
+        std::uint64_t const owner = next.claim().get();
+        for (std::uint64_t const number : {1, 2, 3})
+        {
+            agents::conversation c;
+            c.number = number;
+            next.write(std::move(c), owner).get();
+        }
+        hub.replace_conversation_store(next.get_id(), 1).get();
+
+        auto const has = [&next](std::uint64_t const number) {
+            return next.read(number).get().number == number;
+        };
+        while (has(1))    // the test's time limit ends it
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        HPX_TEST(has(2));    // this hub wasn't asked it
+        while (has(3) && next.read(3).get().steps.empty())
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+        HPX_TEST(open.get().history.is_done());
+        hub.finish().get();
+        while (has(3))
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        HPX_TEST_EQ(next.stats().get().conversations, std::size_t(1));
+    }
+
     // A kind that the hub doesn't know is an error of the one who asks
     void test_wrong_kind()
     {
@@ -325,6 +367,7 @@ int main()
     test_finish();
     test_keys();
     test_numbered();
+    test_next_store();
     test_wrong_kind();
     test_destroyed();
     test_remote();

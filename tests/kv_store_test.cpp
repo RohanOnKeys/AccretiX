@@ -16,6 +16,7 @@
 #include <hpx/modules/checkpoint.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include "model/kv_link.hpp"
 #include "model/kv_store.hpp"
 #include "model/session_parts_store.hpp"
 
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -384,12 +386,35 @@ namespace {
         HPX_TEST(hold(load(where, path).parts("s").get(),
             std::vector<llama_token>(all.begin(), all.begin() + end)));
     }
+
+    // The model's link to the store: the next store may come from a
+    // checkpoint, and forgets the conversations that have ended since
+    void test_next_store()
+    {
+        agents::kv_store const first = agents::create_kv_store();
+        agents::detail::kv_link link(first.get_id());
+        link.end("a");
+
+        agents::kv_store const next = agents::create_kv_store();
+        std::uint64_t const owner = next.claim().get();
+        std::vector<llama_token> const t = make_tokens(10, 100);
+        for (std::string const id : {"a", "b"})
+            next.add_part(make_part(t, 0, 10, id), owner).get();
+        link.replace(next.get_id(), 1);
+        while (!next.parts("a").get().empty())    // or the time limit ends it
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        HPX_TEST(hold(next.parts("b").get(), t, "b"));
+
+        link.end("b");
+        HPX_TEST_EQ(next.stats().get().sessions, std::size_t(0));
+    }
 }    // namespace
 
 int main()
 {
     test_here();
     test_owners();
+    test_next_store();
     std::filesystem::path const directory =
         std::filesystem::temp_directory_path() /
         hpx::util::format("accretix-kv-store-{}", ::getpid());

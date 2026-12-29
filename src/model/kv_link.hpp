@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 
 namespace agents::detail {
@@ -63,6 +64,8 @@ namespace agents::detail {
         // Claims the next store, and uses it from now on, see
         // language_model::use_store. One that isn't newer than the current
         // one is left alone: two replacements can arrive in the wrong order.
+        // It may come from a checkpoint: it forgets the conversations that
+        // have ended here.
         void replace(hpx::id_type const& store, std::uint64_t generation);
 
     private:
@@ -83,6 +86,7 @@ namespace agents::detail {
 
         hpx::mutex known_mutex_;
         std::map<std::string, hpx::shared_future<void>> known_;
+        std::set<std::string> ended_;    // guarded by known_mutex_
         mutable hpx::mutex current_mutex_;
         claimed_store current_;
         std::atomic<std::size_t> imported_{0};

@@ -36,7 +36,7 @@ The model knows a conversation by its kind, its number and its question. A hub t
 
 ## On the state locality
 
-With `--state-locality` ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20)), the store lives on a locality of its own on the host, the state locality, so that a failure in it can't take down locality 0. Locality 0 starts that locality (one without agents), creates the store there and watches it (`state_locality`). Once it is gone, locality 0 creates a new, empty store on a new locality and gives it to the model (`model::use_kv_store`), which claims it and sends its parts there from then on; it reads the current store at each send, import and erasure. The new store has none of the sessions, so it refuses a part that doesn't start at 0, and the engine sends the session from its beginning with its next part. A conversation the new store can't import yet is prefilled, which can change its next answers (see above: prefill changes the batch shape and, with Q4_K weights, the logits); what is lost besides is the time of the imports. Until the loss is noticed, the parts of a session wait behind its failed send, without holding up a step; an import or an erasure that was under way waits as long. A model created later gets the current store. `--kill-after=state:<n>` kills the state locality for tests, with `--model-locality` or `--hub-locality`. With `--hub-locality`, the conversation store lives on the same locality (see the README), and the hub gets a new one in the same way.
+With `--state-locality` ([AccretiX#20](https://github.com/TheHPXProject/AccretiX/issues/20)), the store lives on a locality of its own on the host, the state locality, so that a failure in it can't take down locality 0. Locality 0 starts that locality (one without agents), creates the store there and watches it (`state_locality`). Once it is gone, locality 0 creates a new store on a new locality, from the last [checkpoint](#checkpoints) if there is one, otherwise empty, and gives it to the model (`model::use_kv_store`), which claims it and sends its parts there from then on; it reads the current store at each send, import and erasure. If the new store lacks something of a session before the next part, it refuses that part, and the engine sends the session from its beginning with the part after it. A conversation the new store can't import yet is prefilled, which can change its next answers (see above: prefill changes the batch shape and, with Q4_K weights, the logits); what is lost besides is the time of the imports. Until the loss is noticed, the parts of a session wait behind its failed send, without holding up a step; an import or an erasure that was under way waits as long. A model created later gets the current store. `--kill-after=state:<n>` kills the state locality for tests, with `--model-locality` or `--hub-locality`. With `--hub-locality`, the conversation store lives on the same locality (see the README), and the hub gets a new one in the same way. `--checkpoint-dir` applies to both.
 
 ## Checkpoints
 
@@ -48,7 +48,16 @@ With `--checkpoint-dir` ([AccretiX#69](https://github.com/TheHPXProject/AccretiX
 - **Restoring checks each part** as if the model had sent it. A conversation ends before the first part that is missing or damaged; the model computes the rest again.
 - The restored store keeps the owner epoch, so the next claim gets a higher one than any before the checkpoint.
 
-The program doesn't restore the store yet.
+If the state locality is lost, the next store is created from the last checkpoint of the run:
+
+- **What has happened since** is missing in it. The engine sends a session again if a part is missing, see above, and prefills what it can't import.
+- **What has ended since** is still in it. The model that got the store tells it to forget those conversations. If the model is lost as well, they stay until the program ends; that costs memory only.
+- **A session can be longer than its conversation** in the checkpoint, for instance if the hub goes on from an earlier step. The engine then keeps what both have in common, and prefills the rest.
+- If the checkpoint can't be read, the next store is empty.
+
+This helps if the model is lost together with the state locality, or soon after it. In two runs each with Qwen3-4B on the CPU and 12 questions, both killed after 5 or 7 answers, the new model imported 1 to 3 conversations (759 to 2441 tokens) with a checkpoint every second, and none without checkpoints. All answers were right. The whole runs took 254 to 261 s with and 253 to 277 s without checkpoints, so what the import saves is hardly more than the runs differ anyway.
+
+A new run doesn't start from the checkpoints yet.
 
 Measured with synthetic parts of Qwen3-4B's size (147456 bytes a token) on one node of a cluster, medians of 7 but for the first and the last line, which are single runs:
 
