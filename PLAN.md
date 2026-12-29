@@ -137,6 +137,11 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 
 - **The hub as an agent** ([step 21a4](https://github.com/TheHPXProject/AccretiX/issues/21)): the hub derives from [`agent_base`](https://github.com/TheHPXProject/AccretiX/blob/6c89d27c0c1a94778d463fafc44aba87b5b7ba5d/src/agents/agent_base.hpp#L110) and can migrate.
 - **Still to try with plugins:** a kind of agent with a component of its own (`ACCRETIX_REGISTER_AGENT_COMPONENT` exists, no kind uses it yet).
+- **Failing tools:** a tool that fails while its agent is fine. A wrong call of the model's is handled: the model sees the error and can try again. So is a Tensix core that fails: the kernel runs on the CPUs instead. But if a tool throws, the hub takes the agent for lost and does the step again with a new one, or the question ends with the error, depending on the exception; a tool that hangs counts as a lost agent as well, once the step times out. Nothing limits how often a step is done again. Missing:
+  - a failed tool becomes an error in the conversation, which the model can react to; the agent stays, and the step counts towards `--max-steps`;
+  - if a locality is lost while a coordinator waits for another agent, the step is still done again;
+  - a limit for doing the same step again, after which the question ends with the reason;
+  - tests with tools that throw once, throw always, and hang.
 - **Services as classes of their own:** the model, the KV store and the conversation store ([step 21a3](https://github.com/TheHPXProject/AccretiX/issues/20)) are components of their own; an owner of the card is missing.
 - A generic coordinator (today it knows rod and plate by name), and a router that chooses between implementations of the same problem.
 - The hub's role name `/0/accretix/hub`.
