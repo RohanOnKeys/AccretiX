@@ -467,7 +467,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # A file that isn't there: the program says so and ends
   add_model_test(
     weights_missing --model-send-weights --model-converted-weights=missing
-    --start-localities=1
+    --start-localities=1 --model-threads=1
   )
   set_tests_properties(
     demo.model.weights_missing
