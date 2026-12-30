@@ -340,7 +340,7 @@ The server starts `accretix` next to it, with `--serve-mcp`, and passes the call
 - After three restarts without an answered call in between, the server gives up, and the open and all later calls get an error. `--restarts=<n>` changes that number, 0 means never. It is an option of the server, not of `accretix`.
 - The repeated questions start from the beginning; the checkpoints aren't used yet ([#69](https://github.com/TheHPXProject/AccretiX/issues/69)).
 - After an orderly end, or if the demonstrator can't be started again or some of its localities can't be ended, the open and all later calls get an error as well.
-- A locality that was just being started when the demonstrator failed isn't known yet, and ends itself (`--start-timeout`).
+- A locality that was just being started when the demonstrator failed isn't known yet, and ends itself (`--start-timeout`). One that couldn't be listed, for instance as the disk was full, isn't known either; the demonstrator reports that.
 - The exit code of the server is that of the last demonstrator: if the clients leave during a restart, it isn't 0.
 - **Not with a card:** after a failure the card can still be open, and its nodes may write into the memory of the lost process. With `--hold-card`, `--tensix=card` or the Blackhole parcelport on the command line or in the environment, with files that contain options (`@<file>`, `--hpx:options-file`, `--hpx:config`, `--hpx:app-config`), and on the card's own nodes, the server never starts it again, says so at the start, and refuses `--restarts`. It doesn't look into the configuration files that HPX finds by itself (such as `accretix.cfg`): if one of them turns the card on, use `--restarts=0`.
 

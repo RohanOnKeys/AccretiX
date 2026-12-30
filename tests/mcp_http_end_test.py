@@ -150,8 +150,12 @@ def terminate_twice_during_restart(command, env):
     server.send_signal(signal.SIGTERM)
     time.sleep(0.1)
     server.send_signal(signal.SIGTERM)
-    server.wait(SOON)
-    return True    # its exit code depends on how far the restart was
+    # Its exit code depends on how far the restart was, but nothing may crash:
+    # neither the server (negative) nor AccretiX (128 and the signal)
+    code = server.wait(SOON)
+    crashes = (signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS, signal.SIGFPE,
+               signal.SIGILL)
+    return not any(code in (-s, 128 + s) for s in crashes)
 
 
 def sockets_of(pid):
