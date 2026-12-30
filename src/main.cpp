@@ -534,24 +534,54 @@ namespace {
     // hub, the model and the stores are started later, by
     // answer_questions_apart, kept_model and state_locality. Empty without
     // any.
-    agents::started_localities start_localities(
+    //
+    // Throws if one of them can't be started. The others are still there then,
+    // see stop_started.
+    void start_localities(agents::started_localities& started,
         hpx::program_options::variables_map const& vm)
     {
         std::size_t const start = vm["start-localities"].as<std::size_t>();
         if (start == 0 && !hub_apart(vm) && !model_apart(vm) &&
             !vm["state-locality"].as<bool>())
         {
-            return {};
+            return;
         }
 
-        agents::started_localities started =
-            agents::create_started_localities(locality_options_from(vm));
+        started = agents::create_started_localities(locality_options_from(vm));
         hpx::chrono::high_resolution_timer const timer;
         for (std::size_t i = 0; i != start; ++i)
             started.start();
         std::printf(
             "started %zu localities in %.3f s\n", start, timer.elapsed());
-        return started;
+    }
+
+    // Calls f and returns what() of the exception that it throws, if any. For
+    // code that has to wait after an error, which must not happen in a catch
+    // block.
+    template <typename F>
+    std::optional<std::string> error_of(F&& f)
+    {
+        try
+        {
+            f();
+        }
+        catch (std::exception const& e)
+        {
+            return e.what();
+        }
+        return {};
+    }
+
+    // Like stop(), if a locality can't be started: ends the others in order
+    // first. An exception that leaves hpx_main would abort the program while
+    // HPX shuts it down. The other localities would never end then: during a
+    // shutdown, they don't watch locality 0 any more.
+    int stop_started(agents::started_localities const& started,
+        char const* const what, std::string const& why)
+    {
+        if (started)
+            started.finish().get();
+        return stop(hpx::util::format("{}: {}", what, why));
     }
 
     // Every agent's conversation keeps its cache: as many sequences beyond the
@@ -975,7 +1005,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     warn_if_too_many_threads(vm);
 
     agents::hub_options options = hub_options_from(vm);
-    agents::started_localities const started = start_localities(vm);
+    agents::started_localities started;
+    if (auto const why = error_of([&] { start_localities(started, vm); }))
+        return stop_started(started, "the localities can't be started", *why);
     options.started = started;
 
     // The KV store (docs/kv-store.md) gets a part of a conversation's cache
@@ -1003,7 +1035,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     if (vm["state-locality"].as<bool>())
     {
         hpx::chrono::high_resolution_timer const timer;
-        state.emplace(started, make_kv_store, checkpoints_from(vm));
+        if (auto const why = error_of([&] {
+                state.emplace(started, make_kv_store, checkpoints_from(vm));
+            }))
+        {
+            return stop_started(
+                started, "the state locality can't be started", *why);
+        }
         std::printf("started the state locality in %.3f s\n", timer.elapsed());
         kill_state = {kills.state, [&state] { return state->kill(); }};
     }

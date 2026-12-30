@@ -536,6 +536,16 @@ add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
 add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
+
+# A locality that can't be started: the program says so and ends in order. There
+# is no host of this name, .invalid is reserved for that.
+add_demo_test(refused.start 1 --start-localities=1 --hosts=nohost.invalid)
+set_tests_properties(
+  demo.refused.start
+  PROPERTIES PASS_REGULAR_EXPRESSION
+             "the localities can't be started: .*unexpected error code of 1 "
+             FAIL_REGULAR_EXPRESSION "terminate called| right, "
+)
 if(ACCRETIX_WITH_PYTHON)
   # An agent from a Python file that keeps data between the calls of its tools,
   # which the scripted model asks like the rod. The answers are only right if
@@ -941,6 +951,17 @@ foreach(
                                                             RUN_SERIAL TRUE
   )
 endforeach()
+
+# A locality can't be started while another one runs already: that one ends as
+# well
+add_test(
+  NAME demo.start_fails
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/start_fails_test.py"
+    $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+    --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
+)
+set_tests_properties(demo.start_fails PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
 # The model's locality on another host is lost while its process still runs:
 # locality 0 ends it, or tells that the host doesn't answer
