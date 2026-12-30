@@ -14,6 +14,7 @@
 #include "agents/conversation.hpp"
 #include "model/language_model.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 #include "model/scripts.hpp"
 
 #include <chrono>
@@ -28,6 +29,8 @@ HPX_REGISTER_ACTION(agents::server::model::ask_action, agents_model_ask_action)
 HPX_REGISTER_ACTION(agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
+HPX_REGISTER_ACTION(
+    agents::server::model::get_counts_action, agents_model_get_counts_action)
 HPX_REGISTER_ACTION(agents::server::model::use_kv_store_action,
     agents_model_use_kv_store_action)
 HPX_REGISTER_ACTION(
@@ -75,6 +78,14 @@ namespace agents::server {
     std::size_t model::get_requests() const
     {
         return requests_;
+    }
+
+    model_counts model::get_counts() const
+    {
+        if (language_model_)
+            return language_model_->get_counts();
+        auto const requests = static_cast<std::int64_t>(get_requests());
+        return {.revision = requests, .requests = requests};
     }
 
     void model::use_kv_store(

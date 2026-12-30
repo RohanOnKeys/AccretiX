@@ -170,6 +170,13 @@ add_unit_test(
             --questions=${PROJECT_SOURCE_DIR}/questions/both.txt
 )
 
+# The performance counters of the model, with scripted models
+add_unit_test(
+  model_counters model_counters
+  LIBRARIES accretix_agents accretix_heat
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # What all agents have in common, with an agent and the scripted model, and with
 # agents that move to the other locality
 add_unit_test(
@@ -640,6 +647,23 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
                  FAIL_REGULAR_EXPRESSION ", 0 parts added"
     )
   endfunction()
+
+  # The performance counters of the model, which lives on a locality of its own,
+  # against what the program prints for each request
+  add_test(
+    NAME model.counters
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/model_counters_test.py"
+      $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
+      --questions=${PROJECT_SOURCE_DIR}/questions/three.txt --kind=rod
+      --model-file=${model_file} --model-threads=1 --places=2 --agents=2
+      --max-steps=4 --require-right=0
+  )
+  set_tests_properties(
+    model.counters PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE WORKING_DIRECTORY
+                              "${PROJECT_BINARY_DIR}"
+  )
 
   # A model whose weights come from the source, against one loaded from the file
   add_test(NAME model.weights_source

@@ -10,6 +10,7 @@
 
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -78,6 +79,9 @@ namespace agents {
         // prefilled. generation: the store's, one that isn't newer than the
         // current one is ignored. Throws for a model without a KV store.
         void use_store(hpx::id_type const& kv_store, std::uint64_t generation);
+
+        // What it has done so far, from any thread
+        model_counts get_counts() const;
 
         // Ends the engine's task once the requests that are left are done.
         // next_call throws after that.

@@ -26,6 +26,7 @@
 #include "model/held_device.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model.hpp"
+#include "model/model_counters.hpp"
 
 #if defined(ACCRETIX_HAVE_LLAMA)
 #include "model/kv_store_stats.hpp"
@@ -1050,9 +1051,16 @@ int hpx_main(hpx::program_options::variables_map& vm)
         kv_store_id = make_kv_store(hpx::find_here());
     }
 
-    agents::model_maker const make_model = state && make_kv_store ?
-        model_maker_from(vm, *state, weights) :
-        model_maker_from(vm, kv_store_id, weights);
+    // Each model that is created is the one that the performance counters show
+    agents::model_maker const make_model =
+        [make = state && make_kv_store ?
+                model_maker_from(vm, *state, weights) :
+                model_maker_from(vm, kv_store_id, weights)](
+            hpx::id_type const& where) {
+            agents::model m = make(where);
+            agents::count_model(m);
+            return m;
+        };
 
     std::vector<std::string> questions;
     questions.reserve(tasks.size());
@@ -1104,6 +1112,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     bool closed = true;    // the device, if there is one to close
     auto const end_localities = [&]() {
         kept_apart.reset();
+        agents::finish_model_counts();    // lets go of the last model
         state.reset();
         std::size_t const names_left = agents::count_agent_names();
         if (names_left != 0)
@@ -1179,6 +1188,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
         std::printf("models created: %zu\n", models);
         kept_apart.reset();
     }
+
+    // No model is created any more, and the localities are still there
+    agents::finish_model_counts();
 
     // The stores there were: more than one set if the state locality was
     // lost. Stops watching it before the localities end; the numbers of the
@@ -1617,6 +1629,10 @@ int main(int argc, char* argv[])
         params.shutdown = [] { agents::tensix::stop_locality(); };
     }
 #endif
+
+    // The performance counters of the model
+    if (!only_ends)
+        hpx::register_pre_startup_function(&agents::install_model_counters);
 
     // Localities may be killed while the application runs. Messages to them
     // fail then, and HPX ignores the failure if nobody waits for it.

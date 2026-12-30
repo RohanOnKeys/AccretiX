@@ -18,6 +18,7 @@
 #include "model/engine_setup.hpp"
 #include "model/kv_link.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 #include "model/prefix_stats.hpp"
 #include "model/prompt_tokens.hpp"
 #include "model/reply_parsing.hpp"
@@ -83,6 +84,74 @@ namespace agents {
             std::fflush(stdout);
         }
 
+        // model_counts, for an engine that counts while others read. The lock is
+        // taken for each step, and a few times for each request, but not for
+        // each token.
+        class running_counts
+        {
+        public:
+            // a step of the engine, which waits for this
+            void add_step(step_report const& step)
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex_);
+                ++counts_.revision;
+                counts_.prompt_tokens += step.prompt_tokens;
+                counts_.generated_tokens += step.new_tokens;
+                counts_.step_us += step.duration_us;
+                if (step.prompt_tokens != 0)
+                    counts_.prompt_step_us += step.duration_us;
+            }
+
+            void start_request()
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex_);
+                ++counts_.revision;
+                ++counts_.active;
+            }
+
+            void end_request()
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex_);
+                ++counts_.revision;
+                --counts_.active;
+            }
+
+            // An answered request, asked at that time of the engine's clock
+            void add_request(std::int64_t const asked, request_result const& r)
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex_);
+                ++counts_.revision;
+                ++counts_.requests;
+
+                // the engine's times are negative for what didn't happen
+                if (r.t_admitted_us < 0 || r.t_first_publish_us < 0 ||
+                    r.t_complete_us < 0)
+                {
+                    return;
+                }
+                ++counts_.first_tokens;
+                counts_.waited_us += r.t_admitted_us - asked;
+                counts_.prompt_us += r.t_first_publish_us - r.t_admitted_us;
+                counts_.reply_us += r.t_complete_us - r.t_first_publish_us;
+
+                // a reply that isn't cut off has an end, which isn't in it
+                auto const tokens =
+                    static_cast<std::int64_t>(r.generated_tokens.size());
+                counts_.further_tokens +=
+                    tokens < max_reply_tokens ? tokens : tokens - 1;
+            }
+
+            model_counts get() const
+            {
+                std::lock_guard<hpx::spinlock> lock(mutex_);
+                return counts_;
+            }
+
+        private:
+            mutable hpx::spinlock mutex_;
+            model_counts counts_;
+        };
+
         // An answer that run_tool accepts ends the agent: one number
         bool is_answer(tool_call const& call)
         {
@@ -112,8 +181,9 @@ namespace agents {
             return c.kind.name != router_name;
         }
 
-        // llama and store, which the engine uses, come before it, so that
-        // they outlive it.
+        // counts, llama and store, which the engine uses, come before it, so
+        // that they outlive it.
+        running_counts counts;
         detail::llama_setup llama;
         bool times;    // see language_model_options
         std::optional<detail::prefix_stats> prefix;
@@ -140,7 +210,12 @@ namespace agents {
             prefix.emplace(options.prefix_stats, llama.vocab());
 
         engine_options run_options = llama.make_engine_options();
-        run_options.lib.enable_responsiveness_timing = options.times;
+
+        // for the counters (model_counters.hpp), and for options.times
+        run_options.lib.enable_responsiveness_timing = true;
+        run_options.lib.step_sink = [this](step_report const& step) {
+            counts.add_step(step);
+        };
         if (options.kv_store)
         {
             store.emplace(options.kv_store);
@@ -244,13 +319,17 @@ namespace agents {
             prompt = request.prompt_tokens;
         request.decode_budget = max_reply_tokens;
 
-        // the engine only tells the time of the first token of a stream
-        request.want_stream = m.times;
         std::size_t const prompt_size = request.prompt_tokens.size();
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
-        request_result const result = m.submit(std::move(request)).get();
+        request_result const result = [&] {
+            m.counts.start_request();
+            auto const ended =
+                hpx::experimental::scope_exit([&m] { m.counts.end_request(); });
+            return m.submit(std::move(request)).get();
+        }();
+        m.counts.add_request(engine_time(asked), result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
         if (m.prefix)
@@ -300,6 +379,11 @@ namespace agents {
                 "this model was created without a KV store");
         }
         impl_->store->replace(kv_store, generation);
+    }
+
+    model_counts language_model::get_counts() const
+    {
+        return impl_->counts.get();
     }
 
     void language_model::stop()
