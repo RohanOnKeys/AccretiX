@@ -188,7 +188,7 @@ The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out,
 - **With `ACCRETIX_WITH_LLAMA`:** `untagged_call` and `reply_scanner` for reading the model's replies, and `session_parts_store`, `kv_store` and `kv_store_moved` for the KV store, with synthetic parts.
 - **With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well:** `demo.model.*` runs the program with that language model, three questions one after the other: with the KV store on locality 0 and on a state locality that is killed, with the hub and the model each on a locality of its own, also when one of them is killed, with the beginning of the prompts shared between the questions, and with too few threads, which the program refuses. A small model answers wrongly at times, so these tests don't require right answers.
 - **With `ACCRETIX_WITH_MCP`:** `mcp.*` asks all questions of a file at the same time through the MCP server, also while agents and their localities are lost, and after the demonstrator itself is killed; `mcp.end` ends the server and the demonstrator while a call is open and during the start, and `mcp.token` checks that the demonstrator refuses requests without its token. With `ACCRETIX_WITH_PYTHON`, `mcp.python_listed` checks that an agent from a Python file is offered, and `mcp.python_asked` asks it, with a small language model.
-- **With `ACCRETIX_WITH_PYTHON`:** `python_agents*` calls tools written in Python, right ones, failing ones and many at the same time, and gives the program files that it can't use.
+- **With `ACCRETIX_WITH_PYTHON`:** `python_agents*` calls tools written in Python, right ones, failing ones, some that keep data and many at the same time, and gives the program files that it can't use. `demo.python_data_*` runs the demonstrator with an agent whose tools keep data, while the agents move and are lost.
 - **With `ACCRETIX_WITH_TENSIX` and ttsim:** `demo.tensix.*` and `tensix.*`, see [With Tensix cores](#with-tensix-cores).
 
 The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) has two jobs, and each build fails if it has fewer tests than expected:
@@ -360,14 +360,48 @@ def cooling_time(length: float, material: str) -> float:
 [`examples/cooling.py`](examples/cooling.py) is the whole file. `--python-tools=examples/cooling.py --kind=cooling` gives all questions to such agents, `--kind=auto` lets the model decide. This needs a language model.
 
 - **The agent** has the name of the file. The model chooses it by the docstring of the file, or by those of its tools if the file has none, and by the example questions.
-- **Its tools** are the functions with `@tool`. The model reads their docstrings and the types of their parameters, which are `float`, `int` or `str`. The result is a `float` or an `int`.
+- **Its tools** are the functions with `@tool`, or the methods of a class (see below). The model reads their docstrings and the types of their parameters, which are `float`, `int` or `str`. The result is a `float` or an `int`.
 - **The coordinator** can ask these agents as well, if a question needs several. Its model reads what the file is for, and the descriptions of the parameters under `Args:`.
 - **Names:** a file can't be called `coordinator.py` or `router.py`, AccretiX has these itself.
 - **An exception** doesn't end the agent: the model reads its type and its text, and can call the tool again.
 - **A tool can run twice** for the same call, if its agent is lost before the result is saved. So a tool has to give the same result again, and must not change anything that a second run would spoil.
-- **The agents move, are parked and continue after a loss** like all others. Only the conversation goes along, with the results of the tools. What a file keeps in variables of its own stays on the locality, so a tool must not rely on it.
+- **The agents move, are parked and continue after a loss** like all others. Only the conversation goes along, with the results of the tools and the [data of a class](#tools-that-keep-data). What a file keeps in other variables stays on the locality, so a tool must not rely on it.
 - **Other modules** can be next to a file, which imports them by their names (`import helper`; with importlib: `importlib.import_module(".helper", __package__)`). Each file gets those of its own directory, also if two files have modules with the same name.
+- **The version** of the agent is a checksum of its file, and a saved conversation only goes on with the same version. Changes in the modules next to the file aren't noticed.
 - **The files** have to be at the same path for all localities, and their Python runs inside AccretiX, with all of its rights: use only files that you trust.
+
+#### Tools that keep data
+
+If the tools need to remember something from one call to the next, a file has a class with `@agent` instead of functions. Its methods with `@tool` are the tools:
+
+```python
+from accretix import agent, tool
+
+@agent
+class Rod:
+    """Answers questions about a rod that is heated step by step."""
+
+    def __init__(self):
+        self.temperature = 20.0
+
+    @tool
+    def heat(self, energy: float) -> float:
+        """Heats the rod, and gives its new temperature.
+
+        Args:
+            energy: the energy in joules
+        """
+        self.temperature += energy / 450
+        return self.temperature
+```
+
+- **Each agent has an object of its own,** made without arguments at its first call; the calls work with copies of it, so objects that it shares with a variable of the file stay as they are. What the methods keep in `self` is there in the next call, on whatever locality that is.
+- **The object is saved with every step,** with Python's `pickle`, as a part of the conversation. So an agent that has moved, was parked or continues after a loss goes on with exactly the data of its last saved step.
+- **A call that fails changes nothing:** the next one starts from the data before it. A call that runs twice, as its agent was lost, starts from the same data both times.
+- **The limit is 64 KB** for the saved object, as it is sent and stored with each step. An object that is larger, or that `pickle` can't save and read again (an open file, a lock), is an error that the model reads. AccretiX also makes and saves one object when it loads the file, so that a class that can't work is refused at the start.
+- **A class can derive from others,** whose tools it has as well. A file has one such agent, and no functions with `@tool` next to it.
+- **Only `self` goes along:** variables of the class or of the file stay on the locality.
+- **Checkpoints:** reading a saved object can run code. AccretiX only reads those from its own localities and from the files in `--checkpoint-dir`, so nobody else should be able to write there.
 
 ### On Tensix cores
 

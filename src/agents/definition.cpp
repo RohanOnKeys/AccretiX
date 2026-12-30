@@ -260,8 +260,9 @@ namespace agents {
             if (d.coordinates)
                 throw;
 
-            // the tool may have set a result before
+            // the tool may have set these before
             s.result = 0;
+            s.tool_data.clear();
             s.error = hpx::util::format("the tool has failed: {}", e.what());
         }
         return s;

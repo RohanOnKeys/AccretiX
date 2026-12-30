@@ -6,13 +6,15 @@
 
 // The agents whose tools are written in Python, from the files that the
 // configuration names: what the model reads about them, and their calls, right
-// ones, wrong ones, failing ones, and many at the same time. With refused=TEXT,
-// the files can't be used, and the error has this text.
+// ones, wrong ones, failing ones, and many at the same time, and the data that
+// they keep. With refused=TEXT, the files can't be used, and the error has this
+// text.
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include "agents/agent_base.hpp"
 #include "agents/conversation.hpp"
 #include "agents/definition.hpp"
 #include "agents/services.hpp"
@@ -104,6 +106,7 @@ namespace {
     {
         test_result(call("basic_tool", "sum", {1234, 4321}), 5555);
         test_result(call("checks", "count", {2, 0.5}, {"banana ", "an"}), 2.0);
+        test_result(call("checks", "cached", {1}), 2);
 
         test_error(call("basic_tool", "sum", {1.5, 1}),
             "ValueError: a has to be a whole number");
@@ -121,6 +124,121 @@ namespace {
 
         // and Python goes on
         test_result(call("basic_tool", "sum", {1, 2}), 3);
+    }
+
+    // An agent whose tools are the methods of a class
+    void test_data()
+    {
+        agents::definition const* const d =
+            agents::find_definition("keeps_data");
+        HPX_TEST(d != nullptr);
+
+        // made of its tools: the class has no docstring of its own, only one
+        // that Python makes
+        HPX_TEST_EQ(std::string(d->description).find("The sum so far."), 0u);
+
+        // a method without @tool isn't a tool, also if that of its base is one
+        HPX_TEST(d->find_tool("total") != nullptr);
+        HPX_TEST(d->find_tool("not_offered") == nullptr);
+        HPX_TEST_EQ(d->find_tool("total")->parameters.size(), std::size_t(0));
+        HPX_TEST_EQ(d->find_tool("add")->parameters.size(), std::size_t(1));
+
+        agents::services none;
+        agents::conversation c{d->kind(), "", {}};
+        auto const next = [&](char const* name,
+                              std::vector<double> numbers = {}) {
+            c.add(agents::run_tool(*d, c, {name, std::move(numbers)}, none));
+            HPX_TEST(c.steps.back().tool_data.empty());
+            return c.steps.back();
+        };
+
+        test_result(next("add", {3}), 3);
+        agents::conversation const early = c;
+        test_result(next("add", {4}), 7);
+
+        // a call that fails changes nothing
+        test_error(next("add_and_fail", {10}), "ValueError: after the change");
+        test_error(next("add_without_result", {10}), "isn't a number");
+        test_error(next("keep_bytes", {65536}), "more than 65536");
+        test_error(next("keep_lock"), "the agent's data can't be saved");
+        test_error(next("keep_unreadable"), "the agent's data can't be saved");
+        test_result(next("total"), 7);
+
+        // almost as much as is allowed
+        test_result(next("keep_bytes", {65000}), 65000);
+        HPX_TEST_LT(std::size_t(65000), c.tool_data.size());
+        HPX_TEST_LTE(c.tool_data.size(), std::size_t(65536));
+        test_result(next("total"), 8);
+
+        // the class of a module next to the file
+        test_result(next("keep_pair", {1.5, 4}), 0);
+        test_result(next("pair"), 6);
+
+        // the data goes along with the conversation
+        c = agents::from_saved_state<agents::conversation>(
+            agents::to_saved_state(c.kind, c));
+        test_result(next("pair"), 6);
+        test_result(next("add", {1}), 9);
+
+        // an earlier conversation goes on from its own data, and a new one
+        // from the start
+        c = early;
+        test_result(next("total"), 3);
+        c = {d->kind(), "", {}};
+        test_result(next("total"), 0);
+
+        // the first call changes a copy: neither one that fails nor another
+        // agent changes what a new agent starts with
+        c = {d->kind(), "", {}};
+        test_error(next("extend", {1}), "ValueError: after the change");
+        test_result(next("extend", {0}), 2);
+        test_result(next("extend", {0}), 3);
+        c = {d->kind(), "", {}};
+        test_result(next("extend", {0}), 2);
+
+        // an agent that is done needs no data
+        HPX_TEST(!c.tool_data.empty());
+        test_result(next("answer", {5}), 5);
+        HPX_TEST(c.is_done() && c.tool_data.empty());
+        c = {d->kind(), "", {}};
+
+        // what keeping data costs
+        for (double const size : {0., 60000.})
+        {
+            next("keep_bytes", {size});
+            hpx::chrono::high_resolution_timer const timer;
+            for (int i = 0; i != 1000; ++i)
+                agents::run_tool(*d, c, {"total", {}}, none);
+            std::cout << "a call with " << c.tool_data.size()
+                      << " bytes of data: " << timer.elapsed() * 1e3 << " us\n";
+        }
+        hpx::chrono::high_resolution_timer const timer;
+        for (int i = 0; i != 1000; ++i)
+            call("basic_tool", "sum", {1, 2});
+        std::cout << "a call without: " << timer.elapsed() * 1e3 << " us\n";
+    }
+
+    // Many agents at the same time, each with a sum of its own
+    void test_data_at_the_same_time()
+    {
+        agents::definition const* const d =
+            agents::find_definition("keeps_data");
+        std::vector<hpx::future<double>> sums;
+        for (int i = 0; i != 200; ++i)
+        {
+            sums.push_back(hpx::async([d, i] {
+                agents::services none;
+                agents::conversation c{d->kind(), "", {}};
+                for (int n = 0; n != 10; ++n)
+                {
+                    c.add(agents::run_tool(
+                        *d, c, {"add", {static_cast<double>(i)}}, none));
+                }
+                return c.steps.back().result;
+            }));
+        }
+        for (int i = 0; i != 200; ++i)
+            HPX_TEST_EQ(sums[static_cast<std::size_t>(i)].get(), 10.0 * i);
     }
 
     void test_at_the_same_time()
@@ -167,6 +285,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         test_definitions();
         test_calls();
+        test_data();
+        test_data_at_the_same_time();
         test_at_the_same_time();
     }
     else
