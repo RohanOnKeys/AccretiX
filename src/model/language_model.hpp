@@ -65,10 +65,9 @@ namespace agents {
         tool_call next_call(
             conversation const& c, std::chrono::steady_clock::time_point asked);
 
-        // The conversation has its outcome: the engine frees its cache, the
-        // model drops the texts of its replies, and the KV store forgets it
-        // and takes none of its parts that are still on their way (a newer
-        // owner keeps it). Throws if the store refuses.
+        // The conversation has its outcome: the engine frees its cache, and
+        // the KV store forgets it and takes none of its parts that are still
+        // on their way (a newer owner keeps it). Throws if the store refuses.
         void end(conversation const& c);
 
         // The next KV store, once the state locality with the current one

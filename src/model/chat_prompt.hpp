@@ -20,25 +20,15 @@
 
 namespace agents::detail {
 
-    // A reply as the model wrote it, and the call that was parsed from it
-    struct reply_text
-    {
-        std::string text;    // empty: not to be used
-        tool_call call;
-    };
-
     // The chat for the template of the model: the instructions, the
     // question, and for each step the call of the model and the result of
     // the tool, with the tools of the definition. It ends with the prompt
     // for the model's next reply, which has to be a call of a tool.
     //
-    // \param replies  the model's own text of the replies, by step, as far
-    //                 as it is known; a step whose text isn't known, or
-    //                 whose text belongs to another call (from a step that
-    //                 was given up and asked again), is written as the
-    //                 call that was parsed from it
-    common_chat_templates_inputs chat_inputs(definition const& d,
-        conversation const& c, std::vector<reply_text> const& replies);
+    // A reply is written as the model wrote it (tool_call::reply), or if that
+    // isn't known, as the call that was parsed from it.
+    common_chat_templates_inputs chat_inputs(
+        definition const& d, conversation const& c);
 
     // what tells the conversations apart, also in the engine's sessions and
     // in the KV store

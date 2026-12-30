@@ -263,6 +263,13 @@ if(ACCRETIX_WITH_LLAMA)
                                           llama-hpx-engine
   )
 
+  # The replies of the model in the prompts that follow them
+  add_unit_test(
+    chat_prompt chat_prompt
+    LIBRARIES accretix_agents accretix_heat llama-hpx-engine HPX::wrap_main
+    ARGUMENTS --hpx:threads=1
+  )
+
   # The reading of a reply that isn't valid JSON, against the regular
   # expressions of what it accepts
   add_unit_test(

@@ -15,7 +15,7 @@ Each agent's conversation has a session id; the router has none, since it asks o
 The history is written so that each prompt continues the previous prompt and its reply exactly:
 
 - each earlier reply begins with the whole generation prompt, the empty think block included;
-- a reply with a single call keeps the model's own text. A reply with several calls is written back from the parsed calls, and the session is trimmed back to the common prefix.
+- a reply with a single call keeps the model's own text. The conversation has it, so another model that goes on after a loss gets the same prompts, and what it imports from the KV store fits them. A reply with several calls is written back from the parsed calls, and the session is trimmed back to the common prefix.
 
 Results, merged as [AccretiX#14](https://github.com/TheHPXProject/AccretiX/pull/14):
 
