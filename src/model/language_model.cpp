@@ -36,7 +36,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -107,22 +106,11 @@ namespace agents {
         // Hands a request to the engine. Throws once it was stopped.
         hpx::future<request_result> submit(submit_request request);
 
-        // The router asks once for each question: its cache isn't kept, nor
-        // the texts of its replies.
+        // The router asks once for each question: its cache isn't kept.
         bool keeps_session(conversation const& c) const
         {
             return c.kind.name != router_name;
         }
-
-        // the reply texts of the conversation's steps so far
-        std::vector<detail::reply_text> replies_of(std::string const& key);
-
-        // After a step: the reply's text goes with the history, until the
-        // agent answers
-        void remember(std::string const& key, std::size_t step,
-            std::string const& text, parsed_reply const& parsed);
-
-        void forget_replies(std::string const& key);
 
         // llama and store, which the engine uses, come before it, so that
         // they outlive it.
@@ -140,11 +128,6 @@ namespace agents {
         // before the shutdown, and are still answered.
         hpx::mutex stop_mutex;
         bool stopped = false;
-
-        // the text of each reply of each agent's conversation, by step, until
-        // the agent answers
-        hpx::mutex replies_mutex;
-        std::map<std::string, std::vector<detail::reply_text>> replies;
 
         std::atomic<std::int32_t> next_request{0};
     };
@@ -220,45 +203,6 @@ namespace agents {
         decoder.reset();
     }
 
-    std::vector<detail::reply_text> language_model::impl::replies_of(
-        std::string const& key)
-    {
-        std::lock_guard<hpx::mutex> lock(replies_mutex);
-        auto const it = replies.find(key);
-        return it != replies.end() ? it->second :
-                                     std::vector<detail::reply_text>();
-    }
-
-    void language_model::impl::remember(std::string const& key,
-        std::size_t const step, std::string const& text,
-        parsed_reply const& parsed)
-    {
-        std::lock_guard<hpx::mutex> lock(replies_mutex);
-
-        // No request of a conversation follows its answer
-        if (is_answer(parsed.call))
-        {
-            replies.erase(key);
-            return;
-        }
-
-        // A step that was given up can end after the steps that followed
-        // it; chat_inputs uses a text only with its call. A reply with
-        // several calls is written into the history as its first call,
-        // which is the one that runs, not as its text: with the text, the
-        // model sees calls without results, and takes the one result for
-        // all.
-        std::vector<detail::reply_text>& texts = replies[key];
-        texts.resize((std::max) (texts.size(), step + 1));
-        texts[step] = {parsed.calls <= 1 ? text : std::string(), parsed.call};
-    }
-
-    void language_model::impl::forget_replies(std::string const& key)
-    {
-        std::lock_guard<hpx::mutex> lock(replies_mutex);
-        replies.erase(key);
-    }
-
     language_model::language_model(language_model_options const& options)
       : impl_(std::make_unique<impl>(options))
     {
@@ -276,9 +220,8 @@ namespace agents {
         std::string const key = detail::conversation_key(c);
 
         // the chat, with the tools, as the template of the model writes it
-        common_chat_session session(m.llama.templates(), vocab,
-            detail::chat_inputs(d, c,
-                keep ? m.replies_of(key) : std::vector<detail::reply_text>()));
+        common_chat_session session(
+            m.llama.templates(), vocab, detail::chat_inputs(d, c));
 
         if (keep && m.store)
             m.store->restore(key, *m.decoder);
@@ -324,8 +267,12 @@ namespace agents {
         }
         parsed_reply parsed = parse_reply(d, session, reply);
 
-        if (keep)
-            m.remember(key, c.steps.size(), reply.text, parsed);
+        // A reply with several calls is written into the history as its first
+        // call, which is the one that runs, not as its text: with the text, the
+        // model sees calls without results, and takes the one result for all.
+        // No prompt follows an answer.
+        if (keep && parsed.calls <= 1 && !is_answer(parsed.call))
+            parsed.call.reply = std::move(reply.text);
         return std::move(parsed.call);
     }
 
@@ -340,7 +287,6 @@ namespace agents {
         // once its parts on their way are sent: a later eviction doesn't
         // send its tail to a store that has fenced it.
         m.decoder->end_session(key).get();
-        m.forget_replies(key);
         if (m.store)
             m.store->end(key);
     }

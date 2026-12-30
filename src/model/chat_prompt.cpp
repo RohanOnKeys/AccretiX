@@ -111,17 +111,6 @@ namespace agents::detail {
             return result.dump();
         }
 
-        // An argument that isn't a number is NaN, in both calls alike (a
-        // rejected answer, for instance).
-        bool same_call(tool_call const& a, tool_call const& b)
-        {
-            return a.name == b.name && a.texts == b.texts &&
-                std::ranges::equal(a.arguments, b.arguments,
-                    [](double const x, double const y) {
-                        return x == y || (std::isnan(x) && std::isnan(y));
-                    });
-        }
-
         common_chat_msg message(char const* role, std::string content)
         {
             common_chat_msg m;
@@ -131,14 +120,14 @@ namespace agents::detail {
         }
 
         // The conversation as messages of a chat, see chat_inputs
-        std::vector<common_chat_msg> to_messages(definition const& d,
-            conversation const& c, std::vector<reply_text> const& replies)
+        std::vector<common_chat_msg> to_messages(
+            definition const& d, conversation const& c)
         {
             std::vector<common_chat_msg> messages;
             messages.push_back(message("system", d.instructions));
             messages.push_back(message("user", c.question));
 
-            // by index: a step's reply text and the id of its call
+            // by index, for the id of the call
             for (std::size_t i = 0; i != c.steps.size(); ++i)
             {
                 step const& s = c.steps[i];
@@ -148,11 +137,7 @@ namespace agents::detail {
                 // with_generation_prompts). The template writes the
                 // arguments of a parsed call in its own way: 0.0 where the
                 // model wrote 0, for instance.
-                bool const has_text = i < replies.size() &&
-                    !replies[i].text.empty() &&
-                    same_call(replies[i].call, s.call);
-                common_chat_msg assistant = message(
-                    "assistant", has_text ? replies[i].text : std::string());
+                common_chat_msg assistant = message("assistant", s.call.reply);
 
                 // A reply that wasn't a call: the model is reminded of the
                 // tools, of the answer if the agent has that tool
@@ -165,7 +150,7 @@ namespace agents::detail {
                 }
 
                 std::string const id = hpx::util::format("call_{}", i);
-                if (!has_text)
+                if (s.call.reply.empty())
                 {
                     assistant.tool_calls.push_back(
                         {s.call.name, to_arguments(d, s.call), id});
@@ -181,11 +166,11 @@ namespace agents::detail {
         }
     }    // namespace
 
-    common_chat_templates_inputs chat_inputs(definition const& d,
-        conversation const& c, std::vector<reply_text> const& replies)
+    common_chat_templates_inputs chat_inputs(
+        definition const& d, conversation const& c)
     {
         common_chat_templates_inputs inputs;
-        inputs.messages = to_messages(d, c, replies);
+        inputs.messages = to_messages(d, c);
         inputs.tools = chat_tools(d);
         inputs.tool_choice = COMMON_CHAT_TOOL_CHOICE_REQUIRED;
         inputs.parallel_tool_calls = false;

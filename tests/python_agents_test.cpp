@@ -73,7 +73,7 @@ namespace {
         HPX_TEST(checks != nullptr);
         HPX_TEST(checks->version != basic->version);
         HPX_TEST(std::string(checks->description)
-                     .find("example: How often is \"a\" in \"banana\"?") !=
+                     .find(R"(example: How often is "a" in "banana"?)") !=
             std::string::npos);
         auto const& p = checks->find_tool("count")->parameters;
         HPX_TEST_EQ(p.size(), std::size_t(4));

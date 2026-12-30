@@ -9,6 +9,7 @@
 // this program as well, started with --wait: it only waits to be killed.
 
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/util.hpp>
@@ -152,7 +153,7 @@ namespace {
     }
 
     process_end end(process_identity const& which,
-        std::string const& script = "eval \"$1\"",
+        std::string const& script = R"(eval "$1")",
         std::chrono::seconds const timeout = 10s)
     {
         return agents::detail::end_process(on(script), which, timeout);
@@ -194,7 +195,7 @@ namespace {
     void test_look()
     {
         using agents::detail::look_at_process;
-        auto const on_host = on("eval \"$1\"");
+        auto const on_host = on(R"(eval "$1")");
 
         waiting_process const p;
         HPX_TEST(look_at_process(p.identity, 10s) == process_end::running);
@@ -238,8 +239,10 @@ namespace {
     // Runs the script with a part of it replaced (a sed command)
     process_end end_with(process_identity const& which, std::string const& sed)
     {
-        return end(
-            which, "eval \"$(printf %s \"$1\" | sed '" + sed + "')\"", 6s);
+        return end(which,
+            hpx::util::format(
+                R"sh(eval "$(printf %s "$1" | sed '{}')")sh", sed),
+            6s);
     }
 
     void test_still_runs()
@@ -253,13 +256,13 @@ namespace {
         // Nothing is known about a process that can't be seen, although it
         // takes signals, or whose state can't be read. It isn't killed then:
         // its pid may belong to another one, here with another start time.
-        HPX_TEST(end_with(p.identity, "s#-d \"/proc/$pid\"#-d /none#") ==
+        HPX_TEST(end_with(p.identity, R"(s#-d "/proc/$pid"#-d /none#)") ==
             process_end::unknown);
         process_identity other = p.identity;
         --other.start_time;
         for (process_identity const& which : {p.identity, other})
         {
-            HPX_TEST(end_with(which, "s#cat \"/proc/$pid/stat\"#false#") ==
+            HPX_TEST(end_with(which, R"(s#cat "/proc/$pid/stat"#false#)") ==
                 process_end::unknown);
         }
 
@@ -330,7 +333,7 @@ namespace {
             {.identity = other.identity,
                 .host = "host.invalid",
                 .ssh_options = {"-o", "BatchMode=yes", "-o",
-                    "ProxyCommand=sh -c \"exit 1\""}});
+                    R"(ProxyCommand=sh -c "exit 1")"}});
         HPX_TEST_EQ(end_listed(list, 10s), std::size_t(1));
         HPX_TEST(other.runs());
         other.end();

@@ -39,6 +39,12 @@ namespace agents {
         // the tool that take them
         std::vector<double> arguments;
         std::vector<std::string> texts = {};
+
+        // The reply that the call was parsed from, as a language model wrote
+        // it. The model gets it back with its next prompt, so that the prompt
+        // continues the one before, also if another model goes on. Empty if
+        // there is none, or if it has more calls than this one.
+        std::string reply = {};
     };
 
     // Where the kernel of a tool ran (see tools.hpp). none: the tool has no

@@ -700,7 +700,7 @@ namespace {
             }
             for (std::string const& t : s.call.texts)
             {
-                std::printf("%s\"%s\"", separator, t.c_str());
+                std::printf(R"(%s"%s")", separator, t.c_str());
                 separator = ", ";
             }
             std::printf(") = %.17g%s%s\n", s.result,
@@ -1480,8 +1480,8 @@ namespace {
              "where the started localities run, in turn, separated by "
              "commas; empty: on this machine. They are started with ssh")
             ("ssh-options", value<std::string>(),
-             "further options of ssh for --hosts, for instance \"-F "
-             "card.conf\"")
+             "further options of ssh for --hosts, for instance "
+             R"("-F card.conf")")
             ("remote-program", value<std::string>(),
              "path of this program on the hosts; default: the one running "
              "here")
