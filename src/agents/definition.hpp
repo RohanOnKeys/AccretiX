@@ -64,7 +64,9 @@ namespace agents {
         // Runs the tool, for a conversation, with its new step: sets the
         // result or the error of the step, whose call has the right number of
         // arguments, all of them finite, and of texts, none of them empty. The
-        // conversation has the steps before this one.
+        // conversation has the steps before this one, and the data that the
+        // agent's tools have kept (tool_data). A tool that changes that data
+        // sets it in the step.
         //
         // A wrong call must not throw: the model sees the error, and can try
         // again. What a tool throws means that it has failed (see run_tool).

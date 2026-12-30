@@ -6,6 +6,7 @@
 
 # Tools that do what tools of users may do (python_agents_test.cpp)
 
+import functools
 import math
 import sys
 import time
@@ -67,6 +68,13 @@ def work(n: int) -> float:
     for i in range(n):
         total += math.sqrt(i)
     return total
+
+
+@tool
+@functools.cache
+def cached(n: int) -> int:
+    """Is only calculated once."""
+    return n + 1
 
 
 @tool(time_limit=0.2)
