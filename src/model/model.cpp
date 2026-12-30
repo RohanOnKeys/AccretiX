@@ -51,6 +51,8 @@ namespace agents::server {
 
     tool_call model::ask(conversation const& c)
     {
+        auto const asked = std::chrono::steady_clock::now();
+
         // the place is free again when this function ends, in any way
         places_.acquire();
         auto const release =
@@ -58,7 +60,7 @@ namespace agents::server {
 
         ++requests_;
         if (language_model_)
-            return language_model_->next_call(c);
+            return language_model_->next_call(c, asked);
         if (think_time_.count() != 0)
             hpx::this_thread::sleep_for(think_time_);
         return choose_next_call(c);

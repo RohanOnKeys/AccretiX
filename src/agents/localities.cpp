@@ -304,6 +304,21 @@ namespace agents {
             std::string host;
             std::vector<std::string> ssh_options;
 
+            // Whether the process has ended for certain. Leaves it alone.
+            bool has_ended() const
+            {
+                if (!identity.is_ready() || identity.has_exception())
+                    return false;
+
+                detail::process_end const result = host.empty() ?
+                    detail::look_at_process(identity.get(), end_timeout) :
+                    detail::look_at_process(
+                        hpx::process::initializers::on_host(
+                            host, hpx::process::ssh(ssh_options)),
+                        identity.get(), end_timeout);
+                return result == detail::process_end::ended;
+            }
+
             // Kills the process if it still runs, and waits until it has ended,
             // for end_timeout at most, or for twice that if its identity isn't
             // known
@@ -372,9 +387,16 @@ namespace agents {
             hpx::spinlock suspicion_mtx;
             bool suspected = false;
 
+            // whether finish() has begun, guarded by suspicion_mtx as well
+            bool finishing = false;
+
             // how often the locality has recovered from a suspicion, guarded
             // by suspicion_mtx as well
             std::size_t recoveries = 0;
+
+            // how often it has answered wait_for_fate(), guarded by
+            // suspicion_mtx as well
+            std::size_t answers = 0;
 
             // whether the promise is set, see set_gone()
             std::atomic<bool> set{false};
@@ -413,12 +435,30 @@ namespace agents {
                 return suspected;
             }
 
+            std::size_t count_answers()
+            {
+                std::lock_guard<hpx::spinlock> l(suspicion_mtx);
+                return answers;
+            }
+
+            // The locality has answered a call of wait_for_fate()
+            void set_answered()
+            {
+                {
+                    std::lock_guard<hpx::spinlock> l(suspicion_mtx);
+                    ++answers;
+                }
+                suspicion_cv.notify_all();
+            }
+
             // See started_localities::wait_for_fate. Waits at most for the
-            // given time for a suspicion, and then without a limit for its
-            // end: supervision either fences the locality or hears from it
-            // again.
-            locality_fate wait_for_fate(
-                wait_until const until, std::chrono::milliseconds const timeout)
+            // given time for an answer or a suspicion, and then without a limit
+            // for the end of the suspicion: supervision either fences the
+            // locality or hears from it again. Only an answer after the given
+            // number of them counts.
+            locality_fate wait_for_fate(wait_until const until,
+                std::size_t const answers_before,
+                std::chrono::milliseconds const timeout)
             {
                 bool const stop_early = until == wait_until::suspected;
 
@@ -427,7 +467,12 @@ namespace agents {
                     return future.is_ready() ||
                         (stop_early ? suspected : recoveries != before);
                 };
-                if (!suspicion_cv.wait_for(l, timeout, decided) && suspected)
+                auto const has_answered = [&] {
+                    return !suspected && answers != answers_before;
+                };
+                suspicion_cv.wait_for(
+                    l, timeout, [&] { return decided() || has_answered(); });
+                if (!decided() && suspected)
                     suspicion_cv.wait(l, decided);
 
                 if (future.is_ready())
@@ -455,6 +500,25 @@ namespace agents {
                 }
                 suspicion_cv.notify_all();
                 return true;
+            }
+
+            // For watch_process(): waits for the given time, or until there is
+            // nothing to watch any more. Returns whether there still is.
+            bool keep_watching(std::chrono::milliseconds const pause)
+            {
+                std::unique_lock<hpx::spinlock> l(suspicion_mtx);
+                return !suspicion_cv.wait_for(
+                    l, pause, [&] { return finishing || future.is_ready(); });
+            }
+
+            // Supervision decides nothing any more once this program ends
+            void stop_watching()
+            {
+                {
+                    std::lock_guard<hpx::spinlock> l(suspicion_mtx);
+                    finishing = true;
+                }
+                suspicion_cv.notify_all();
             }
 
             // Removes what is left of a locality that is gone from AGAS: its
@@ -575,6 +639,62 @@ namespace agents {
                     on_gone->killed.load(std::memory_order_relaxed);
             }
         };
+
+        // A locality was lost. It has to be removed from AGAS and from the
+        // connections, or locality 0 tries to reach it when it ends, and new
+        // localities when they start. That takes a while, and doesn't block the
+        // caller. Only the first call has an effect.
+        void remove_lost(hpx::id_type const& id,
+            std::shared_ptr<gone_state> const& gone,
+            started_process const& process)
+        {
+            if (!gone->set_gone(id))
+                return;
+            hpx::post([id, gone]() { gone->clean_up(id); });
+            hpx::post(
+                [id, gone, process]() { gone->end_process(id, process); });
+        }
+
+        // Supervision takes a silent locality for lost only after a long time:
+        // it may just be busy. This watches the process of a started locality,
+        // and removes the locality at once when it has ended for certain. It
+        // looks for the process if the child that was started here (for another
+        // host: ssh) has failed, or if supervision suspects the locality. If
+        // the process still runs then, or nothing is known about it, this looks
+        // again later, and supervision may decide first.
+        void watch_process(hpx::id_type const& id,
+            std::shared_ptr<gone_state> const& gone,
+            started_process const& process)
+        {
+            constexpr std::chrono::milliseconds shortest(200);
+            constexpr std::chrono::milliseconds longest(10000);
+
+            // Asks the component itself, which lives here: its action
+            // wait_for_exit occupies one of HPX's IO threads until the end
+            auto const child = hpx::get_ptr<process::server::child>(
+                hpx::launch::sync, process.child.get_id());
+
+            bool has_failed = false;
+            auto pause = shortest;
+            while (gone->keep_watching(pause))
+            {
+                // A child that ends without an error has left on purpose
+                if (!has_failed)
+                    has_failed = child->try_get_exit_code().value_or(0) != 0;
+                if (!has_failed && !gone->is_suspected())
+                {
+                    pause = shortest;
+                    continue;
+                }
+
+                if (process.has_ended())
+                {
+                    remove_lost(id, gone, process);
+                    return;
+                }
+                pause = (std::min) (2 * pause, longest);
+            }
+        }
 
         // Waits until the process of a locality has ended, and ends it if it
         // takes longer than the given time. A locality that leaves can hang
@@ -852,6 +972,9 @@ namespace agents {
                     return std::pair(s, s.occupied->leaving);
                 });
         }
+
+        for (auto const& [s, leaving] : started)
+            s.on_gone->stop_watching();
 
         // Nothing else ends these
         for (started_locality const& s : unjoined)
@@ -1148,20 +1271,24 @@ namespace agents {
                     return false;    // nothing more to watch
                 }
 
-                if (gone->set_gone(id))
-                {
-                    // A locality that was lost has to be removed from AGAS and
-                    // from the connections, or locality 0 tries to reach it
-                    // when it ends, and new localities when they start. That
-                    // takes a while, and the callback must not block.
-                    hpx::post([id, gone]() { gone->clean_up(id); });
-                    hpx::post([id, gone, process]() {
-                        gone->end_process(id, process);
-                    });
-                }
+                remove_lost(id, gone, process);
                 return false;    // nothing more to watch
             },
             join_epoch);
+
+        hpx::post([=]() {
+            try
+            {
+                watch_process(id, gone, process);
+            }
+            catch (std::exception const& e)
+            {
+                // Supervision still notices a loss, only later
+                std::fprintf(stderr,
+                    "watching the process of locality %u failed: %s\n",
+                    hpx::naming::get_locality_id_from_id(id), e.what());
+            }
+        });
 
         {
             std::lock_guard<hpx::mutex> l(d->mtx);
@@ -1231,11 +1358,22 @@ namespace agents {
         if (!found)
             return locality_fate::answers;
 
-        // Supervision suspects a locality that has missed two heartbeats,
-        // which takes half a detection time. One that isn't suspected after a
-        // whole one still answers.
-        return found->wait_for_fate(
-            until, hpx::supervision::get_failure_detection_timeout());
+        // Asks the locality for something, as an answer tells at once that it
+        // isn't lost. On a thread of its own: connecting to a lost one takes a
+        // while.
+        std::size_t const answers_before = found->count_answers();
+        hpx::post([found, locality]() {
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            hpx::async<agents_this_process_action>(locality).get(ec);
+            if (!ec)
+                found->set_answered();
+        });
+
+        // Without an answer, it may only be busy. Supervision suspects a
+        // locality that has missed two heartbeats, which takes half a detection
+        // time. One that isn't suspected after a whole one is still there.
+        return found->wait_for_fate(until, answers_before,
+            hpx::supervision::get_failure_detection_timeout());
     }
 
     bool server::started_localities::leaving(hpx::id_type const& locality) const

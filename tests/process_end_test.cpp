@@ -190,6 +190,30 @@ namespace {
         HPX_TEST(zombie.was_killed());
     }
 
+    // Looks at processes, and leaves them alone
+    void test_look()
+    {
+        using agents::detail::look_at_process;
+        auto const on_host = on("eval \"$1\"");
+
+        waiting_process const p;
+        HPX_TEST(look_at_process(p.identity, 10s) == process_end::running);
+        HPX_TEST(
+            look_at_process(on_host, p.identity, 10s) == process_end::running);
+        HPX_TEST(p.runs());
+
+        // it has ended, but nobody has collected its exit code
+        process::terminate(p.child);
+        HPX_TEST(end(p.identity) == process_end::ended);
+        HPX_TEST(look_at_process(p.identity, 10s) == process_end::ended);
+        HPX_TEST(
+            look_at_process(on_host, p.identity, 10s) == process_end::ended);
+        HPX_TEST(p.was_killed());
+
+        HPX_TEST(look_at_process(on("exit 255"), p.identity, 10s) ==
+            process_end::unknown);
+    }
+
     void test_other_process()
     {
         // The pid belongs to another process: the one to end has ended already
@@ -319,6 +343,7 @@ namespace {
 int hpx_main()
 {
     test_ends();
+    test_look();
     test_other_process();
     test_still_runs();
     test_no_answer();

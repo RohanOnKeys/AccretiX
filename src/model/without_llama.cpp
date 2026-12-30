@@ -13,6 +13,7 @@
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <stdexcept>
 
@@ -38,7 +39,8 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(conversation const&)
+    tool_call language_model::next_call(
+        conversation const&, std::chrono::steady_clock::time_point)
     {
         no_llama();
     }

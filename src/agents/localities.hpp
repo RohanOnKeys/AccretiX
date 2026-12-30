@@ -129,7 +129,8 @@ namespace agents {
 
         // Supervision's failure-detection timeout: a locality without a sign
         // of life for half of it is suspected of being lost, and fenced about
-        // two timeouts after its last heartbeat. Zero: HPX's, from
+        // two timeouts after its last heartbeat, or at once if its process has
+        // ended. Zero: HPX's, from
         // hpx.supervision.failure_detection_timeout or its default of 60 s.
         // The started localities need the same value, see
         // run_started_locality().
@@ -258,9 +259,9 @@ namespace agents {
         // For a call to the given locality that failed: waits until it is
         // clear what has become of the locality. If supervision suspects it of
         // being lost, returns at once or waits for the decision, see
-        // wait_until. A suspicion always ends. If supervision doesn't suspect
-        // it within one detection time, or if it wasn't started on locality 0,
-        // it answers.
+        // wait_until. A suspicion always ends. The locality answers if it does
+        // so when it is asked now, if supervision doesn't suspect it within one
+        // detection time, or if it wasn't started on locality 0.
         locality_fate wait_for_fate(
             hpx::id_type const& locality, wait_until until) const;
 

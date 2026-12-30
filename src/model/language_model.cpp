@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +50,38 @@ namespace agents {
 
         // the most tokens of one reply: enough for one call of a tool
         constexpr std::int32_t max_reply_tokens = 256;
+
+        // On the engine's clock, in microseconds
+        std::int64_t engine_time(std::chrono::steady_clock::time_point const t)
+        {
+            return std::chrono::duration_cast<std::chrono::microseconds>(
+                t.time_since_epoch())
+                .count();
+        }
+
+        // The prompt has the tokens of the conversation's earlier requests as
+        // well, which the engine may still have in its cache
+        void print_times(conversation const& c, std::size_t const prompt_size,
+            std::int64_t const asked, request_result const& r)
+        {
+            // the engine's times are negative for what didn't happen
+            if (r.t_admitted_us < 0 || r.t_complete_us < 0)
+                return;
+            std::int64_t const first_token = r.t_first_publish_us < 0 ?
+                r.t_complete_us :    // the reply is empty
+                r.t_first_publish_us;
+            auto const ms = [](std::int64_t const from, std::int64_t const to) {
+                return static_cast<double>(to - from) / 1000;
+            };
+            std::printf("request: question %llu, step %zu: waited %.1f ms, "
+                        "prompt of %zu tokens %.1f ms, reply of %zu tokens "
+                        "%.1f ms\n",
+                static_cast<unsigned long long>(c.number), c.steps.size(),
+                ms(asked, r.t_admitted_us), prompt_size,
+                ms(r.t_admitted_us, first_token), r.generated_tokens.size(),
+                ms(first_token, r.t_complete_us));
+            std::fflush(stdout);
+        }
 
         // An answer that run_tool accepts ends the agent: one number
         bool is_answer(tool_call const& call)
@@ -93,6 +126,7 @@ namespace agents {
         // llama and store, which the engine uses, come before it, so that
         // they outlive it.
         detail::llama_setup llama;
+        bool times;    // see language_model_options
         std::optional<detail::prefix_stats> prefix;
         std::optional<detail::kv_link> store;
 
@@ -116,11 +150,13 @@ namespace agents {
 
     language_model::impl::impl(language_model_options const& options)
       : llama(options)
+      , times(options.times)
     {
         if (!options.prefix_stats.empty())
             prefix.emplace(options.prefix_stats, llama.vocab());
 
         engine_options run_options = llama.make_engine_options();
+        run_options.lib.enable_responsiveness_timing = options.times;
         if (options.kv_store)
         {
             store.emplace(options.kv_store);
@@ -220,7 +256,8 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(conversation const& c)
+    tool_call language_model::next_call(conversation const& c,
+        std::chrono::steady_clock::time_point const asked)
     {
         impl& m = *impl_;
         llama_vocab const* const vocab = m.llama.vocab();
@@ -254,9 +291,15 @@ namespace agents {
             prompt = request.prompt_tokens;
         request.decode_budget = max_reply_tokens;
 
+        // the engine only tells the time of the first token of a stream
+        request.want_stream = m.times;
+        std::size_t const prompt_size = request.prompt_tokens.size();
+
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
         request_result const result = m.submit(std::move(request)).get();
+        if (m.times)
+            print_times(c, prompt_size, engine_time(asked), result);
         if (m.prefix)
             m.prefix->record(key, c.steps.size(), prompt, result);
 

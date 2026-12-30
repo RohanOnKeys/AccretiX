@@ -40,10 +40,10 @@ namespace agents::detail {
         constexpr int script_running = 41;
 
         // Runs on the machine of the process. Its arguments: the pid, the start
-        // time, the boot id, the namespaces, and how many seconds the process
-        // may take to end. Its exit code is the answer, see above. Another one:
-        // it can't tell, for instance as this isn't the machine or the
-        // container of the process.
+        // time, the boot id, the namespaces, how many seconds the process may
+        // take to end, and "kill", or "look" to leave it alone. Its exit code
+        // is the answer, see above. Another one: it can't tell, for instance as
+        // this isn't the machine or the container of the process.
         //
         // The fields of /proc/<pid>/stat are counted from behind the program's
         // name, which may contain spaces: the state is the first, the number of
@@ -59,7 +59,7 @@ namespace agents::detail {
         // One line, as some login shells (csh) don't take more
         constexpr char const* end_script =
             "set -f; "
-            "pid=$1; start=$2; boot=$3; spaces=$4; seconds=$5; "
+            "pid=$1; start=$2; boot=$3; spaces=$4; seconds=$5; what=$6; "
             // whether /proc shows the processes as this shell numbers them
             "set -- $(/bin/sh -c 'echo $$; exec readlink /proc/self'); "
             "[ $# -eq 2 ] && [ \"$1\" = \"$2\" ] || exit 42; "
@@ -78,7 +78,8 @@ namespace agents::detail {
             "elif [ \"$1 ${18}\" = \"Z 1\" ]; then state=ended; "
             "else state=runs; fi; }; "
             "now=$(date +%s) || exit 42; end=$((now + seconds)); "
-            "while look; [ $state = runs ] && kill -9 \"$pid\" 2>/dev/null; "
+            "while look; [ \"$state $what\" = \"runs kill\" ] && "
+            "kill -9 \"$pid\" 2>/dev/null; "
             "[ $state != ended ]; do "
             "now=$(date +%s) || exit 42; "
             "if [ \"$now\" -ge \"$end\" ]; then "
@@ -135,8 +136,10 @@ namespace agents::detail {
             return code;
         }
 
+        // to_end: how long the process may take to end
         template <typename... Where>
         process_end run_end_script(process_identity const& which,
+            char const* const what, std::chrono::seconds const to_end,
             std::chrono::seconds const timeout, Where const&... where)
         {
             if (which.pid <= 0)
@@ -145,7 +148,7 @@ namespace agents::detail {
             std::optional<int> const code = run_script(end_script,
                 {std::to_string(which.pid), std::to_string(which.start_time),
                     which.boot, which.namespaces,
-                    std::to_string(timeout.count() / 2)},
+                    std::to_string(to_end.count()), what},
                 timeout, where...);
             return code == script_ended ? process_end::ended :
                 code == script_running  ? process_end::running :
@@ -260,13 +263,26 @@ namespace agents::detail {
     process_end end_process(
         process_identity const& which, std::chrono::seconds const timeout)
     {
-        return run_end_script(which, timeout);
+        return run_end_script(which, "kill", timeout / 2, timeout);
     }
 
     process_end end_process(hpx::process::initializers::on_host_ const& on,
         process_identity const& which, std::chrono::seconds const timeout)
     {
-        return run_end_script(which, timeout, on);
+        return run_end_script(which, "kill", timeout / 2, timeout, on);
+    }
+
+    process_end look_at_process(
+        process_identity const& which, std::chrono::seconds const timeout)
+    {
+        return run_end_script(which, "look", std::chrono::seconds(0), timeout);
+    }
+
+    process_end look_at_process(hpx::process::initializers::on_host_ const& on,
+        process_identity const& which, std::chrono::seconds const timeout)
+    {
+        return run_end_script(
+            which, "look", std::chrono::seconds(0), timeout, on);
     }
 
     std::optional<int> run_script_on(
