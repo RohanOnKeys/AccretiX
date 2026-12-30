@@ -49,13 +49,13 @@ namespace agents {
 
     namespace {
 
-        // All kinds of agents the runtime has loaded: the plugins whose names
-        // have agent_plugin_prefix (agent_factory.hpp).
+        // All kinds of agents: the plugins the runtime has loaded whose names
+        // have agent_plugin_prefix (agent_factory.hpp), and the coordinator.
         struct loaded_kinds
         {
             // The sections are sorted by their names, so the order is the
             // same on all localities that have the same plugins (the router
-            // lists them in this order).
+            // lists them in this order). The coordinator comes first.
             std::vector<definition const*> definitions;
 
             // by the names of the kinds
@@ -106,6 +106,17 @@ namespace agents {
                             "routing has (router.hpp)",
                             name, d->name));
                     }
+                    // The coordinator's as well, also if there is none: a file
+                    // with Python tools would stop working as soon as there is
+                    // a second kind.
+                    if (std::string_view(d->name) == coordinator_name)
+                    {
+                        throw std::runtime_error(hpx::util::format(
+                            "the plugin '{}' has the agent '{}', the name of "
+                            "AccretiX's own agent that asks the others "
+                            "(coordinator.hpp)",
+                            name, d->name));
+                    }
                     if (!kinds.factories.emplace(d->name, factory).second)
                     {
                         throw std::runtime_error(hpx::util::format(
@@ -127,13 +138,6 @@ namespace agents {
             }
             auto coordinator = make_coordinator(kinds.definitions);
             definition const* const d = coordinator->get_definitions().front();
-            if (kinds.factories.contains(d->name))
-            {
-                throw std::runtime_error(hpx::util::format(
-                    "a plugin has the agent '{}', the name of AccretiX's own "
-                    "agent that asks the others",
-                    d->name));
-            }
             kinds.factories.emplace(d->name, std::move(coordinator));
 
             // first, before those that it asks

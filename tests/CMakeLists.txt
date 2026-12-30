@@ -103,6 +103,14 @@ add_unit_test(
   ARGUMENTS --hpx:threads=1
 )
 
+# With one kind of agents only, there is no coordinator
+add_unit_test(
+  one_kind one_kind
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=1
+            --hpx:ini=hpx.plugins.accretix_agent_plate.enabled!=0
+)
+
 # The agents whose tools are written in Python: their tools, and files that
 # can't be used, with the errors that their users get
 if(ACCRETIX_WITH_PYTHON)
@@ -130,12 +138,12 @@ if(ACCRETIX_WITH_PYTHON)
     )
   endforeach()
 
-  # The name of AccretiX's own agent, which is there with two kinds to ask
+  # The name of AccretiX's own agent
   add_test(
     NAME python_agents_coordinator
     COMMAND
       python_agents_test --hpx:threads=1
-      --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py,${python_files}/checks.py
+      --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py
       "--refused=the name of AccretiX's own agent"
   )
 endif()

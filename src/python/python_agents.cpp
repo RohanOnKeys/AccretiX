@@ -180,8 +180,7 @@ namespace agents {
 
             // The arguments that its tools take, for a coordinator: each
             // once. A question is about some of the tools, not always all.
-            std::string question = "a complete question, with those of these "
-                                   "values that it is about:";
+            std::string values;
             std::set<std::string> listed;
             for (auto const& [tool_name, text, parameters, function] : tools)
             {
@@ -192,8 +191,9 @@ namespace agents {
                 {
                     made.parameters.push_back(
                         {keep(parameter), keep(type), keep(meaning)});
-                    if (listed.insert(meaning).second)
-                        question += hpx::util::format(" {};", meaning);
+                    if (!meaning.empty() && listed.insert(meaning).second)
+                        values += hpx::util::format(
+                            "{} {}", values.empty() ? "" : ";", meaning);
                 }
                 made.result_name = "result";
                 made.decimals = -1;
@@ -209,8 +209,12 @@ namespace agents {
                 };
             }
             agent.d.tools.push_back(answer_tool());
-            question.back() = '.';
-            agent.d.question = keep(question);
+            if (!values.empty())
+            {
+                agent.d.question = keep("a complete question, with those of "
+                                        "these values that it is about:" +
+                    values);
+            }
             return agent;
         }
 

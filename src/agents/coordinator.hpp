@@ -18,6 +18,9 @@
 
 namespace agents {
 
+    // The name of this kind, which no other one may have
+    inline constexpr char const coordinator_name[] = "coordinator";
+
     // The factory of the kind "coordinator", which can ask agents of the given
     // kinds, with a tool ask_<name>_agent for each. Those that ask others
     // themselves are left out, so that no agents wait for each other in a

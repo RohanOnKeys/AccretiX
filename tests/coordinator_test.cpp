@@ -120,6 +120,15 @@ namespace {
         HPX_TEST(!run_tool(d, c, {"ask_rod_agent", {}, {""}}, available)
                 .error.empty());
 
+        // the hub refuses the question, as it has no agents of that kind: the
+        // model sees that, too
+        available.ask = [](std::string const&, agent_kind const&) {
+            return hpx::make_exceptional_future<std::optional<double>>(
+                hpx::exception(hpx::error::version_unknown, "no such agents"));
+        };
+        HPX_TEST(run_tool(d, c, call, available).error.find("no such agents") !=
+            std::string::npos);
+
         // the hub is lost: that isn't an error of the model
         available.ask = [](std::string const&, agent_kind const&) {
             return hpx::make_exceptional_future<std::optional<double>>(

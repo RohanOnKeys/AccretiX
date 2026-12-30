@@ -54,7 +54,7 @@ namespace agents {
                 // a failure, after which the hub does this step again.
                 if (!is_refused_question(e))
                     throw;
-                s.error = hpx::get_error_what(e);
+                s.error = e.what();
                 return;
             }
             if (answer)
@@ -82,7 +82,7 @@ namespace agents {
             explicit coordinator_factory(
                 std::vector<definition const*> const& kinds)
             {
-                d_.name = "coordinator";
+                d_.name = coordinator_name;
                 d_.description =
                     "Answers questions about two or more different things, by "
                     "asking the other agents about each of them. Not for a "
