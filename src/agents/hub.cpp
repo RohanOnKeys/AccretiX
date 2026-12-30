@@ -408,10 +408,12 @@ namespace agents {
         {
             if (!options.replace_gone)
                 return hpx::future<void>(std::move(gone));
-            return gone.then([started = options.started](auto&& f) {
-                f.get();
-                started.start();
-            });
+            return gone.then(hpx::annotated_function(
+                [started = options.started](auto&& f) {
+                    f.get();
+                    started.start();
+                },
+                "start locality again"));
         }
 
         // Kills one of the started localities that are still there, for
@@ -581,7 +583,7 @@ namespace agents {
             {
                 if (!previous.valid())
                     previous = hpx::make_ready_future();
-                return previous.then(
+                return previous.then(hpx::annotated_function(
                     [send = std::move(send)](
                         hpx::future<void>&&) -> hpx::future<void> {
                         try
@@ -592,7 +594,8 @@ namespace agents {
                         {
                             return hpx::make_ready_future();
                         }
-                    });
+                    },
+                    "hub: update conversation store"));
             }
 
             detail::current_conversations& stores_;
@@ -1068,7 +1071,7 @@ namespace agents {
 
         // For the agents, so that coordinators can ask this hub. Unmanaged:
         // agents don't keep it alive, and it outlives them (see finish()).
-        hpx::future<outcome> f = hpx::async(
+        hpx::future<outcome> f = hpx::async(hpx::annotated_function(
             [this, open = std::move(open), question = std::move(question),
                 kind = std::move(kind), number,
                 self = this->get_unmanaged_id()]() mutable {
@@ -1077,7 +1080,8 @@ namespace agents {
                 // answered once the answer is there.
                 auto const answered_at_end = std::move(open);
                 return this->answer(question, kind, number, self);
-            });
+            },
+            "hub: answer question"));
         if (!keyed)
             return f;
 
@@ -1286,10 +1290,12 @@ namespace agents {
         shared_->started = started;
         shared_->current = start_model(shared_->make, started);
         shared_->created = 1;
-        watching_ = hpx::async([s = shared_]() {
-            watch_started_locality(s->started, s->where(), s->stopped,
-                [&s]() { return replace_model(*s); });
-        });
+        watching_ = hpx::async(hpx::annotated_function(
+            [s = shared_]() {
+                watch_started_locality(s->started, s->where(), s->stopped,
+                    [&s]() { return replace_model(*s); });
+            },
+            "watch model locality"));
     }
 
     kept_model::~kept_model()

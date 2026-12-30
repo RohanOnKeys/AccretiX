@@ -6,6 +6,7 @@
 
 #include "model/language_model.hpp"
 
+#include <hpx/functional.hpp>
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -164,7 +165,8 @@ namespace agents {
         }
 
         decoder.emplace(std::move(run_options));
-        running = hpx::async([this] { run(); });
+        running = hpx::async(hpx::annotated_function(
+            [this] { run(); }, "language model engine"));
     }
 
     void language_model::impl::run()
