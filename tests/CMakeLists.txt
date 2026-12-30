@@ -103,6 +103,14 @@ add_unit_test(
   ARGUMENTS --hpx:threads=1
 )
 
+# With one kind of agents only, there is no coordinator
+add_unit_test(
+  one_kind one_kind
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=1
+            --hpx:ini=hpx.plugins.accretix_agent_plate.enabled!=0
+)
+
 # The agents whose tools are written in Python: their tools, and files that
 # can't be used, with the errors that their users get
 if(ACCRETIX_WITH_PYTHON)
@@ -112,13 +120,24 @@ if(ACCRETIX_WITH_PYTHON)
     LIBRARIES accretix_agents
     ARGUMENTS
       --hpx:threads=${ACCRETIX_TEST_THREADS}
-      --hpx:ini=accretix.python_tools!=${python_files}/basic_tool.py,${python_files}/checks.py,${python_files}/uses_helper.py,${python_files}/other/uses_other_helper.py
+      --hpx:ini=accretix.python_tools!=${python_files}/basic_tool.py,${python_files}/checks.py,${python_files}/uses_helper.py,${python_files}/other/uses_other_helper.py,${python_files}/keeps_data.py
   )
   foreach(
     refused
-    "no_tools:no function with @tool" "bad_type:the parameter a"
-    "no_result:has to return" "broken:SyntaxError" "missing:FileNotFoundError"
+    "no_tools:no function with @tool"
+    "bad_type:the parameter a"
+    "no_result:has to return"
+    "broken:SyntaxError"
+    "missing:FileNotFoundError"
     "same_name:two tools have the name multiply"
+    "two_agents:more than one class with @agent"
+    "agent_and_function:but two is a function"
+    "agent_not_marked:First has methods with @tool, but isn't"
+    "agent_no_tools:First has no method with @tool"
+    "agent_static:the tool one has to be a method"
+    "agent_not_made:missing 1 required positional argument"
+    "agent_not_saved:data can't be saved"
+    "bad_limit:the time limit 0"
   )
     string(REGEX MATCH "^([a-z_]+):(.*)$" _ "${refused}")
     add_test(
@@ -129,6 +148,15 @@ if(ACCRETIX_WITH_PYTHON)
         "--refused=${CMAKE_MATCH_2}"
     )
   endforeach()
+
+  # The name of AccretiX's own agent
+  add_test(
+    NAME python_agents_coordinator
+    COMMAND
+      python_agents_test --hpx:threads=1
+      --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py
+      "--refused=the name of AccretiX's own agent"
+  )
 endif()
 
 # The script of the rod with the wordings of the questions it accepts
@@ -501,6 +529,36 @@ add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
 if(ACCRETIX_WITH_PYTHON)
+  # An agent from a Python file that keeps data between the calls of its tools,
+  # which the scripted model asks like the rod. The answers are only right if
+  # the data goes along: when agents move, are parked and lost, when their
+  # localities are killed, and when their conversations come from a checkpoint.
+  function(add_python_data_test name localities)
+    add_demo_test(
+      python_data_${name} ${localities}
+      --python-tools=${python_files}/heated_rod.py KIND heated_rod ${ARGN}
+    )
+  endfunction()
+  add_python_data_test(all 4 --park-every=2 --move-every=3 --lose-every=5)
+  add_python_data_test(
+    kill_replace 1 ${started_localities} --kill-every=15 --replace-gone
+  )
+  add_python_data_test(
+    checkpoint
+    1
+    ${started_localities}
+    --hub-locality
+    --state-locality
+    --kill-after=hub:10,state:10
+    --checkpoint-dir=${PROJECT_BINARY_DIR}/checkpoints/python_data
+    --checkpoint-every=20
+    --think-us=20000
+  )
+  set_tests_properties(
+    demo.python_data_checkpoint PROPERTIES FAIL_REGULAR_EXPRESSION
+                                           "next conversation store is empty"
+  )
+
   # the name of the file is in the error, also on the command line
   add_refused_test(
     python_tools --python-tools=missing.py "the tools in missing.py can't be"

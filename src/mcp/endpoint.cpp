@@ -99,20 +99,22 @@ namespace agents::mcp {
                 // the work guard keeps the network's thread running until the
                 // result is there
                 auto const executor = asio::get_associated_executor(handler);
-                tasks.run([h = std::move(h), kind = std::move(kind),
-                              question = std::move(question),
-                              guard = asio::make_work_guard(executor),
-                              handler = std::move(handler)]() mutable {
-                    // released before the task ends, not together with it: the
-                    // network may be gone then
-                    auto const network = std::move(guard);
-                    asio::post(network.get_executor(),
-                        [handler = std::move(handler),
-                            result = get_answer(h, std::move(kind),
-                                std::move(question))]() mutable {
-                            std::move(handler)(std::move(result));
-                        });
-                });
+                tasks.run(hpx::annotated_function(
+                    [h = std::move(h), kind = std::move(kind),
+                        question = std::move(question),
+                        guard = asio::make_work_guard(executor),
+                        handler = std::move(handler)]() mutable {
+                        // released before the task ends, not together with it: the
+                        // network may be gone then
+                        auto const network = std::move(guard);
+                        asio::post(network.get_executor(),
+                            [handler = std::move(handler),
+                                result = get_answer(h, std::move(kind),
+                                    std::move(question))]() mutable {
+                                std::move(handler)(std::move(result));
+                            });
+                    },
+                    "answer question over MCP"));
             };
             co_return co_await asio::async_initiate<
                 decltype(asio::use_awaitable), void(nlohmann::json)>(

@@ -35,11 +35,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -102,22 +104,25 @@ namespace agents {
             namespace ex = hpx::execution::experimental;
             return hpx::async(ex::with_stacksize(hpx::launch::async,
                                   hpx::threads::thread_stacksize::large),
-                [&f]() -> std::invoke_result_t<F&> {
-                    python_scope const scope;
-                    std::string error;
-                    try
-                    {
-                        return f();
-                    }
-                    catch (py::error_already_set const& e)
-                    {
-                        // without the traceback: the model reads this
-                        error = hpx::util::format("{}: {}",
-                            py::cast<std::string>(e.type().attr("__name__")),
-                            py::cast<std::string>(py::str(e.value())));
-                    }
-                    throw std::runtime_error(error);
-                })
+                hpx::annotated_function(
+                    [&f]() -> std::invoke_result_t<F&> {
+                        python_scope const scope;
+                        std::string error;
+                        try
+                        {
+                            return f();
+                        }
+                        catch (py::error_already_set const& e)
+                        {
+                            // without the traceback: the model reads this
+                            error = hpx::util::format("{}: {}",
+                                py::cast<std::string>(
+                                    e.type().attr("__name__")),
+                                py::cast<std::string>(py::str(e.value())));
+                        }
+                        throw std::runtime_error(error);
+                    },
+                    "run Python"))
                 .get();
         }
 
@@ -130,25 +135,30 @@ namespace agents {
             hpx::async(
                 hpx::execution::experimental::with_stacksize(
                     hpx::launch::async, hpx::threads::thread_stacksize::large),
-                [] {
-                    PyConfig config;
-                    PyConfig_InitPythonConfig(&config);
-                    config.install_signal_handlers = 0;    // they are HPX's
-                    config.write_bytecode = 0;    // not next to the files
-                    py::initialize_interpreter(&config, 0, nullptr, false);
+                hpx::annotated_function(
+                    [] {
+                        PyConfig config;
+                        PyConfig_InitPythonConfig(&config);
+                        // they are HPX's
+                        config.install_signal_handlers = 0;
+                        // not next to the files
+                        config.write_bytecode = 0;
+                        py::initialize_interpreter(&config, 0, nullptr, false);
 
-                    // so that other threads can use it. It is never ended: the
-                    // tools are there as long as the program.
-                    PyEval_SaveThread();
-                })
+                        // so that other threads can use it. It is never ended:
+                        // the tools are there as long as the program.
+                        PyEval_SaveThread();
+                    },
+                    "start Python"))
                 .get();
         }
 
         // What the function _load of accretix.py returns: name, version,
         // description, and for each tool its name, its description, the names,
-        // types and descriptions of its parameters, and the function
+        // types and descriptions of its parameters, its time limit in
+        // milliseconds (0: none), and the function
         using python_tool = std::tuple<std::string, std::string,
-            std::vector<std::array<std::string, 3>>, py::object>;
+            std::vector<std::array<std::string, 3>>, std::int64_t, py::object>;
         using python_file = std::tuple<std::string, std::uint32_t, std::string,
             std::vector<python_tool>>;
 
@@ -177,7 +187,12 @@ namespace agents {
                 "fails, read its error and call it again with other "
                 "arguments. When you have the result, call answer.";
 
-            for (auto const& [tool_name, text, parameters, function] : tools)
+            // The arguments that its tools take, for a coordinator: each
+            // once. A question is about some of the tools, not always all.
+            std::string values;
+            std::set<std::string> listed;
+            for (auto const& [tool_name, text, parameters, limit, function] :
+                tools)
             {
                 tool& made = agent.d.tools.emplace_back();
                 made.name = keep(tool_name);
@@ -186,21 +201,32 @@ namespace agents {
                 {
                     made.parameters.push_back(
                         {keep(parameter), keep(type), keep(meaning)});
+                    if (!meaning.empty() && listed.insert(meaning).second)
+                        values += hpx::util::format(
+                            "{} {}", values.empty() ? "" : ";", meaning);
                 }
                 made.result_name = "result";
                 made.decimals = -1;
+                made.time_limit = std::chrono::milliseconds(limit);
 
                 // a reference that is never given back: hpx::function is
                 // copied and destroyed by threads that don't use Python
                 py::handle const call = function.inc_ref();
-                made.run = [call](conversation const&, step& s, services&) {
-                    s.result = with_python([&] {
-                        return py::cast<double>(
-                            call(s.call.arguments, s.call.texts));
+                made.run = [call](conversation const& c, step& s, services&) {
+                    std::tie(s.result, s.tool_data) = with_python([&] {
+                        return py::cast<std::pair<double, std::string>>(
+                            call(s.call.arguments, s.call.texts,
+                                py::bytes(c.tool_data)));
                     });
                 };
             }
             agent.d.tools.push_back(answer_tool());
+            if (!values.empty())
+            {
+                agent.d.question = keep("a complete question, with those of "
+                                        "these values that it is about:" +
+                    values);
+            }
             return agent;
         }
 

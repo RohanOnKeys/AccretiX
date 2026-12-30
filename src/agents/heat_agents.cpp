@@ -16,4 +16,3 @@ HPX_REGISTER_PLUGIN_MODULE_DYNAMIC()
 
 ACCRETIX_REGISTER_AGENT(agents::rod_definition, rod)
 ACCRETIX_REGISTER_AGENT(agents::plate_definition, plate)
-ACCRETIX_REGISTER_AGENT(agents::coordinator_definition, coordinator)

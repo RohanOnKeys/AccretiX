@@ -98,7 +98,7 @@ namespace agents {
                 s.locality = hpx::get_locality_id();
 
                 std::lock_guard<hpx::spinlock> l(mtx_);
-                conversation_.steps.push_back(std::move(s));
+                conversation_.add(std::move(s));
             }
             return conversation_;
         }

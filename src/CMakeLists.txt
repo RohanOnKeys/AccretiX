@@ -44,12 +44,14 @@ endif()
 # The library of the agents: the hub, the agent component, the localities, the
 # stores, the routing, the base class of the factories of the kinds
 # (agents/agent_factory.hpp), the model, and the reader of the question files.
-# It knows no kind of agents: those are plugins, see below.
+# The only kind of agents that it has itself is the coordinator, which asks the
+# others: those are plugins, see below.
 add_library(
   accretix_agents SHARED
   agents/agent.cpp
   agents/agent_factory.cpp
   agents/conversation_store.cpp
+  agents/coordinator.cpp
   agents/definition.cpp
   agents/hub.cpp
   agents/localities.cpp
@@ -109,16 +111,14 @@ else()
   target_sources(accretix_agents PRIVATE model/without_llama.cpp)
 endif()
 
-# The kinds of agents for heat conduction: the rod, the plate and the
-# coordinator for questions about both, as one plugin library (see
-# agents/heat_agents.cpp). HPX's function sets the name the runtime loads it by
-# (HPX_PLUGIN_NAME, the file is libhpx_accretix_heat.so) and puts it into
-# lib/hpx, where the runtime finds it. NOEXPORT: it isn't part of HPX's exported
-# targets.
+# The kinds of agents for heat conduction: the rod and the plate, as one plugin
+# library (see agents/heat_agents.cpp). HPX's function sets the name the runtime
+# loads it by (HPX_PLUGIN_NAME, the file is libhpx_accretix_heat.so) and puts it
+# into lib/hpx, where the runtime finds it. NOEXPORT: it isn't part of HPX's
+# exported targets.
 add_hpx_library(
   accretix_heat PLUGIN NOEXPORT
-  SOURCES agents/coordinator.cpp agents/heat_agents.cpp agents/plate.cpp
-          agents/rod.cpp
+  SOURCES agents/heat_agents.cpp agents/plate.cpp agents/rod.cpp
   DEPENDENCIES accretix_agents
   FOLDER "Plugins"
 )

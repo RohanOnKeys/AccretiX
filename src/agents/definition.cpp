@@ -4,18 +4,23 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include "agents/agent_factory.hpp"
+#include "agents/coordinator.hpp"
 #include "agents/definition.hpp"
 #include "agents/router.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -48,13 +53,13 @@ namespace agents {
 
     namespace {
 
-        // All kinds of agents the runtime has loaded: the plugins whose names
-        // have agent_plugin_prefix (agent_factory.hpp).
+        // All kinds of agents: the plugins the runtime has loaded whose names
+        // have agent_plugin_prefix (agent_factory.hpp), and the coordinator.
         struct loaded_kinds
         {
             // The sections are sorted by their names, so the order is the
             // same on all localities that have the same plugins (the router
-            // lists them in this order).
+            // lists them in this order). The coordinator comes first.
             std::vector<definition const*> definitions;
 
             // by the names of the kinds
@@ -105,6 +110,17 @@ namespace agents {
                             "routing has (router.hpp)",
                             name, d->name));
                     }
+                    // The coordinator's as well, also if there is none: a file
+                    // with Python tools would stop working as soon as there is
+                    // a second kind.
+                    if (std::string_view(d->name) == coordinator_name)
+                    {
+                        throw std::runtime_error(hpx::util::format(
+                            "the plugin '{}' has the agent '{}', the name of "
+                            "AccretiX's own agent that asks the others "
+                            "(coordinator.hpp)",
+                            name, d->name));
+                    }
                     if (!kinds.factories.emplace(d->name, factory).second)
                     {
                         throw std::runtime_error(hpx::util::format(
@@ -115,6 +131,21 @@ namespace agents {
                     kinds.definitions.push_back(d);
                 }
             }
+
+            // The coordinator can ask all others that don't coordinate
+            // themselves, so it is made last. With only one of them there is
+            // nothing to split.
+            if (std::ranges::count(
+                    kinds.definitions, false, &definition::coordinates) < 2)
+            {
+                return kinds;
+            }
+            auto coordinator = make_coordinator(kinds.definitions);
+            definition const* const d = coordinator->get_definitions().front();
+            kinds.factories.emplace(d->name, std::move(coordinator));
+
+            // first, before those that it asks
+            kinds.definitions.insert(kinds.definitions.begin(), d);
             return kinds;
         }
 
@@ -184,6 +215,42 @@ namespace agents {
         return *d;
     }
 
+    namespace {
+
+        // Runs the tool on a thread of its own, and waits for it no longer than
+        // its limit. Throws what the tool throws, or that it took too long.
+        void run_with_limit(
+            tool const& t, conversation const& c, step& s, services& available)
+        {
+            // All that the tool uses. It may still run when the agent has gone
+            // on, has moved or is gone, so it shares nothing with it.
+            struct tool_run
+            {
+                hpx::function<void(conversation const&, step&, services&)> run;
+                conversation c;
+                step s;
+                services available;
+            };
+            auto const r = std::make_shared<tool_run>(
+                tool_run{t.run, c, s, std::move(available)});
+            available = services();
+
+            hpx::future<void> done = hpx::async(hpx::annotated_function(
+                [r] { r->run(r->c, r->s, r->available); }, "run tool"));
+            if (done.wait_for(t.time_limit) == hpx::future_status::timeout)
+            {
+                throw std::runtime_error(
+                    hpx::util::format("it took longer than {:g} s",
+                        std::chrono::duration<double>(t.time_limit).count()));
+            }
+
+            // the tool has ended, also if it has thrown
+            available = std::move(r->available);
+            done.get();
+            s = std::move(r->s);
+        }
+    }    // namespace
+
     step run_tool(definition const& d, conversation const& c, tool_call call,
         services& available)
     {
@@ -225,7 +292,10 @@ namespace agents {
 
         try
         {
-            t->run(c, s, available);
+            if (t->time_limit.count() > 0 && !d.coordinates)
+                run_with_limit(*t, c, s, available);
+            else
+                t->run(c, s, available);
         }
         catch (std::exception const& e)
         {
@@ -233,8 +303,9 @@ namespace agents {
             if (d.coordinates)
                 throw;
 
-            // the tool may have set a result before
+            // the tool may have set these before
             s.result = 0;
+            s.tool_data.clear();
             s.error = hpx::util::format("the tool has failed: {}", e.what());
         }
         return s;

@@ -426,16 +426,19 @@ namespace agents {
         shared_->current = stores;
         shared_->where = where;
         shared_->created = 1;
-        watching_ = hpx::async([s = shared_]() {
-            watch_started_locality(s->started, s->where, s->stopped,
-                [&s]() { return replace_stores(*s); });
-        });
+        watching_ = hpx::async(hpx::annotated_function(
+            [s = shared_]() {
+                watch_started_locality(s->started, s->where, s->stopped,
+                    [&s]() { return replace_stores(*s); });
+            },
+            "watch state locality"));
         if (!checkpoints.directory.empty())
         {
-            saving_ =
-                hpx::async([s = shared_, options = std::move(checkpoints)]() {
+            saving_ = hpx::async(hpx::annotated_function(
+                [s = shared_, options = std::move(checkpoints)]() {
                     write_checkpoints(*s, options);
-                });
+                },
+                "write checkpoints"));
         }
     }
 
