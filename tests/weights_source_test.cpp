@@ -37,6 +37,7 @@
 #include <functional>
 #include <ios>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -352,25 +353,48 @@ namespace {
 
         // the pages are larger than any alignment of the pieces
         constexpr std::size_t page_size = 1088;
-        std::size_t set = 0;
+        std::size_t set = 0, got = 0;
+
+        // The device's memory, which outlives the models: a new model finds in
+        // its tensors what the one before has left there, at first zeros
+        std::map<std::string, std::vector<char>> memory;
+        std::vector<std::string> order;    // of the tensors
         agents::detail::tile_functions const stand_in = {
             [&](ggml_tensor const* t, std::size_t* page) {
+                std::string const name = ggml_get_name(t);
                 *page = page_size;
-                return in_tiles(ggml_get_name(t)) ? ggml_nbytes(t) : 0;
+                if (!in_tiles(name))
+                    return std::size_t(0);
+                std::vector<char>& tiles = memory[name];
+                tiles.resize(ggml_nbytes(t));
+                ggml_backend_tensor_set(
+                    const_cast<ggml_tensor*>(t), tiles.data(), 0, tiles.size());
+                order.push_back(name);
+                return tiles.size();
             },
             [&](ggml_tensor const* t, std::size_t offset, std::size_t size,
                 void const* data) {
                 HPX_TEST_EQ(offset % page_size, std::size_t(0));
                 ggml_backend_tensor_set(
                     const_cast<ggml_tensor*>(t), data, offset, size);
+                std::memcpy(
+                    memory[ggml_get_name(t)].data() + offset, data, size);
                 set += size;
+                return true;
+            },
+            [&](ggml_tensor const* t, std::size_t offset, std::size_t size,
+                void* data) {
+                HPX_TEST_EQ(offset % page_size, std::size_t(0));
+                ggml_backend_tensor_get(t, data, offset, size);
+                got += size;
                 return true;
             }};
 
         auto const load = [&](std::string const& tiles,
                               agents::detail::tile_functions const& device) {
             agents::detail::loaded_weights loaded;
-            set = 0;
+            set = got = 0;
+            order.clear();
             llama_model_ptr const m = agents::detail::load_model(
                 agents::create_weights_source(hpx::find_here(), model, tiles),
                 params, device, &loaded);
@@ -378,16 +402,65 @@ namespace {
             HPX_TEST_EQ(loaded.tiles, set);
             HPX_TEST(loaded.values != 0);
             std::cout << loaded.tiles << " bytes as tiles, " << loaded.values
-                      << " as values\n";
-            return loaded.tiles;
+                      << " as values, " << loaded.kept << " kept\n";
+            return loaded;
         };
-        HPX_TEST_EQ(load({}, {}), std::size_t(0));
-        HPX_TEST_EQ(load({}, stand_in), std::size_t(0));
-        HPX_TEST_EQ(load(converted, {}), std::size_t(0));
-        HPX_TEST(load(converted, stand_in) != 0);
+        HPX_TEST_EQ(load({}, {}).tiles, std::size_t(0));
+        HPX_TEST_EQ(load({}, stand_in).tiles, std::size_t(0));
+        HPX_TEST_EQ(load(converted, {}).tiles, std::size_t(0));
+        agents::detail::loaded_weights const first = load(converted, stand_in);
+        HPX_TEST(first.tiles != 0);
+        HPX_TEST_EQ(first.kept, std::size_t(0));
+
+        // the next model finds all of the tiles, but not on a device that
+        // can't read them, or fails at it
+        std::size_t const all = first.tiles;
+        auto const loads = [&](agents::detail::tile_functions const& device,
+                               std::size_t const kept) {
+            agents::detail::loaded_weights const l = load(converted, device);
+            HPX_TEST_EQ(l.kept, kept);
+            HPX_TEST_EQ(l.tiles, all - kept);
+            HPX_TEST_EQ(l.values, first.values);
+        };
+        loads(stand_in, all);
+        HPX_TEST_EQ(got, all);
+        agents::detail::tile_functions unreadable = stand_in;
+        unreadable.get = nullptr;
+        loads(unreadable, 0);
+        unreadable.get = [](auto&&...) { return false; };
+        loads(unreadable, 0);
+
+        // The last byte of the second tensor is wrong: only the first one is
+        // kept, and the third isn't read
+        HPX_TEST(order.size() > 2);
+        std::string const second = order[1];
+        std::size_t const kept = memory[order[0]].size();
+        memory[second].back() = static_cast<char>(memory[second].back() ^ 1);
+        loads(stand_in, kept);
+        HPX_TEST_EQ(got, kept + memory[second].size());
+        loads(stand_in, all);
+
+        // a model that was lost while it loaded the second tensor
+        memory.clear();
+        agents::detail::tile_functions dying = stand_in;
+        dying.set = [&](ggml_tensor const* t, std::size_t offset,
+                        std::size_t size, void const* data) {
+            bool const dies = second == ggml_get_name(t);
+            stand_in.set(t, offset, dies ? size / 2 : size, data);
+            return !dies;
+        };
+        HPX_TEST(throws([&]() { load(converted, dying); }, "doesn't take"));
+        loads(stand_in, kept);
+
+        // the weights of another model: only the first tensor is read
+        for (auto& [name, tiles] : memory)
+            std::ranges::reverse(tiles);
+        loads(stand_in, 0);
+        HPX_TEST_EQ(got, kept);
 
         // a tile that got damaged after the header was written, and a device
         // that fails: no model
+        memory.clear();
         std::vector<char> bytes = read_file(converted);
         bytes.back() = static_cast<char>(bytes.back() ^ 1);
         write_file(converted, bytes);

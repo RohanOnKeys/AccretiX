@@ -69,8 +69,10 @@ namespace agents::detail {
             model_ = load_model(weights_source(options.weights),
                 llama_model_default_params(), device_tile_functions(), &loaded);
             std::printf("language model: %zu bytes of weights sent, %zu of "
-                        "them as tiles, in %.3f s\n",
-                loaded.tiles + loaded.values, loaded.tiles, timer.elapsed());
+                        "them as tiles, %zu more were on the device, in "
+                        "%.3f s\n",
+                loaded.tiles + loaded.values, loaded.tiles, loaded.kept,
+                timer.elapsed());
             std::fflush(stdout);    // this process may be killed later
         }
         else

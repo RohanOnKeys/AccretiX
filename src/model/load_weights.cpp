@@ -148,9 +148,16 @@ namespace agents::detail {
 
                 // whole tiles, whose sizes are multiples of the 8 bytes that
                 // the checksum needs
+                std::size_t const piece =
+                    (std::max) (piece_size / page, std::size_t(1)) * page;
+                if (has_tiles(tensor, t, piece))
+                {
+                    loaded_.kept += size;
+                    return true;
+                }
+
                 weights_checksum sum;
-                for_each_piece(weights_kind::converted, t.offset, size,
-                    (std::max) (piece_size / page, std::size_t(1)) * page,
+                for_each_piece(weights_kind::converted, t.offset, size, piece,
                     [&](std::size_t const at, buffer<char> const& data) {
                         sum.add(data.data(), data.size());
                         if (!tiles_.set(tensor, at, data.size(), data.data()))
@@ -167,6 +174,33 @@ namespace agents::detail {
                 }
                 loaded_.tiles += size;
                 return true;
+            }
+
+            // Whether the device has the right tiles already. The tensors come
+            // in the same order each time, so the first one that is wrong is
+            // where an earlier model has stopped loading, or it had other
+            // weights: reading the ones after it would only take time.
+            bool has_tiles(ggml_tensor const* const tensor,
+                converted_tensor const& t, std::size_t const piece)
+            {
+                if (!tiles_.get || !may_have_tiles_)
+                    return false;
+                weights_checksum sum;
+                buffer<char> data((std::min) (piece, std::size_t(t.size)));
+                for (std::size_t at = 0; at != t.size;)
+                {
+                    std::size_t const n =
+                        (std::min) (piece, std::size_t(t.size) - at);
+                    if (!tiles_.get(tensor, at, n, data.data()))
+                    {
+                        may_have_tiles_ = false;
+                        return false;
+                    }
+                    sum.add(data.data(), n);
+                    at += n;
+                }
+                may_have_tiles_ = sum.value() == t.checksum;
+                return may_have_tiles_;
             }
 
             void load_values(ggml_tensor* const tensor)
@@ -214,6 +248,7 @@ namespace agents::detail {
             std::map<std::string, converted_tensor const*> converted_;
             std::set<std::string> used_;    // the tensors that were loaded
             loaded_weights loaded_;
+            bool may_have_tiles_ = true;    // see has_tiles
         };
 
         // What llama.cpp's callback gets: it reports exceptions only in its log
@@ -232,11 +267,15 @@ namespace agents::detail {
         using size_function = std::size_t(ggml_tensor const*, std::size_t*);
         using set_function =
             bool(ggml_tensor const*, std::size_t, std::size_t, void const*);
+        using get_function =
+            bool(ggml_tensor const*, std::size_t, std::size_t, void*);
         return {
             reinterpret_cast<size_function*>(ggml_backend_reg_get_proc_address(
                 tensix, "ggml_backend_tensix_weight_tiles_size")),
             reinterpret_cast<set_function*>(ggml_backend_reg_get_proc_address(
-                tensix, "ggml_backend_tensix_set_weight_tiles"))};
+                tensix, "ggml_backend_tensix_set_weight_tiles")),
+            reinterpret_cast<get_function*>(ggml_backend_reg_get_proc_address(
+                tensix, "ggml_backend_tensix_get_weight_tiles"))};
     }
 
     llama_model_ptr load_model(weights_source const& source,
