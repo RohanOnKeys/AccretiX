@@ -93,23 +93,31 @@ def take_queue(program, directory, gives_back):
 def lose_model(program, directory, model):
     """Stops the model's process for good, and waits until the next model has
     the file to take the queue over. Returns how many seconds after the end of
-    that process this was, or None if the program ends before."""
+    that process it was written, or None if the program ends before. That is
+    never too long: the end is seen late, by the second number returned at
+    most."""
     used, = directory.glob("*.queue.used")
     handover = used.read_text(encoding="utf-8")
     used.write_text("taken", encoding="utf-8")
     time.sleep(1)    # the first questions are being answered then
     os.kill(model, signal.SIGSTOP)
 
-    # when it was last seen: before its end
-    last_seen = time.monotonic()
+    ended = last_seen = time.time()    # the clock of the files
+    running = True
     while used.read_text(encoding="utf-8") != handover:
         if program.poll() is not None:
             return None
-        now = time.monotonic()
-        if runs(model):
-            last_seen = now
-        time.sleep(0.01)
-    waited = time.monotonic() - last_seen
+        if running:
+            now = time.time()
+            running = runs(model)
+            if running:
+                last_seen = now
+            else:
+                ended = time.time()
+        time.sleep(0.001 if running else 0.01)
+    if running:
+        ended = time.time()    # it still runs: far too early
+    waited = used.stat().st_mtime - ended, ended - last_seen
     next_model, = set(model_processes(program)) - {model}
     holder, = (d for d in directory.glob("holder-*") if d.is_dir())
     (holder / "used").write_text(str(next_model), encoding="utf-8")
@@ -186,8 +194,10 @@ def main():
                    and "the device wasn't closed" in text)
             expect("the next model didn't get the queue", waited is not None)
             if waited is not None:
-                print(f"the next model got the queue after {waited:.2f} s")
-                expect("that was too early", waited >= WRITES_ARRIVE)
+                seconds, late = waited
+                print(f"the next model got the queue after {seconds:.3f} s, "
+                      f"or up to {late:.3f} s more")
+                expect("that was too early", seconds >= WRITES_ARRIVE)
         expect("no model takes the queue over" if case == "lost" else
                "a model takes the queue over from one that wasn't lost",
                ("takes over from a lost one" in text) == (case == "lost"))
