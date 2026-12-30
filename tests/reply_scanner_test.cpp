@@ -154,7 +154,9 @@ int main()
              R"("name":"a""name":"b")",
              R"("name": "name": "name": "x")",
              R"("name": "aB")",
-             "\"name\"\r\v:\f\"answer\"",
+             R"("name")"
+             "\r\v:\f"
+             R"("answer")",
              "",
          })
     {
@@ -179,12 +181,14 @@ int main()
              std::string(R"({"values": 1, "value": 2.5 + 0.25})"),
              std::string(R"({"value_2": 1, "value": 2})"),
              std::string(R"({"step": 3, "steps": 4})"),
-             std::string("{\"value\"\v:\f\r\n\t -4.5}"),
-             std::string("{\"value\":\xa0"
+             std::string(R"({"value")"
+                         "\v:\f\r\n\t -4.5}"),
+             std::string(R"({"value":)"
+                         "\xa0"
                          "5}"),
-             std::string("{\"value\": 1") + std::string(400, '0') + "}",
-             std::string("{\"value\": 2 * 1") + std::string(400, '0') + "}",
-             std::string("{\"value\": 0.") + std::string(400, '0') + "1}",
+             std::string(R"({"value": 1)") + std::string(400, '0') + "}",
+             std::string(R"({"value": 2 * 1)") + std::string(400, '0') + "}",
+             std::string(R"({"value": 0.)") + std::string(400, '0') + "1}",
          })
     {
         same_value(text, "value", value);

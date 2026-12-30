@@ -105,8 +105,10 @@ namespace {
 
         // in text, over lines
         test_call(d,
-            "I read it now:\n{\"name\": \"read_value\",\n \"arguments\": "
-            "{\"result\": 0, \"point\": 5, \"step\": 800}}\nThen I answer.",
+            R"(I read it now:
+{"name": "read_value",
+ "arguments": {"result": 0, "point": 5, "step": 800}}
+Then I answer.)",
             "read_value", R"({"result":0,"point":5,"step":800})");
 
         // a string with braces and quotes in it

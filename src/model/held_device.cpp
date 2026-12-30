@@ -135,13 +135,13 @@ namespace agents {
 
         // $1 is the directory
         constexpr char const* check_script =
-            "[ -d \"$1\" ] && [ -w \"$1\" ] && [ -x \"$1\" ] && exit 40; exit "
-            "41";
+            R"sh([ -d "$1" ] && [ -w "$1" ] && [ -x "$1" ] && exit 40; )sh"
+            "exit 41";
 
         // $1 is the file, $2 its directory
         constexpr char const* fetch_script =
-            "[ -d \"$2\" ] || exit 42; [ -e \"$1\" ] || exit 41; "
-            "cat -- \"$1\" || exit 42; exit 40";
+            R"sh([ -d "$2" ] || exit 42; [ -e "$1" ] || exit 41; )sh"
+            R"sh(cat -- "$1" || exit 42; exit 40)sh";
         constexpr int script_yes = 40;
         constexpr int script_no = 41;
 
