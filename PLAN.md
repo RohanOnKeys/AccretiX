@@ -494,7 +494,7 @@ What has to follow, with the most that each step can gain:
 | --- | --- | --- |
 | 1 | zones inside a single write, to see what takes its 11 to 24 µs | helps every replay |
 | 2 | the KV cache written in blocks instead of single rows: built and tested in the simulator ([llama.cpp#44](https://github.com/TheHPXProject/llama.cpp/pull/44)), its gain on the card isn't measured yet. TT-NN's `fill_cache` writes 32 cells at once, from a multiple of 32 on. Later prompts start anywhere: the engine cuts them so that only the rows before the first and after the last full block are written one by one. Left: AccretiX switches this on (`ubatch_aligned`), once the engine image has it | 1.8 s of a first prompt |
-| 3 | one attention for all tokens of a pass (P2 below) | 0.8 s of a first prompt |
+| 3 | one attention for all tokens of a pass (P2 below): built and tested in the simulator ([llama.cpp#47](https://github.com/TheHPXProject/llama.cpp/pull/47), open) for blocks of 32 tokens, its gain on the card is not measured yet. The results are no longer the same bits as token by token; the whole Qwen3-4B gave the same tokens as the CPU in the simulator | 0.8 s of a first prompt |
 | 4 | fewer new arguments and fewer replays for a token (P1 below) | 23 of the 42 ms of a token |
 | 5 | record again after each step | |
 
