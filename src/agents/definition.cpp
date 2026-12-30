@@ -4,8 +4,10 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/ini.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -16,6 +18,7 @@
 #include "agents/router.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -184,6 +187,42 @@ namespace agents {
         return *d;
     }
 
+    namespace {
+
+        // Runs the tool on a thread of its own, and waits for it no longer than
+        // its limit. Throws what the tool throws, or that it took too long.
+        void run_with_limit(
+            tool const& t, conversation const& c, step& s, services& available)
+        {
+            // All that the tool uses. It may still run when the agent has gone
+            // on, has moved or is gone, so it shares nothing with it.
+            struct tool_run
+            {
+                hpx::function<void(conversation const&, step&, services&)> run;
+                conversation c;
+                step s;
+                services available;
+            };
+            auto const r = std::make_shared<tool_run>(
+                tool_run{t.run, c, s, std::move(available)});
+            available = services();
+
+            hpx::future<void> done =
+                hpx::async([r] { r->run(r->c, r->s, r->available); });
+            if (done.wait_for(t.time_limit) == hpx::future_status::timeout)
+            {
+                throw std::runtime_error(
+                    hpx::util::format("it took longer than {} s",
+                        std::chrono::duration<double>(t.time_limit).count()));
+            }
+
+            // the tool has ended, also if it has thrown
+            available = std::move(r->available);
+            done.get();
+            s = std::move(r->s);
+        }
+    }    // namespace
+
     step run_tool(definition const& d, conversation const& c, tool_call call,
         services& available)
     {
@@ -225,7 +264,10 @@ namespace agents {
 
         try
         {
-            t->run(c, s, available);
+            if (t->time_limit.count() > 0 && !d.coordinates)
+                run_with_limit(*t, c, s, available);
+            else
+                t->run(c, s, available);
         }
         catch (std::exception const& e)
         {

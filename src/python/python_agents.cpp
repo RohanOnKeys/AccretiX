@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -146,9 +147,10 @@ namespace agents {
 
         // What the function _load of accretix.py returns: name, version,
         // description, and for each tool its name, its description, the names,
-        // types and descriptions of its parameters, and the function
+        // types and descriptions of its parameters, its time limit in
+        // milliseconds (0: none), and the function
         using python_tool = std::tuple<std::string, std::string,
-            std::vector<std::array<std::string, 3>>, py::object>;
+            std::vector<std::array<std::string, 3>>, std::int64_t, py::object>;
         using python_file = std::tuple<std::string, std::uint32_t, std::string,
             std::vector<python_tool>>;
 
@@ -177,7 +179,8 @@ namespace agents {
                 "fails, read its error and call it again with other "
                 "arguments. When you have the result, call answer.";
 
-            for (auto const& [tool_name, text, parameters, function] : tools)
+            for (auto const& [tool_name, text, parameters, limit, function] :
+                tools)
             {
                 tool& made = agent.d.tools.emplace_back();
                 made.name = keep(tool_name);
@@ -189,6 +192,7 @@ namespace agents {
                 }
                 made.result_name = "result";
                 made.decimals = -1;
+                made.time_limit = std::chrono::milliseconds(limit);
 
                 // a reference that is never given back: hpx::function is
                 // copied and destroyed by threads that don't use Python

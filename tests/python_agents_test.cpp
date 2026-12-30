@@ -103,6 +103,9 @@ namespace {
         test_error(call("checks", "deeper", {0}), "RecursionError");
         test_error(call("checks", "deeper_in_c", {0}), "RecursionError");
 
+        test_error(call("checks", "too_slow"), "it took longer than 0.2 s");
+        test_result(call("checks", "in_time", {1}), 2);
+
         // tools that use modules next to their files, with the same name
         test_result(call("uses_helper", "multiply", {3}), 3);
         test_result(call("uses_other_helper", "multiply", {3}), 6);

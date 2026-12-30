@@ -19,9 +19,12 @@
 #include "agents/router.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -199,6 +202,63 @@ namespace {
         HPX_TEST_THROW(run(2), hpx::exception);
     }
 
+    // The agent doesn't wait longer for a tool than its limit. The tool runs on,
+    // and changes nothing of the agent any more.
+    void test_time_limit()
+    {
+        hpx::promise<void> release;
+        hpx::shared_future<void> const released = release.get_future();
+        // shared: the late call may still use it when the test has ended
+        auto const end = std::make_shared<hpx::promise<void>>();
+        hpx::shared_future<void> const ended = end->get_future();
+
+        agents::definition d = {"test", 1, "", "",
+            {{"wait", "", {{"how", "integer", ""}}, "value", -1,
+                [released, end](agents::conversation const&, agents::step& s,
+                    agents::services& available) {
+                    if (s.call.arguments[0] == 1)
+                        throw std::runtime_error("out of order");
+                    if (s.call.arguments[0] == 2)
+                        released.get();
+                    s.result = available.ask ? 42 : 1;
+                    if (s.call.arguments[0] == 2)
+                        end->set_value();
+                }}}};
+        agents::conversation const c{d.kind(), "", {}};
+        agents::services available;
+        auto const run = [&](double const how) {
+            return agents::run_tool(d, c, {"wait", {how}}, available);
+        };
+        available.ask = [](std::string const&, agents::agent_kind const&) {
+            return hpx::make_ready_future(std::optional<double>());
+        };
+
+        // In time: the tool has the agent's services, which gets them back,
+        // also if the tool throws
+        d.tools[0].time_limit = std::chrono::minutes(1);
+        HPX_TEST_EQ(run(0).result, 42.0);
+        HPX_TEST(run(1).error.find("out of order") != std::string::npos);
+        HPX_TEST(!available.ask.empty());
+
+        // Too late: the late call keeps the services, the agent has new ones
+        d.tools[0].time_limit = std::chrono::milliseconds(100);
+        agents::step const late = run(2);
+        HPX_TEST(late.error.find("longer than 0.1 s") != std::string::npos);
+        HPX_TEST_EQ(late.result, 0.0);
+        HPX_TEST(!ended.is_ready());
+        HPX_TEST(available.ask.empty());
+
+        // and the agent goes on, while that call still waits
+        d.tools[0].time_limit = std::chrono::minutes(1);
+        agents::step const next = run(0);
+        HPX_TEST(next.error.empty());
+        HPX_TEST_EQ(next.result, 1.0);
+
+        release.set_value();
+        ended.get();
+        HPX_TEST_EQ(late.result, 0.0);
+    }
+
     // A tool can take texts next to numbers, each in the order of its parameters
     void test_texts()
     {
@@ -293,6 +353,7 @@ int main()
     test_serialization();
     test_wrong_calls();
     test_failing_tools();
+    test_time_limit();
     test_texts();
     test_routing();
     return hpx::util::report_errors();
