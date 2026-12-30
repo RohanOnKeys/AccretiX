@@ -713,8 +713,20 @@ namespace agents {
         if (!store)
             return;
         current.store = conversation_store(store);
-        current.owner = current.store.claim().get();
         current.generation = generation;
+
+        // The store may have been lost already. Then what is read or written
+        // fails as with one that is lost later, until the hub gets the next
+        // one (see replace).
+        try
+        {
+            current.owner = current.store.claim().get();
+        }
+        catch (hpx::exception const& e)
+        {
+            std::fprintf(stderr,
+                "the hub can't use its conversation store yet: %s\n", e.what());
+        }
     }
 
     detail::current_conversations::in_use detail::current_conversations::get()
@@ -1320,6 +1332,20 @@ namespace agents {
         return shared_->current;
     }
 
+    bool kept_model::wait_if_lost(detail::model_in_use const& used) const
+    {
+        if (shared_->started.wait_for_fate(used.where, wait_until::settled) !=
+            locality_fate::gone)
+            return false;
+
+        std::unique_lock<hpx::mutex> l(shared_->mtx);
+        shared_->changed.wait(l, [&]() {
+            return shared_->current.generation != used.generation ||
+                !shared_->failure.empty();
+        });
+        return true;
+    }
+
     void kept_model::serve(hub const& h, std::uint64_t const generation)
     {
         detail::model_in_use current;
@@ -1395,16 +1421,33 @@ namespace agents {
             hub h;
         };
 
-        served_hub create_served_hub(detail::model_in_use used,
-            hub_options options, hpx::id_type const& where,
-            kept_model* const kept)
+        served_hub create_served_hub(model const& m, hub_options const& options,
+            hpx::id_type const& where)
         {
-            if (kept != nullptr)
+            return {{m, hpx::invalid_id, 0}, create_hub(m, options, where)};
+        }
+
+        // Waits until the hub is there. If the model's locality is lost
+        // meanwhile, the hub can't be created, and is created with the next
+        // model.
+        served_hub create_served_hub(
+            kept_model& kept, hub_options options, hpx::id_type const& where)
+        {
+            for (;;)
+            {
+                detail::model_in_use used = kept.get();
                 options.model_locality = used.where;
-            hub h = create_hub(used.m, options, where);
-            if (kept != nullptr)
-                kept->serve(h, used.generation);
-            return {std::move(used), std::move(h)};
+                hub h = create_hub(used.m, options, where);
+                hpx::shared_future<hpx::id_type> const created = h.share();
+                created.wait();
+                if (!created.has_exception())
+                {
+                    kept.serve(h, used.generation);
+                    return {std::move(used), std::move(h)};
+                }
+                if (!kept.wait_if_lost(used))
+                    created.get();    // throws
+            }
         }
 
         // Ends a kept model's service of its hub. Returns the requests to the
@@ -1506,8 +1549,7 @@ namespace agents {
         std::vector<std::string> const& questions, agent_kind const& kind,
         model const& m, hub_options const& options)
     {
-        served_hub const s = create_served_hub(
-            {m, hpx::invalid_id, 0}, options, hpx::find_here(), nullptr);
+        served_hub const s = create_served_hub(m, options, hpx::find_here());
         auto answers =
             ask_all(s.h, questions, all_indexes(questions.size()), kind, false);
 
@@ -1528,8 +1570,7 @@ namespace agents {
         std::size_t const kill_model_after,
         kill_after_answers const& kill_state)
     {
-        served_hub const s =
-            create_served_hub(kept.get(), options, hpx::find_here(), &kept);
+        served_hub const s = create_served_hub(kept, options, hpx::find_here());
         auto answers =
             ask_all(s.h, questions, all_indexes(questions.size()), kind, false);
 
@@ -1553,8 +1594,7 @@ namespace agents {
     std::size_t serve_questions(model const& m, hub_options const& options,
         std::function<void(hub const&)> const& serve)
     {
-        served_hub const s = create_served_hub(
-            {m, hpx::invalid_id, 0}, options, hpx::find_here(), nullptr);
+        served_hub const s = create_served_hub(m, options, hpx::find_here());
         serve(s.h);
         return finish_hub(s, nullptr);
     }
@@ -1562,8 +1602,7 @@ namespace agents {
     std::size_t serve_questions(kept_model& kept, hub_options const& options,
         std::function<void(hub const&)> const& serve)
     {
-        served_hub const s =
-            create_served_hub(kept.get(), options, hpx::find_here(), &kept);
+        served_hub const s = create_served_hub(kept, options, hpx::find_here());
         serve(s.h);
         return finish_hub(s, &kept);
     }
@@ -1600,6 +1639,11 @@ namespace agents {
         hub_options numbered = options;
         numbered.numbered = questions.size();
 
+        // How often in a row the hub's locality was lost before the hub was
+        // there. Not for good: creating it may be what ends the locality.
+        constexpr int max_tries = 3;
+        int tries = 0;
+
         // One round for each hub: until all questions have an answer
         while (answered != questions.size())
         {
@@ -1616,10 +1660,29 @@ namespace agents {
                     stores.conversations, stores.generation};
             }
             // the kept model outlives a lost hub
-            served_hub const s = create_served_hub(kept != nullptr ?
-                    kept->get() :
-                    detail::model_in_use{make_model(where), hpx::invalid_id, 0},
-                numbered, where, kept);
+            served_hub s;
+            std::exception_ptr not_created;
+            try
+            {
+                s = kept != nullptr ?
+                    create_served_hub(*kept, numbered, where) :
+                    create_served_hub(make_model(where), numbered, where);
+                s.h.get_id();
+            }
+            catch (hpx::exception const&)
+            {
+                not_created = std::current_exception();
+            }
+            if (not_created)
+            {
+                // Not in the catch block, as this waits
+                if (++tries == max_tries ||
+                    options.started.wait_for_fate(
+                        where, wait_until::suspected) == locality_fate::answers)
+                    std::rethrow_exception(not_created);
+                continue;
+            }
+            tries = 0;
             if (state != nullptr)
                 state->serve(s.h, stores.generation);
 

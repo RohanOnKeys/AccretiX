@@ -163,6 +163,7 @@ namespace agents {
             std::vector<hpx::supervision::joined_peer> alive() const;
             locality_counts counts() const;
             hpx::supervision::joined_peer start(locality_use use) const;
+            hpx::supervision::joined_peer start_once(locality_use use) const;
             hpx::future<hpx::id_type> when_gone(
                 hpx::id_type const& locality) const;
             locality_fate wait_for_fate(

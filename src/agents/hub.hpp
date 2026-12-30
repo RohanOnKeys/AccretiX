@@ -500,6 +500,11 @@ namespace agents {
         // from that of the hub.
         detail::model_in_use get() const;
 
+        // Whether the locality of the given model (see get) was lost. Then
+        // this waits until get returns the next one, or throws as there will
+        // be none.
+        bool wait_if_lost(detail::model_in_use const& used) const;
+
         // The hub that gets the next model; generation: that of the model
         // the hub was created with (see get), the hub gets a newer one at
         // once. An empty hub: none.
