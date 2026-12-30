@@ -103,22 +103,25 @@ namespace agents {
             namespace ex = hpx::execution::experimental;
             return hpx::async(ex::with_stacksize(hpx::launch::async,
                                   hpx::threads::thread_stacksize::large),
-                [&f]() -> std::invoke_result_t<F&> {
-                    python_scope const scope;
-                    std::string error;
-                    try
-                    {
-                        return f();
-                    }
-                    catch (py::error_already_set const& e)
-                    {
-                        // without the traceback: the model reads this
-                        error = hpx::util::format("{}: {}",
-                            py::cast<std::string>(e.type().attr("__name__")),
-                            py::cast<std::string>(py::str(e.value())));
-                    }
-                    throw std::runtime_error(error);
-                })
+                hpx::annotated_function(
+                    [&f]() -> std::invoke_result_t<F&> {
+                        python_scope const scope;
+                        std::string error;
+                        try
+                        {
+                            return f();
+                        }
+                        catch (py::error_already_set const& e)
+                        {
+                            // without the traceback: the model reads this
+                            error = hpx::util::format("{}: {}",
+                                py::cast<std::string>(
+                                    e.type().attr("__name__")),
+                                py::cast<std::string>(py::str(e.value())));
+                        }
+                        throw std::runtime_error(error);
+                    },
+                    "run Python"))
                 .get();
         }
 
@@ -131,17 +134,21 @@ namespace agents {
             hpx::async(
                 hpx::execution::experimental::with_stacksize(
                     hpx::launch::async, hpx::threads::thread_stacksize::large),
-                [] {
-                    PyConfig config;
-                    PyConfig_InitPythonConfig(&config);
-                    config.install_signal_handlers = 0;    // they are HPX's
-                    config.write_bytecode = 0;    // not next to the files
-                    py::initialize_interpreter(&config, 0, nullptr, false);
+                hpx::annotated_function(
+                    [] {
+                        PyConfig config;
+                        PyConfig_InitPythonConfig(&config);
+                        // they are HPX's
+                        config.install_signal_handlers = 0;
+                        // not next to the files
+                        config.write_bytecode = 0;
+                        py::initialize_interpreter(&config, 0, nullptr, false);
 
-                    // so that other threads can use it. It is never ended: the
-                    // tools are there as long as the program.
-                    PyEval_SaveThread();
-                })
+                        // so that other threads can use it. It is never ended:
+                        // the tools are there as long as the program.
+                        PyEval_SaveThread();
+                    },
+                    "start Python"))
                 .get();
         }
 

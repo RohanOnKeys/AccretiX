@@ -27,6 +27,7 @@ import tempfile
 import time
 
 LIMIT = 100    # seconds for everything, less than the test may take
+ENDS_WITHIN = 5    # seconds for a model's process after the end of the program
 
 # Writes the process of each locality it starts to the file pids, and creates the
 # file too_early if the one before still runs then. The host named in the file
@@ -120,8 +121,14 @@ def run(program, directory, output, silent):
     pids = pids_in(directory)
     if len(pids) != 2:
         problems.append(f"{len(pids)} models were started, not 2")
-    if any(is_there(pid) for pid in pids):
-        problems.append("the process of a model is still there")
+    # hpx::finalize ends the last model together with the program, which doesn't
+    # wait for its process: that can end a moment later
+    end = time.monotonic() + ENDS_WITHIN
+    while any(is_there(pid) for pid in pids):
+        if time.monotonic() > end:
+            problems.append("the process of a model is still there")
+            break
+        time.sleep(0.05)
     return code, problems
 
 

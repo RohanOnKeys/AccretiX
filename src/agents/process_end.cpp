@@ -4,6 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/functional.hpp>
 #include <hpx/future.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/process_local.hpp>
@@ -323,10 +324,11 @@ namespace agents::detail {
         {
             if (std::optional<listed_process> process = from_line(line))
             {
-                ended.push_back(
-                    hpx::async([process = std::move(*process), timeout] {
+                ended.push_back(hpx::async(hpx::annotated_function(
+                    [process = std::move(*process), timeout] {
                         return end_one(process, timeout);
-                    }));
+                    },
+                    "end listed process")));
             }
             else
             {
