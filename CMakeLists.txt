@@ -130,6 +130,12 @@ endif()
 option(ACCRETIX_WITH_PYTHON "Offer agents with tools written in Python" OFF)
 
 if(ACCRETIX_WITH_PYTHON)
+  # Both kinds of Python will do. CMake looks for a free-threaded one only if it
+  # is asked to, which it understands since 3.30.
+  if(NOT DEFINED Python_FIND_ABI AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.30)
+    set(Python_FIND_ABI "ANY" "ANY" "ANY" "ANY")
+  endif()
+
   # pybind11 takes the Python that is found here
   find_package(
     Python 3.14.1 REQUIRED COMPONENTS Interpreter Development.Module

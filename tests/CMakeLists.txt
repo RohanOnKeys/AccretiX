@@ -112,12 +112,13 @@ if(ACCRETIX_WITH_PYTHON)
     LIBRARIES accretix_agents
     ARGUMENTS
       --hpx:threads=${ACCRETIX_TEST_THREADS}
-      --hpx:ini=accretix.python_tools!=${python_files}/basic_tool.py,${python_files}/checks.py
+      --hpx:ini=accretix.python_tools!=${python_files}/basic_tool.py,${python_files}/checks.py,${python_files}/uses_helper.py,${python_files}/other/uses_other_helper.py
   )
   foreach(
     refused
     "no_tools:no function with @tool" "bad_type:the parameter a"
     "no_result:has to return" "broken:SyntaxError" "missing:FileNotFoundError"
+    "same_name:two tools have the name multiply"
   )
     string(REGEX MATCH "^([a-z_]+):(.*)$" _ "${refused}")
     add_test(
@@ -519,17 +520,27 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   )
   set_tests_properties(model.weights_source PROPERTIES TIMEOUT 300)
 
-  # Agents whose tools are written in Python, on two localities
+  # Agents whose tools are written in Python. They move between two localities
+  # after each step. The path of the file is a relative one, like that of the
+  # model.
   if(ACCRETIX_WITH_PYTHON)
+    file(RELATIVE_PATH python_file "${PROJECT_BINARY_DIR}"
+         "${PROJECT_SOURCE_DIR}/examples/cooling.py"
+    )
     add_model_test(
       python_tools
-      --python-tools=${PROJECT_SOURCE_DIR}/examples/cooling.py
+      --python-tools=${python_file}
       --start-localities=1
+      --move-every=1
       --model-threads=1
       KIND
       cooling
       QUESTIONS
       ${PROJECT_SOURCE_DIR}/examples/cooling.txt
+    )
+    set_tests_properties(
+      demo.model.python_tools PROPERTIES FAIL_REGULAR_EXPRESSION
+                                         ", 0 parts added;, 0 moves"
     )
   endif()
 

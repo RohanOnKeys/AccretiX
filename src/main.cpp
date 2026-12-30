@@ -495,13 +495,17 @@ namespace {
         lo.arguments.push_back(
             hpx::util::format("--detect-ms={}", lo.detect.count()));
 
-        // the started localities need the same kinds of agents
-        if (auto const& files = vm["python-tools"].as<std::string>();
-            !files.empty())
+        // the started localities need the same kinds of agents, and have
+        // another working directory
+        std::string files;
+        for (std::string const& file :
+            split(vm["python-tools"].as<std::string>()))
         {
-            lo.arguments.push_back(
-                hpx::util::format("--python-tools={}", files));
+            files += files.empty() ? "--python-tools=" : ",";
+            files += std::filesystem::absolute(file).string();
         }
+        if (!files.empty())
+            lo.arguments.push_back(std::move(files));
 
 #if defined(ACCRETIX_HAVE_TENSIX)
         // the started localities set up their pools of Tensix cores alike

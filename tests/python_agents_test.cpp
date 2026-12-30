@@ -80,6 +80,12 @@ namespace {
         HPX_TEST_EQ(std::string(p[1].description),
             std::string("how often it is repeated"));
         HPX_TEST_EQ(std::string(p[3].type), std::string("number"));
+
+        // multiply, which has two names in the file, and answer
+        agents::definition const* const helper =
+            agents::find_definition("uses_helper");
+        HPX_TEST(helper != nullptr);
+        HPX_TEST_EQ(helper->tools.size(), std::size_t(2));
     }
 
     void test_calls()
@@ -96,6 +102,10 @@ namespace {
         test_error(call("checks", "infinite"), "isn't a number");
         test_error(call("checks", "deeper", {0}), "RecursionError");
         test_error(call("checks", "deeper_in_c", {0}), "RecursionError");
+
+        // tools that use modules next to their files, with the same name
+        test_result(call("uses_helper", "multiply", {3}), 3);
+        test_result(call("uses_other_helper", "multiply", {3}), 6);
 
         // and Python goes on
         test_result(call("basic_tool", "sum", {1, 2}), 3);
