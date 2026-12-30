@@ -119,6 +119,10 @@ namespace agents {
         own_locality hub;
         own_locality model;
 
+        // Whether a program holds a card for the models (see held_device.hpp).
+        // Then a locality never follows a lost one at once.
+        bool holds_card = false;
+
         // how long a new locality may take until it has connected and joined.
         // HPX's launch_connecting_locality has no limit of its own.
         // The locality ends itself if it needs more, as locality 0 may be gone.
