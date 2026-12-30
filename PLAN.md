@@ -482,12 +482,12 @@ A new model can go on with the weights and the queue of commands that a lost one
 | `FLASH_ATTN_EXT`, the attention | 24% | 8% |
 | `MUL_MAT` | 6% | 25% |
 
-The X280 cores can't write commands fast enough to keep the Tensix cores busy. The number of replays decides: on average, each costs 11 to 16 µs, and 14 to 24 µs more with new arguments. The KV cache is written with one replay for each token, layer, and K or V, 45,288 in a first prompt. The recording doesn't show the Tensix cores themselves.
+In a first prompt, the X280 cores can't write commands fast enough to keep the Tensix cores busy. The number of replays decides: on average, each costs 11 to 16 µs, and 14 to 24 µs more with new arguments. The KV cache is written with one replay for each token, layer, and K or V, 45,288 in a first prompt. The recording doesn't show the Tensix cores themselves.
 
 Each step is judged by two numbers, for one conversation and for several at once:
 
 - **The time to the first token:** 0.79 s for a new question and about 0.13 s for later prompts (2026-12-30), 2.7 and 0.14 s before steps 2 and 3 below. Step 1 can shorten it further, and sharing the instructions ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)), about 580 of the 630 tokens of a first prompt.
-- **Tokens/s from there on:** today about 24 with one conversation. Steps 1 and 4 raise it, to about 50 at most; more needs P3 to P5 below.
+- **Tokens/s from there on:** today about 24 with one conversation. In a reply the card's side sets the pace, not the writing (below), so how much step 4 raises it has to be measured; more needs P3 to P5 below.
 
 What has to follow, with the most that each step can gain:
 
@@ -496,7 +496,7 @@ What has to follow, with the most that each step can gain:
 | 1 | zones inside a single write, to see what takes its 11 to 24 µs | helps every replay |
 | 2 | **done:** the KV cache written in blocks instead of single rows ([llama.cpp#44](https://github.com/TheHPXProject/llama.cpp/pull/44)), on the card since 2026-12-30 together with step 3. TT-NN's `fill_cache` writes 32 cells at once, from a multiple of 32 on. Later prompts start anywhere: the engine cuts them so that only the rows before the first and after the last full block are written one by one. AccretiX switches this on with `ubatch_aligned` ([AccretiX#101](https://github.com/TheHPXProject/AccretiX/pull/101)) | 1.8 s of a first prompt |
 | 3 | **done:** one attention for all tokens of a pass (P2 below), for blocks of 32 tokens ([llama.cpp#47](https://github.com/TheHPXProject/llama.cpp/pull/47)). The results are no longer the same bits as token by token, but the eight conversations on the card got the same tokens as before | 0.8 s of a first prompt |
-| 4 | fewer new arguments and fewer replays for a token (P1 below): built and tested in the simulator ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open; it needs a change in the tt-metal fork first). The operations of a layer are one command list, so a token of Qwen3-4B needs 62 replays instead of 832, with the same bits. Its gain on the card is not measured yet | 23 of the 42 ms of a token |
+| 4 | fewer new arguments and fewer replays for a token (P1 below): built and tested in the simulator ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open; it needs a change in the tt-metal fork first). The operations of a layer are one command list, so a token of Qwen3-4B needs 62 replays instead of 832, with the same bits. Its gain on the card is not measured yet | not known: only what the replays cost on the card's side |
 | 5 | record again after each step; recorded after steps 2 and 3, not evaluated yet | |
 
 **Steps 2 and 3 on the card** (2026-12-30): 8 of 8 questions right in two runs, with the same tokens as before. One conversation at a time, Tracy built in, nobody recording:
@@ -509,13 +509,15 @@ What has to follow, with the most that each step can gain:
 
 How much of it each step brings can't be told from these runs. The replies are now the largest part, so step 4 comes next.
 
+**What limits a reply** (from the recording of these runs, 494 tokens of 40.6 ms): the queue has room for 64 commands, about one and a half layers. It is full for the first time after 15.6 ms. From then on the X280 core waits for room in nearly every layer: a layer takes 0.88 ms instead of the 0.82 ms that writing alone takes. So fewer commands make a reply faster only as far as they save time on the card's side, too. After the last command, the core waits 8.5 ms for the card. Probably about 5 ms of that are the choice of the token, which runs on a single Tensix core; on several cores it could be shorter.
+
 **Planned: faster tokens and prompts** (2026-12-28, [AccretiX#65](https://github.com/TheHPXProject/AccretiX/issues/65))
 
 Tenstorrent [publishes](https://github.com/tenstorrent/tt-metal/blob/main/models/README.md) 33.1 tokens/s for each of 32 users with Llama 3.1 8B on one P150, and [42](https://github.com/tenstorrent/tt-metal/pull/55080) after a later change; with Qwen3-4B we are at about 20 tokens/s for one conversation and 7 for each of 16. For prompts the distance is larger: [2048 tokens in 243 ms](https://github.com/tenstorrent/tt-transformers/pull/96), against about 630 in 0.79 s here (1024 took 4.25 s before the KV cache was written in blocks). Their runs use all 8 DRAM channels of the card and 128-token prompts for the table; the nodes' Linux leaves us 4 channels. Reading the weights would take about 20 of our 49 ms per token at the 209 GB/s measured, so the memory isn't the limit yet. In this order:
 
 | | what | first, or where it stands |
 | --- | --- | --- |
-| P1 | one command list for each layer, instead of one for each operation ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open, tested in the simulator only): about 30 of the 49 ms are writing commands or waiting for space in the queue | measured: about 23 ms are writing, 7 ms waiting ([AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96)), so this stays before P4 |
+| P1 | one command list for each layer, instead of one for each operation ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open, tested in the simulator only): about 30 of the 49 ms are writing commands or waiting for space in the queue | measured: about 23 ms are writing, 7 ms waiting ([AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96)). But the card works meanwhile, so the gain is open ("What limits a reply" above) |
 | P2 | prompts in blocks, with one attention for the whole block instead of one for each token (70 of the 115 ms in the graphs of a step of 32) | done for blocks of 32 tokens (steps 2 and 3 above). Left: larger blocks |
 | P3 | guessing tokens by looking them up in the prompt, several checked in one step: agents repeat names of tools, JSON and numbers | in the engine ([llama.cpp#23](https://github.com/TheHPXProject/llama.cpp/pull/23), merged): a third of the steps, all 66 answers right (5.5). [llama.cpp#25](https://github.com/TheHPXProject/llama.cpp/pull/25), which it needs on the card, is merged. Left: an option in AccretiX, and a run on the card |
 | P4 | the weights sharded by DRAM bank, with two readers per bank ([28% for Tenstorrent](https://github.com/tenstorrent/tt-metal/pull/55080)) | the bandwidth of a layer's products on the card |
