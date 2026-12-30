@@ -173,6 +173,15 @@ namespace {
         HPX_TEST_EQ(std::string(t->parameters.front().description),
             std::string("the harbor and the hour"));
 
+        // the answer isn't rounded for the model: it may be a small number
+        HPX_TEST_LT(t->decimals, 0);
+
+        // a kind that doesn't say what it has to be told
+        tool const* const plain = d.find_tool("ask_quiet_agent");
+        HPX_TEST(plain != nullptr &&
+            std::string(plain->parameters.front().description)
+                .starts_with("a complete question"));
+
         // it asks that kind, in that version
         services available;
         available.ask = [](std::string const& question, agent_kind const& k) {
@@ -212,6 +221,7 @@ namespace {
         definition newer = tide;
         newer.version = 8;
         HPX_TEST_EQ(version({&tide, &quiet}), d.version);
+        HPX_TEST_EQ(version({&quiet, &asks, &tide}), d.version);
         HPX_TEST_NEQ(version({&newer, &quiet}), d.version);
         HPX_TEST_NEQ(version({&tide}), d.version);
     }

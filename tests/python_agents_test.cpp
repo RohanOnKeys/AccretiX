@@ -86,6 +86,18 @@ namespace {
             agents::find_definition("uses_helper");
         HPX_TEST(helper != nullptr);
         HPX_TEST_EQ(helper->tools.size(), std::size_t(2));
+
+        // The coordinator can ask them, and its model reads what a question
+        // for them has to say
+        agents::definition const* const coordinator =
+            agents::find_definition("coordinator");
+        HPX_TEST(coordinator != nullptr);
+        agents::tool const* const ask =
+            coordinator->find_tool("ask_checks_agent");
+        HPX_TEST(ask != nullptr);
+        HPX_TEST(std::string(ask->parameters.front().description)
+                     .find("how often it is repeated") != std::string::npos);
+        HPX_TEST(coordinator->find_tool("ask_basic_tool_agent") != nullptr);
     }
 
     void test_calls()

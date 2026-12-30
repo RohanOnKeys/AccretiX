@@ -83,7 +83,7 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/router.cpp`](src/agents/router.cpp) | the model decides which kind of agent gets a question |
 | [`src/agents/rod.cpp`](src/agents/rod.cpp), [`src/agents/plate.cpp`](src/agents/plate.cpp) | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
 | [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question, and asks an agent of the right kind for each part: any of the others, also those from Python files |
-| [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with these kinds |
+| [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with the rod and the plate |
 | [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools and the simulations of the plate's |
 | [`src/tensix/choosing_executor.hpp`](src/tensix/choosing_executor.hpp), [`src/tensix/setup.cpp`](src/tensix/setup.cpp) | the choice of the side for each call, and the pools of Tensix cores with their options |
 | [`src/tensix/run_simulation.hpp`](src/tensix/run_simulation.hpp) | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
@@ -115,7 +115,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-The kinds of agents are plugins of HPX, loaded when the program starts: the rod and the plate are in the plugin library `accretix_heat`. The coordinator is made for all kinds that are there. The build puts the program into `build/bin`, the libraries into `build/lib` and the plugins into `build/lib/hpx`, where HPX looks for plugins next to the program (`../lib/hpx` from its directory). A copy of the program has to keep this layout: `bin/accretix`, `lib/libaccretix_*.so` and `lib/hpx/libhpx_accretix_*.so`.
+The kinds of agents are plugins of HPX, loaded when the program starts: the rod and the plate are in the plugin library `accretix_heat`. The coordinator is made for all kinds that are there, if there are at least two that it can ask. The build puts the program into `build/bin`, the libraries into `build/lib` and the plugins into `build/lib/hpx`, where HPX looks for plugins next to the program (`../lib/hpx` from its directory). A copy of the program has to keep this layout: `bin/accretix`, `lib/libaccretix_*.so` and `lib/hpx/libhpx_accretix_*.so`.
 
 For the card's nodes, build everything with the vector extension of their X280 cores, `-march=rv64gcv`: HPX with the modules of hpx-blackhole-modules, and AccretiX, in every build type. Put it into the toolchain file for the nodes (`CMAKE_C_FLAGS_INIT`, `CMAKE_CXX_FLAGS_INIT`) or into `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` of each build. `parcelport_blackhole` copies with vector instructions when the compiler uses the extension, and with 8-byte stores otherwise, which makes it much slower (a warning at configure time comes with [hpx-blackhole-modules#41](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/41), still open). AccretiX's own runs use TCP between host and nodes so far (see [PLAN.md, 5.10](PLAN.md#510-communication-the-network-on-chip-parcelport-host-and-card)). Code built with `-march=rv64gcv` doesn't run on riscv64 cores without the vector extension (RVV 1.0); QEMU's user mode (8.2 and later) runs it.
 

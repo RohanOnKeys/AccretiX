@@ -129,6 +129,15 @@ if(ACCRETIX_WITH_PYTHON)
         "--refused=${CMAKE_MATCH_2}"
     )
   endforeach()
+
+  # The name of AccretiX's own agent, which is there with two kinds to ask
+  add_test(
+    NAME python_agents_coordinator
+    COMMAND
+      python_agents_test --hpx:threads=1
+      --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py,${python_files}/checks.py
+      "--refused=the name of AccretiX's own agent"
+  )
 endif()
 
 # The script of the rod with the wordings of the questions it accepts

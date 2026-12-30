@@ -9,10 +9,10 @@
 // agent.hpp), and each has one of these definitions. So a new kind of agent is
 // a new definition, and needs no new component.
 //
-// Definitions are compiled into the plugin libraries of the kinds (see
-// agent_factory.hpp), which all localities load, so they are the same on all
-// of them. Only their names and versions are sent or saved, never the
-// functions.
+// Definitions come from the plugin libraries of the kinds (see
+// agent_factory.hpp), from Python files, or are made of the others (see
+// coordinator.hpp). All localities load the same ones. Only their names and
+// versions are sent or saved, never the functions.
 
 #pragma once
 

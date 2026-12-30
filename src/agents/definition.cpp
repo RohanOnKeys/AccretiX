@@ -117,10 +117,14 @@ namespace agents {
                 }
             }
 
-            // The coordinator can ask all others, so it is made last. With only
-            // one kind there is nothing to split.
-            if (kinds.definitions.size() < 2)
+            // The coordinator can ask all others that don't coordinate
+            // themselves, so it is made last. With only one of them there is
+            // nothing to split.
+            if (std::ranges::count(
+                    kinds.definitions, false, &definition::coordinates) < 2)
+            {
                 return kinds;
+            }
             auto coordinator = make_coordinator(kinds.definitions);
             definition const* const d = coordinator->get_definitions().front();
             if (kinds.factories.contains(d->name))

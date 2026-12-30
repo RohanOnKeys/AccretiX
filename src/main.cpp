@@ -1301,7 +1301,7 @@ namespace {
              "token that each request has to bring. The program accretix_mcp "
              "does all this. Needs a build with ACCRETIX_WITH_MCP")
             ("kind", value<std::string>()->default_value("rod"),
-             "the kind of all agents (one of the loaded plugins, for "
+             "the kind of all agents (one of the loaded kinds, for "
              "instance rod, plate or coordinator), or auto: the model "
              "decides for each question")
             ("python-tools", value<std::string>()->default_value(""),

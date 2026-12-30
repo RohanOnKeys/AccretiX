@@ -40,6 +40,7 @@
 #include <deque>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -177,9 +178,11 @@ namespace agents {
                 "fails, read its error and call it again with other "
                 "arguments. When you have the result, call answer.";
 
-            // the arguments that its tools take, for a coordinator
-            std::string question = "a complete question, with all values that "
-                                   "it needs:";
+            // The arguments that its tools take, for a coordinator: each
+            // once. A question is about some of the tools, not always all.
+            std::string question = "a complete question, with those of these "
+                                   "values that it is about:";
+            std::set<std::string> listed;
             for (auto const& [tool_name, text, parameters, function] : tools)
             {
                 tool& made = agent.d.tools.emplace_back();
@@ -189,7 +192,8 @@ namespace agents {
                 {
                     made.parameters.push_back(
                         {keep(parameter), keep(type), keep(meaning)});
-                    question += hpx::util::format(" {};", meaning);
+                    if (listed.insert(meaning).second)
+                        question += hpx::util::format(" {};", meaning);
                 }
                 made.result_name = "result";
                 made.decimals = -1;

@@ -4,7 +4,8 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// Every kind of agent is a plugin of HPX, in a shared library of its own or
+// Every kind of agent but the coordinator (see coordinator.hpp), which is made
+// of the others, is a plugin of HPX, in a shared library of its own or
 // together with other kinds. The runtime loads the plugins it finds at startup
 // (the sections [hpx.plugins.<name>] of its configuration), on every locality.
 // So the program can be extended with new kinds of agents without building it

@@ -22,6 +22,7 @@
 #include <deque>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,6 +63,10 @@ namespace agents {
                 s.error = "the agent has found no answer to this question";
         }
 
+        // Increased with every change of the coordinator itself that an older
+        // conversation can't go on with, see definition::version
+        constexpr std::uint32_t own_version = 1;
+
         // Goes on with a hash (FNV-1a). Not std::hash: the versions made of it
         // are saved, and compared between localities on different processors.
         std::uint32_t add_to_hash(
@@ -93,19 +98,25 @@ namespace agents {
                     "guess.";
                 d_.coordinates = true;
 
-                // A conversation only goes on with the same agents to ask, in
-                // the same versions
-                std::uint32_t version = 2166136261u;
+                // sorted: the order of the kinds doesn't matter to a
+                // conversation
+                std::set<std::string> asked;
                 for (definition const* const other : kinds)
                 {
                     if (other->coordinates)
                         continue;
                     d_.tools.push_back(ask_tool(*other));
-                    version = add_to_hash(version,
-                        hpx::util::format(
-                            "{} {}\n", other->name, other->version));
+                    asked.insert(hpx::util::format(
+                        "{} {}\n", other->name, other->version));
                 }
                 d_.tools.push_back(answer_tool());
+
+                // A conversation only goes on with the same coordinator, and
+                // the same agents to ask, in the same versions
+                std::uint32_t version = add_to_hash(
+                    2166136261u, hpx::util::format("{}\n", own_version));
+                for (std::string const& kind : asked)
+                    version = add_to_hash(version, kind);
                 d_.version = version != 0 ? version : 1;    // 0 isn't one
             }
 
@@ -138,8 +149,10 @@ namespace agents {
                     "a complete question, with everything that the agent has "
                     "to know";
 
+                // Not rounded: only the other kind knows how many decimals its
+                // answers need
                 return {name.c_str(), description.c_str(),
-                    {{"question", "string", question}}, "answer", 2,
+                    {{"question", "string", question}}, "answer", -1,
                     [kind = other.kind()](conversation const&, step& s,
                         services& available) { ask(kind, s, available); }};
             }
