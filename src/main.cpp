@@ -491,7 +491,8 @@ namespace {
 
         // A model that is ended before its process has exited doesn't give the
         // device's queue back
-        if (!vm["hold-card"].as<std::string>().empty())
+        lo.holds_card = !vm["hold-card"].as<std::string>().empty();
+        if (lo.holds_card)
             lo.leave_timeout = std::chrono::seconds(120);
 
         if (vm.count("processes-file") != 0)

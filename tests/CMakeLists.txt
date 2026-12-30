@@ -212,6 +212,15 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# How soon a new locality follows a lost one, with and without a card. The test
+# starts the localities it kills.
+add_unit_test(
+  replace_lost replace_lost
+  TIMEOUT 120
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # A started locality ends by itself if locality 0 is lost while no supervision
 # runs that would notice it
 add_executable(lost_root lost_root.cpp)

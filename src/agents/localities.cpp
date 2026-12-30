@@ -23,13 +23,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <future>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -179,6 +182,17 @@ namespace agents::detail {
     {
         std::raise(SIGKILL);
     }
+
+    // Whether this machine has a Tenstorrent card, or is a node of one
+    bool has_card()
+    {
+#if defined(__riscv)
+        return true;
+#else
+        std::error_code ec;
+        return std::filesystem::exists("/dev/tenstorrent", ec) || ec;
+#endif
+    }
 }    // namespace agents::detail
 
 // Locality 0 calls these on a started locality, to let it end or to kill it
@@ -187,6 +201,9 @@ HPX_PLAIN_ACTION(agents::detail::crash, agents_crash_action)
 
 // and this one to learn which process it has to end
 HPX_PLAIN_ACTION(agents::detail::this_process, agents_this_process_action)
+
+// and this one to learn whether a new locality may follow a lost one at once
+HPX_PLAIN_ACTION(agents::detail::has_card, agents_has_card_action)
 
 // The started localities, which the hub uses from any locality
 HPX_REGISTER_COMPONENT(
@@ -359,12 +376,62 @@ namespace agents {
             }
         };
 
+        // Whether a new locality may follow a lost one at once, instead of
+        // after the time that HPX waits for the goodbye of the lost one. Not
+        // where a card is involved: writes of the lost process may still be on
+        // their way to it.
+        class cards
+        {
+        public:
+            explicit cards(locality_options const& options)
+              : hosts_(options.hosts)
+              , holds_card_(options.holds_card)
+            {
+                if (!detail::has_card())
+                    without_.emplace();
+            }
+
+            // A locality on the given host has told that there is no card
+            void set_without(std::string const& host)
+            {
+                std::lock_guard<hpx::spinlock> l(mtx_);
+                without_.insert(host);
+            }
+
+            // Whether there is no card, neither here nor on any host where a
+            // locality can be. False as long as that isn't known.
+            bool none() const
+            {
+                if (holds_card_)
+                    return false;
+
+                std::lock_guard<hpx::spinlock> l(mtx_);
+                auto const without = [&](std::string const& host) {
+                    return without_.contains(host);
+                };
+                return without("") && std::ranges::all_of(hosts_, without);
+            }
+
+        private:
+            std::vector<std::string> const hosts_;
+            mutable hpx::spinlock mtx_;
+            bool const holds_card_;
+            std::set<std::string> without_;    // empty for this machine
+        };
+
         // Becomes ready when a started locality is gone. Set by whichever
         // comes first: supervision's observer, for a locality that was lost or
         // has ended (see start()), leave() for one that has left, and
         // finish() for one that was killed.
         struct gone_state
         {
+            explicit gone_state(std::shared_ptr<cards const> c)
+              : known_cards(std::move(c))
+            {
+            }
+
+            std::shared_ptr<cards const> const known_cards;
+
             hpx::promise<hpx::id_type> promise;
             hpx::shared_future<hpx::id_type> future = promise.get_future();
 
@@ -532,6 +599,10 @@ namespace agents {
             // has left has removed both itself already, and supervision removes
             // the name of one that it fenced. That may not have happened yet
             // when this runs, though, and removing a name twice does no harm.
+            //
+            // HPX waits a few seconds for the locality's goodbye. None comes
+            // from a process that has ended for certain, so this doesn't wait
+            // for it then, unless there is a card (see cards).
             void clean_up(hpx::id_type const& id)
             {
                 // Only decides who cleans up, see set_gone()
@@ -543,7 +614,15 @@ namespace agents {
                 if (std::ranges::find(listed, id) != listed.end())
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    hpx::force_disconnect(id, ec);
+                    if (known_cards->none() && is_known_to_have_ended())
+                    {
+                        hpx::force_disconnect(
+                            id, std::chrono::milliseconds(0), ec);
+                    }
+                    else
+                    {
+                        hpx::force_disconnect(id, ec);
+                    }
                 }
 
                 hpx::error_code ec(hpx::throwmode::lightweight);
@@ -553,6 +632,14 @@ namespace agents {
                     ec);
 
                 cleaned_promise.set_value();
+            }
+
+            // Doesn't wait for an end_process() that is still at it
+            bool is_known_to_have_ended()
+            {
+                std::unique_lock<hpx::mutex> const l(end_mtx, std::try_to_lock);
+                return l.owns_lock() &&
+                    process_state == detail::process_end::ended;
             }
 
             // Records that the process of the locality has ended by itself
@@ -663,12 +750,19 @@ namespace agents {
         {
             if (!gone->set_gone(id))
                 return;
-            hpx::post(
-                hpx::annotated_function([id, gone]() { gone->clean_up(id); },
-                    "clean up lost locality"));
+            hpx::shared_future<void> const ended =
+                hpx::async(hpx::annotated_function(
+                    [id, gone, process]() { gone->end_process(id, process); },
+                    "end process of lost locality"));
             hpx::post(hpx::annotated_function(
-                [id, gone, process]() { gone->end_process(id, process); },
-                "end process of lost locality"));
+                [id, gone, ended]() {
+                    // Knowing its end saves the wait for its goodbye. Ending it
+                    // takes long only if its host doesn't answer.
+                    if (gone->known_cards->none())
+                        ended.wait_for(std::chrono::seconds(5));
+                    gone->clean_up(id);
+                },
+                "clean up lost locality"));
         }
 
         // Supervision takes a silent locality for lost only after a long time:
@@ -749,6 +843,10 @@ namespace agents {
 
         locality_options const options;
 
+        // shared with the callbacks that remove a lost locality
+        std::shared_ptr<cards> const known_cards =
+            std::make_shared<cards>(options);
+
         // the supervision of this locality, which the others join
         hpx::supervision::registry registry;
 
@@ -769,7 +867,7 @@ namespace agents {
         // watch, and removes it
         void discard(hpx::id_type const& id, started_process const& process)
         {
-            auto const unused = std::make_shared<gone_state>();
+            auto const unused = std::make_shared<gone_state>(known_cards);
             unused->set_gone(id);
             bool const has_ended = unused->end_process(id, process).has_value();
             unused->clean_up(id);
@@ -1207,6 +1305,15 @@ namespace agents {
             .host = host,
             .ssh_options = options.ssh_options};
 
+        if (!host.empty())
+        {
+            hpx::async<agents_has_card_action>(id).then(
+                [known = d->known_cards, host](hpx::future<bool>&& has_card) {
+                    if (!has_card.has_exception() && !has_card.get())
+                        known->set_without(host);
+                });
+        }
+
         // It can be ended from now on, also if this one fails
         if (!options.processes_file.empty())
         {
@@ -1257,7 +1364,7 @@ namespace agents {
 
         // Supervision mirrors the state of the joined locality here. Once
         // it has ended, or doesn't answer any more, the promise is set.
-        auto const gone = std::make_shared<gone_state>();
+        auto const gone = std::make_shared<gone_state>(d->known_cards);
         hpx::supervision::register_observer(
             id,
             [=](hpx::supervision::lifecycle_event_notification const& n) {
