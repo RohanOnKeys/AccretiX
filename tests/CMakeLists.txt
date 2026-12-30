@@ -943,6 +943,17 @@ foreach(
   )
 endforeach()
 
+# A locality can't be started while another one runs already: that one ends as
+# well
+add_test(
+  NAME demo.start_fails
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/start_fails_test.py"
+    $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+    --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt
+)
+set_tests_properties(demo.start_fails PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
 # The model's locality on another host is lost while its process still runs:
 # locality 0 ends it, or tells that the host doesn't answer
 foreach(host answers silent)
