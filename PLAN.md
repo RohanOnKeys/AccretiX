@@ -31,6 +31,7 @@ Open work is tracked as [issues](https://github.com/TheHPXProject/AccretiX/issue
   - [5.10 Communication: the network-on-chip parcelport, host and card](#510-communication-the-network-on-chip-parcelport-host-and-card)
   - [5.11 The card platform](#511-the-card-platform)
   - [5.12 More cards](#512-more-cards)
+  - [5.13 Many agents and one model: compared with other systems](#513-many-agents-and-one-model-compared-with-other-systems)
 - [6. HPX pull requests that AccretiX needs or uses](#6-hpx-pull-requests-that-accretix-needs-or-uses)
   - [6.1 Open](#61-open)
   - [6.2 Merged](#62-merged)
@@ -209,6 +210,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 - A generic coordinator (today it knows rod and plate by name), and a router that chooses between implementations of the same problem.
 - The hub's role name `/0/accretix/hub`.
 - Parking agents whose conversation the engine has evicted ([AccretiX#50](https://github.com/TheHPXProject/AccretiX/issues/50)).
+- **Overload** ([AccretiX#86](https://github.com/TheHPXProject/AccretiX/issues/86)): the hub takes any number of questions, and an agent that waits for the model longer than `--step-timeout` is given up while its request goes on. See 5.13.
 - Stable handles for rebuilt agents (proposed: AGAS names `/0/agents/<n>`).
 - With started localities, the hub places agents only on them (`next_place` in [`hub.cpp`](https://github.com/TheHPXProject/AccretiX/blob/main/src/agents/hub.cpp)); localities of `-l 4` then get no agents.
 - A strict mode for leaving (`--strict-leave`, with an exit code of its own), so the 5 s guard on a locality's leave can't hide a hang.
@@ -354,6 +356,7 @@ Agreed already: the server runs outside AccretiX, so it stays reachable when Acc
 
 **Missing**
 
+- **Instructions shared between agents** ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)): each new question reads the instructions and tools of its kind again, 580 tokens for the rod. See 5.13.
 - The engine on llama.cpp's new batch interface ([`llama_batch_ext`](https://github.com/TheHPXProject/llama.cpp/blob/hpx-engine/include/llama.h)).
 - A larger model in CI: it runs Qwen3-0.6B ([AccretiX#52](https://github.com/TheHPXProject/AccretiX/pull/52)), which checks what happens around the model, not its answers. Qwen3-4B needs a self-hosted runner with the model file.
 - **Sessions with fewer places than agents:** solved for the host with kept sequences ([AccretiX#16](https://github.com/TheHPXProject/AccretiX/pull/16); [llama.cpp#5](https://github.com/TheHPXProject/llama.cpp/pull/5) adds the same limit inside the engine, for other users of it): the engine keeps the caches of more conversations than it decodes at a time, so 8 or 4 places prefill as little as 16 did (`heat.txt` 390 s to 256 s with 8 places; [docs/model-sessions.md](docs/model-sessions.md)). Open: each kept sequence reserves 576 MiB, too much for the card's 16 GB with many agents, so the default of `--model-kept` waits for measurements of the imports of evicted conversations from the KV store (5.3), which exist since [AccretiX#38](https://github.com/TheHPXProject/AccretiX/pull/38). Open for the shared cache: its default and size against kept sequences and what attention per token costs with it; the engine's earlier experiments on residency, occupancy, prefill budgets and responsiveness, measured again with `GGML_HPX` and AccretiX's workload ([byekrang/llama.cpp](https://github.com/byekrang/llama.cpp)).
@@ -564,6 +567,35 @@ A new kind of agent is a well-contained contribution: a kernel, its tools, a def
 This waits for the second card. It goes into a different machine, connected to the first card by cable, so each card has its own host. Open: whether both hosts can bring up the link and tt-metal's fabric independently, or whether the fabric needs one host that drives both chips. Planned is a second path in the parcelport over tt-metal's Ethernet fabric between cards. Checks come first: write order across the link, whether the X280 nodes reach the Ethernet cores, whether the fabric firmware coexists with Linux and the Tensix work, and speed.
 
 Single-card assumptions to remove: [`card_node()`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/e4c0740ce2db2d5f27e88f7aeb37579c68693552/libs/core/async_tensix/include/hpx/async_tensix/device_memory.hpp#L141) returns 0 to 3, AccretiX's `--tensix-node`, and the card tools reset only `/dev/tenstorrent/0`. Two cards didn't boot in the one PC tried so far.
+
+### 5.13 Many agents and one model: compared with other systems
+
+*Stages [2](#stage-2) and [6](#stage-6) of the [table in section 4](#4-where-it-stands-the-stages).*
+
+How other systems divide a language model among many agents, and what of it AccretiX has (compared 2026-12-29). Most of them serve large clusters of GPUs, and their figures are their authors' own. They show the direction, not what AccretiX would gain.
+
+| what others do | AccretiX | when |
+| --- | --- | --- |
+| keep an agent's KV cache between its steps | done ([sessions](docs/model-sessions.md)) | |
+| move caches to a store and back | done on the host (5.3); on the card to be measured again with the faster reads | in progress |
+| continue after a failure | done for agents, hub, model and stores; missing after the loss of locality 0 ([step 21d](https://github.com/TheHPXProject/AccretiX/issues/25)) | planned |
+| share the instructions between agents ([NVIDIA Dynamo](https://developer.nvidia.com/blog/full-stack-optimizations-for-agentic-inference-with-nvidia-dynamo/) ranks them as the most valuable part of the cache) | missing: the engine reuses a cache only within a conversation ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)) | first |
+| admit by the size of the cache, limit what waits ([a study of overload](https://arxiv.org/abs/2611.02543)) | missing: a fixed number of agents, any number of questions ([AccretiX#86](https://github.com/TheHPXProject/AccretiX/issues/86)) | first |
+| cancel requests that nobody waits for | the engine can, AccretiX doesn't use it ([AccretiX#86](https://github.com/TheHPXProject/AccretiX/issues/86)) | first |
+| keep a cache for as long as a tool is expected to take ([Continuum](https://arxiv.org/abs/2511.02230), [SAGA](https://arxiv.org/abs/2605.00528)), and load it back ahead of time ([TokenCake](https://arxiv.org/abs/2510.18586)) | missing: evicts the least recently used, imports when the agent asks. Today's tools take so little time that this gains little | with slow tools of other MCP servers (5.4) |
+| shorten long conversations ([CARTA](https://arxiv.org/abs/2612.14381)) | missing; a conversation has room for 4096 tokens by default | with results that are texts |
+| an order that is fair to each user or agent ([Autellix](https://arxiv.org/abs/2502.13965)) | order of arrival | with several users |
+| several tool calls at once | one for each step | later; in [one large trace](https://arxiv.org/abs/2612.11778) 84.5% of the requests make only one |
+| choose the model by cache and load, and let idle ones take work | one model | with the second card (5.12). In [Microsoft's traces](https://arxiv.org/abs/2610.22863) the reuse of the cache falls from 89% to 29% if an agent's next request goes to another deployment |
+| place agents by load | one locality after the other (`next_place`) | with tools that compute for long |
+
+**Proposed order**
+
+1. **Measure** the common part of the prompts, and how long requests wait at the model.
+2. **Share the instructions** ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)): computed once for each kind of agent, and copied into each new conversation. The rod's are 580 tokens, about 19.5 of the 22 to 24 s that prompts take in the runs with 8 questions on the card (5.6; calculated).
+3. **Overload** ([AccretiX#86](https://github.com/TheHPXProject/AccretiX/issues/86)): cancel requests that nobody waits for, don't count waiting as work, admit by the size of the cache, and refuse questions with a clear error when too many wait. Parking agents ([AccretiX#50](https://github.com/TheHPXProject/AccretiX/issues/50)) is then for conversations that grow beyond what was expected.
+4. **With the tools of other MCP servers** ([step 21e](https://github.com/TheHPXProject/AccretiX/issues/84)): a time limit for each tool, keeping caches by the time a tool is expected to take, and shortening conversations.
+5. **With the second card:** choose the model by cache and load.
 
 ## 6. HPX pull requests that AccretiX needs or uses
 
