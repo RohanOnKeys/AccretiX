@@ -24,12 +24,14 @@ namespace accretix {
     class child_process
     {
     public:
-        // \param command   the path of the program, and its arguments
-        // \param variable  "NAME=value", added to its environment
+        // \param command    the path of the program, and its arguments
+        // \param variable   "NAME=value", added to its environment
+        // \param own_group  starts it in a process group of its own, so that
+        //                   Ctrl-C in a terminal reaches only this process
         //
         // Throws std::system_error if the program can't be started
-        child_process(
-            std::vector<std::string> command, std::string const& variable);
+        child_process(std::vector<std::string> command,
+            std::string const& variable, bool own_group = false);
 
         // Ends the program and waits for it
         ~child_process();

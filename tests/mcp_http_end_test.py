@@ -33,12 +33,13 @@ def open_call(client):
     return call
 
 
-def connect(command, env, think):
+def connect(command, env, think, **options):
     """Starts the server, and a client with a session. The URL file is
     elsewhere, as nothing may be left in TMPDIR."""
     token = secrets.token_hex(32)
     with tempfile.TemporaryDirectory() as directory:
-        server, url = start(command + [think], directory, token, env=env)
+        server, url = start(command + [think], directory, token, env=env,
+                            **options)
     client = Client(url, token)
     if url is None or not client.initialize():
         sys.exit("the server didn't start")
@@ -46,11 +47,26 @@ def connect(command, env, think):
 
 
 def terminate_with_open_call(command, env):
-    """The open question is still answered, a new one is refused, and the
-    server ends with 0."""
-    server, client = connect(command, env, "--think-us=1000000")
+    """The first SIGTERM lets the open question end."""
+    return end_with_open_call(
+        command, env, lambda server: server.send_signal(signal.SIGTERM))
+
+
+def interrupt_with_open_call(command, env):
+    """Ctrl-C in a terminal: SIGINT to the process group of the server,
+    which has one of its own here, as in a terminal. AccretiX isn't in it,
+    and goes on until the open question is answered."""
+    return end_with_open_call(
+        command, env, lambda server: os.killpg(server.pid, signal.SIGINT),
+        start_new_session=True)
+
+
+def end_with_open_call(command, env, end, **options):
+    """Calls end(server) while a question is open. The open question is still
+    answered, a new one is refused, and the server ends with 0."""
+    server, client = connect(command, env, "--think-us=1000000", **options)
     call = open_call(client)
-    server.send_signal(signal.SIGTERM)
+    end(server)
     time.sleep(0.5)
     status, _ = Client(client.url, client.token).post({
         "jsonrpc": "2.0", "id": 1, "method": "tools/list"})
@@ -100,7 +116,8 @@ def terminate_during_start(command, env):
 
 def main():
     failed = 0
-    for check in (terminate_with_open_call, terminate_twice_with_open_call,
+    for check in (terminate_with_open_call, interrupt_with_open_call,
+                  terminate_twice_with_open_call,
                   kill_instance_with_open_call, terminate_during_start):
         with tempfile.TemporaryDirectory() as directory:
             start_time = time.monotonic()

@@ -207,7 +207,10 @@ namespace {
             std::optional<http_options> http)
           : http_(std::move(http))
           , signals_(context_, SIGINT, SIGTERM, SIGCHLD)
-          , instance_(command(options), "ACCRETIX_MCP_TOKEN=" + token_)
+          // over HTTP, Ctrl-C in a terminal reaches only this program,
+          // which then lets the open calls end
+          , instance_(command(options), "ACCRETIX_MCP_TOKEN=" + token_,
+                http_.has_value())
           , to_client_(http_ ? nullptr :
                                mcp::StdioTransport::create_owning_stdout(
                                    context_.get_executor()))
