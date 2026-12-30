@@ -154,9 +154,13 @@ namespace agents::detail {
         params.n_outputs_max_per_seq = 1;
 
         // The programs for the Tensix cores take at most 32 tokens; llama.cpp
-        // would compute larger steps on the CPU
+        // would compute larger steps on the CPU. They are fastest for 32 tokens
+        // of one conversation that start at a multiple of 32.
         if (ggml_backend_dev_by_name("Tensix") != nullptr)
+        {
             params.n_ubatch = 32;
+            params.ubatch_aligned = true;
+        }
 
         context_.reset(llama_init_from_model(model_.get(), params));
         if (!context_)
