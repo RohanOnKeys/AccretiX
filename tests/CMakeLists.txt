@@ -520,8 +520,9 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   )
   set_tests_properties(model.weights_source PROPERTIES TIMEOUT 300)
 
-  # Agents whose tools are written in Python. They move between two localities
-  # after each step. The path of the file is a relative one, like that of the
+  # Agents whose tools are written in Python. They move after each step, between
+  # the two started localities: each of them has to load the file, and to run
+  # some of the steps. The path of the file is a relative one, like that of the
   # model.
   if(ACCRETIX_WITH_PYTHON)
     file(RELATIVE_PATH python_file "${PROJECT_BINARY_DIR}"
@@ -530,7 +531,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     add_model_test(
       python_tools
       --python-tools=${python_file}
-      --start-localities=1
+      --start-localities=2
       --move-every=1
       --model-threads=1
       KIND
@@ -539,8 +540,9 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       ${PROJECT_SOURCE_DIR}/examples/cooling.txt
     )
     set_tests_properties(
-      demo.model.python_tools PROPERTIES FAIL_REGULAR_EXPRESSION
-                                         ", 0 parts added;, 0 moves"
+      demo.model.python_tools
+      PROPERTIES FAIL_REGULAR_EXPRESSION
+                 ", 0 parts added;steps on each locality: [0-9]+: [0-9]+[\r\n]"
     )
   endif()
 
