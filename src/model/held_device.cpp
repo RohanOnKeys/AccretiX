@@ -242,7 +242,9 @@ namespace agents {
             return;
 
         // Until then it may still write to the device
-        if (!started_.end_process(used_by_->where))
+        std::optional<std::chrono::milliseconds> const ended_for =
+            started_.end_process(used_by_->where);
+        if (!ended_for)
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "agents::held_device::take_back",
@@ -259,8 +261,10 @@ namespace agents {
             holder_.ended(last.lease);
 
             // Single writes of the lost process may still be on their way to
-            // the device
-            hpx::this_thread::sleep_for(std::chrono::seconds(5));
+            // the device: nobody else gets it before they must have arrived
+            constexpr std::chrono::milliseconds writes_arrive{5000};
+            if (*ended_for < writes_arrive)
+                hpx::this_thread::sleep_for(writes_arrive - *ended_for);
         }
     }
 

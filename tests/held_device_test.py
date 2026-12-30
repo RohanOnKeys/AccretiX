@@ -6,7 +6,8 @@
 
 """Runs the program with a stand-in for the holder of the card, and does with
 the files of the card's queue what the engine on the card does. Checks that the
-holder learns of a model's end only after its process has ended, and that the
+holder learns of a model's end only after its process has ended, that the next
+model gets the queue of a lost one no sooner than 5 s after that, and that the
 device is closed at the end, or left open if nobody gave the queue back.
 
     held_device_test.py CASE here|hosts accretix [options]
@@ -28,6 +29,7 @@ import time
 from pathlib import Path
 
 LIMIT = 100    # seconds for the program, less than the test may take
+WRITES_ARRIVE = 5    # seconds between a lost model and the next one's queue
 
 # Runs the command here. Only the first host answers.
 SSH = """#!/bin/sh
@@ -35,6 +37,15 @@ while [ "$1" != "--" ]; do shift; done
 [ "$2" = 127.0.0.1 ] || exit 255
 exec /bin/sh -c "$3"
 """
+
+
+def runs(pid):
+    """Whether the process hasn't ended"""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rpartition(") ")[2][0] != "Z"
 
 
 def model_processes(program):
@@ -81,33 +92,51 @@ def take_queue(program, directory, gives_back):
 
 def lose_model(program, directory, model):
     """Stops the model's process for good, and waits until the next model has
-    the file to take the queue over."""
+    the file to take the queue over. Returns how many seconds after the end of
+    that process it was written, or None if the program ends before. That is
+    never too long: the end is seen late, by the second number returned at
+    most."""
     used, = directory.glob("*.queue.used")
     handover = used.read_text(encoding="utf-8")
     used.write_text("taken", encoding="utf-8")
     time.sleep(1)    # the first questions are being answered then
     os.kill(model, signal.SIGSTOP)
 
+    ended = last_seen = time.time()    # the clock of the files
+    running = True
     while used.read_text(encoding="utf-8") != handover:
         if program.poll() is not None:
-            return
-        time.sleep(0.01)
+            return None
+        if running:
+            now = time.time()
+            running = runs(model)
+            if running:
+                last_seen = now
+            else:
+                ended = time.time()
+        time.sleep(0.001 if running else 0.01)
+    if running:
+        ended = time.time()    # it still runs: far too early
+    waited = used.stat().st_mtime - ended, ended - last_seen
     next_model, = set(model_processes(program)) - {model}
     holder, = (d for d in directory.glob("holder-*") if d.is_dir())
     (holder / "used").write_text(str(next_model), encoding="utf-8")
+    return waited
 
 
 def run(case, directory, command, environment):
-    """Returns the exit code, and whether a model got the queue."""
+    """Returns the exit code, whether a model got the queue, and how long the
+    one after a lost one has waited for it."""
     with open(directory / "output", "wb") as output:
         program = subprocess.Popen(
             command, env=environment, stdout=output, stderr=subprocess.STDOUT)
     end = time.monotonic() + LIMIT
+    waited = None
     try:
         model = take_queue(program, directory, case == "given-back")
         if case == "lost" and model:
-            lose_model(program, directory, model)
-        return program.wait(end - time.monotonic()), model is not None
+            waited = lose_model(program, directory, model)
+        return program.wait(end - time.monotonic()), model is not None, waited
     finally:
         for process in model_processes(program):
             os.kill(process, signal.SIGKILL)
@@ -135,7 +164,7 @@ def main():
         command.append("--hold-card-dir=" + (
             "/no/such/directory" if case == "no-directory" else name))
 
-        code, used = run(case, directory, command, environment)
+        code, used, waited = run(case, directory, command, environment)
         text = (directory / "output").read_text(encoding="utf-8")
         print(text)
 
@@ -163,6 +192,12 @@ def main():
         if case == "lost":
             expect("the device isn't left open", left_open and not closed
                    and "the device wasn't closed" in text)
+            expect("the next model didn't get the queue", waited is not None)
+            if waited is not None:
+                seconds, late = waited
+                print(f"the next model got the queue after {seconds:.3f} s, "
+                      f"or up to {late:.3f} s more")
+                expect("that was too early", seconds >= WRITES_ARRIVE)
         expect("no model takes the queue over" if case == "lost" else
                "a model takes the queue over from one that wasn't lost",
                ("takes over from a lost one" in text) == (case == "lost"))
