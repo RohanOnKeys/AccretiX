@@ -61,8 +61,8 @@ namespace accretix {
         }
     }    // namespace
 
-    child_process::child_process(
-        std::vector<std::string> command, std::string const& variable)
+    child_process::child_process(std::vector<std::string> command,
+        std::string const& variable, bool own_group)
     {
         std::vector<std::string> variables{variable};
         for (char** v = environ; *v != nullptr; ++v)
@@ -87,7 +87,19 @@ namespace accretix {
         posix_spawnattr_t attributes;
         ::posix_spawnattr_init(&attributes);
         ::posix_spawnattr_setsigdefault(&attributes, &defaults);
-        ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF);
+        int flags = POSIX_SPAWN_SETSIGDEF;
+        if (own_group)
+        {
+            // 0: the group gets the number of the program's process
+            ::posix_spawnattr_setpgroup(&attributes, 0);
+            flags |= POSIX_SPAWN_SETPGROUP;
+            // That group is in the background of a terminal, where writing to
+            // it stops a program if the terminal says so (stty tostop). The
+            // program inherits the signal ignored, as in HPX's process groups;
+            // this process doesn't need it either.
+            ::signal(SIGTTOU, SIG_IGN);
+        }
+        ::posix_spawnattr_setflags(&attributes, static_cast<short>(flags));
 
         int const error =
             ::posix_spawn(&pid_, command.front().c_str(), &actions, &attributes,

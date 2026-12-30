@@ -10,13 +10,19 @@
 //
 //     accretix_mcp [options of accretix]
 //
-// It starts AccretiX (the program accretix next to it) with these options, and
-// offers the tools of AccretiX's endpoint (endpoint.hpp) to its client. It is
-// a program of its own without HPX, so that it is still there if AccretiX
-// fails.
+// Or it runs on its own, and programs on the same machine talk to it over
+// HTTP, several at the same time. Each request has to carry the token that is
+// in ACCRETIX_MCP_CLIENT_TOKEN:
 //
-// Its standard output belongs to the protocol. AccretiX writes to the standard
-// error instead.
+//     accretix_mcp --http=<port> [--http-url-file=<file>] [options of accretix]
+//
+// It starts AccretiX (the program accretix next to it) with the options that
+// aren't its own, and offers the tools of AccretiX's endpoint (endpoint.hpp)
+// to its clients. It is a program of its own without HPX, so that it is still
+// there if AccretiX fails.
+//
+// Over standard input and output, its standard output belongs to the
+// protocol. AccretiX writes to the standard error instead.
 
 #include "mcp/child_process.hpp"
 
@@ -24,9 +30,12 @@
 #include <mcp/core/async.hpp>
 #include <mcp/mcp.hpp>
 #include <mcp/transport/http_client.hpp>
+#include <mcp/transport/http_session_manager.hpp>
 #include <mcp/transport/stdio.hpp>
+#include <openssl/crypto.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -39,13 +48,95 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace {
 
     namespace asio = boost::asio;
     namespace fs = std::filesystem;
+
+    // The variable with the token that the clients over HTTP have to send: the
+    // other users of this machine can reach the server, too. It isn't an
+    // option of the command line, which they can read.
+    constexpr char client_token_variable[] = "ACCRETIX_MCP_CLIENT_TOKEN";
+
+    // How the clients reach this server over HTTP
+    struct http_options
+    {
+        unsigned short port = 0;    // 0: one that the system chooses
+        std::string url_file;       // gets the URL once the server listens
+        std::string token;          // that each request has to carry
+    };
+
+    unsigned short to_port(std::string const& text)
+    {
+        unsigned port = 0;
+        char const* const end = text.data() + text.size();
+        auto const [last, error] = std::from_chars(text.data(), end, port);
+        if (error != std::errc() || last != end || port > 65535)
+        {
+            throw std::invalid_argument(
+                "--http needs a port from 0 to 65535, not '" + text + "'");
+        }
+        return static_cast<unsigned short>(port);
+    }
+
+    // Takes the options of this program out of the arguments; the rest are
+    // AccretiX's. Returns how to serve over HTTP, if it does.
+    std::optional<http_options> take_own_options(
+        std::vector<std::string>& arguments)
+    {
+        constexpr std::string_view port_option = "--http=";
+        constexpr std::string_view url_file_option = "--http-url-file=";
+        std::optional<std::string> port;
+        std::optional<std::string> url_file;
+        std::erase_if(arguments, [&](std::string const& argument) {
+            if (argument.starts_with(port_option))
+                port = argument.substr(port_option.size());
+            else if (argument.starts_with(url_file_option))
+                url_file = argument.substr(url_file_option.size());
+            else
+                return false;
+            return true;
+        });
+        if (!port)
+        {
+            if (url_file)
+                throw std::invalid_argument("--http-url-file needs --http");
+            return std::nullopt;
+        }
+
+        char const* const token = std::getenv(client_token_variable);
+        if (token == nullptr || *token == '\0')
+        {
+            throw std::invalid_argument(
+                std::string("--http needs the token of the clients in ") +
+                client_token_variable);
+        }
+        http_options http{to_port(*port), url_file.value_or(""), token};
+        // AccretiX and the localities that it starts have no use for it
+        ::unsetenv(client_token_variable);
+        return http;
+    }
+
+    // Writes the file at once: whoever waits for it never sees a part
+    void write_file(fs::path const& name, std::string const& text)
+    {
+        fs::path unfinished = name;
+        unfinished += ".new";
+        std::ofstream file(unfinished);
+        file << text << '\n';
+        file.close();
+        if (!file)
+            throw std::runtime_error("can't write " + unfinished.string());
+        fs::rename(unfinished, name);
+    }
 
     // A new directory that only this user can read, removed at the end
     class private_directory
@@ -115,16 +206,24 @@ namespace {
     class bridge
     {
     public:
-        explicit bridge(std::vector<std::string> const& options)
-          : signals_(context_, SIGINT, SIGTERM, SIGCHLD)
-          , instance_(command(options), "ACCRETIX_MCP_TOKEN=" + token_)
-          , to_client_(mcp::StdioTransport::create_owning_stdout(
-                context_.get_executor()))
+        bridge(std::vector<std::string> const& options,
+            std::optional<http_options> http)
+          : http_(std::move(http))
+          , signals_(context_, SIGINT, SIGTERM, SIGCHLD)
+          , endpoint_(take_port())
+          // over HTTP, Ctrl-C in a terminal reaches only this program,
+          // which then lets the open calls end
+          , instance_(command(options), "ACCRETIX_MCP_TOKEN=" + token_,
+                http_.has_value())
+          , to_client_(http_ ? nullptr :
+                               mcp::StdioTransport::create_owning_stdout(
+                                   context_.get_executor()))
         {
         }
 
         // Serves the client until it closes the standard input, or a signal
-        // asks this program to end. Returns AccretiX's exit code.
+        // asks this program to end; over HTTP, until a signal or the end of
+        // AccretiX. Returns AccretiX's exit code.
         int run()
         {
             std::exception_ptr error;
@@ -134,6 +233,10 @@ namespace {
                 served_ = true;
                 signals_.cancel();
                 close_instance();
+                // over HTTP, also if AccretiX hasn't become ready: clients
+                // that wait are refused now, not once AccretiX has ended
+                if (endpoint_)
+                    endpoint_->close();
             });
             context_.run();
 
@@ -204,16 +307,27 @@ namespace {
                     asio::as_tuple(asio::use_awaitable));
                 if (error)
                     co_return;
-                if (signal != SIGCHLD)
+                if (signal == SIGCHLD)
+                {
+                    if (!instance_.is_running())
+                    {
+                        // The connections may stay open: localities that
+                        // AccretiX has started have inherited them
+                        close_instance();
+                        // Over HTTP, nothing else would end this program:
+                        // the open calls get their error, and it ends
+                        stop_listening();
+                    }
+                }
+                else if (listening_ && !stopping_)
+                {
+                    // Over HTTP, the first signal lets the open calls end
+                    stop_listening();
+                }
+                else
                 {
                     instance_.terminate();
-                    to_client_->close();
-                    close_instance();
-                }
-                else if (!instance_.is_running())
-                {
-                    // The connections may stay open: localities that AccretiX
-                    // has started have inherited them
+                    close_clients();
                     close_instance();
                 }
             }
@@ -226,24 +340,114 @@ namespace {
                 to_instance_->close();
         }
 
+        // Ends the connections to the clients, and their open calls
+        void close_clients()
+        {
+            if (to_client_)
+                to_client_->close();
+            if (endpoint_)
+                endpoint_->close();
+        }
+
+        // Over HTTP: takes no more calls from now on, and closes the endpoint
+        // once the open ones are answered. The wait looks at the endpoint and
+        // at server_, which both live as long as this.
+        void stop_listening()
+        {
+            if (!listening_ || stopping_)
+                return;
+            stopping_ = true;
+            // as long as a call may take, see client_options
+            asio::co_spawn(context_, endpoint_->drain(std::chrono::hours(24)),
+                [this](std::exception_ptr const&) { close_clients(); });
+        }
+
         mcp::Task<void> serve()
         {
             to_instance_.emplace(co_await connect_to_instance(),
                 context_.get_executor(), client_options());
             co_await to_instance_->connect("accretix_mcp", "1.0.0");
 
-            mcp::Server server("accretix", "1.0.0");
             std::optional<std::string> next;
             do
             {
                 mcp::ListToolsResult const tools =
                     co_await to_instance_->list_tools(next);
                 for (mcp::Tool const& tool : tools.tools)
-                    pass_on(server, *to_instance_, tool);
+                    pass_on(server_, *to_instance_, tool);
                 next = tools.nextCursor;
             } while (next);
 
-            co_await server.run(to_client_, context_.get_executor());
+            if (http_)
+                co_await serve_http();
+            else
+                co_await server_.run(to_client_, context_.get_executor());
+        }
+
+        // Over HTTP: removes the URL file of an earlier run, and takes the
+        // port on this machine before AccretiX starts, so that a port in use
+        // is noticed at once, and not after a model has been loaded. Clients
+        // that connect before AccretiX is ready wait.
+        std::unique_ptr<mcp::StreamableHttpSessionManager> take_port()
+        {
+            if (!http_)
+                return nullptr;
+            // whoever waits for the file mustn't read the URL of an earlier run
+            if (!http_->url_file.empty())
+                fs::remove(http_->url_file);
+
+            auto endpoint = std::make_unique<mcp::StreamableHttpSessionManager>(
+                context_.get_executor(), "127.0.0.1", http_->port, server_);
+            endpoint->set_bearer_token_validator(
+                [&token = http_->token](std::string_view given) {
+                    return given.size() == token.size() &&
+                        CRYPTO_memcmp(
+                            given.data(), token.data(), token.size()) == 0;
+                });
+
+            // AccretiX, and what it starts, mustn't inherit the socket: the
+            // port would stay in use after this program has ended, and
+            // connects would still succeed with nobody to accept them. The
+            // library doesn't give out the socket, so all files are marked;
+            // nothing that this program starts needs one of them.
+            int const files =
+                static_cast<int>((std::min) (::sysconf(_SC_OPEN_MAX), 65536L));
+            for (int fd = 3; fd < files; ++fd)
+                ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+            return endpoint;
+        }
+
+        // Takes calls until the endpoint is closed. The clients share the
+        // connection to AccretiX; those of protocol 2025-11-25 get a session
+        // each.
+        mcp::Task<void> serve_http()
+        {
+            // AccretiX may have ended while its tools were listed, and
+            // nothing would notice it then
+            if (!instance_.is_running())
+                throw std::runtime_error("AccretiX ended before it was ready");
+
+            std::string const url =
+                "http://127.0.0.1:" + std::to_string(endpoint_->port()) +
+                "/mcp";
+            if (!http_->url_file.empty())
+                write_file(http_->url_file, url);
+            std::fprintf(
+                stderr, "accretix_mcp: listening on %s\n", url.c_str());
+
+            listening_ = true;
+            std::exception_ptr error;
+            try
+            {
+                co_await endpoint_->listen();
+            }
+            catch (...)
+            {
+                error = std::current_exception();
+            }
+            listening_ = false;
+            if (error)
+                std::rethrow_exception(error);
         }
 
         // Waits until AccretiX has written its URL. It may load a large
@@ -279,6 +483,7 @@ namespace {
             return options;
         }
 
+        std::optional<http_options> const http_;
         private_directory const directory_;
         fs::path const url_file_ = directory_.path() / "url";
         fs::path const processes_file_ = directory_.path() / "processes";
@@ -288,9 +493,16 @@ namespace {
         asio::io_context context_{1};
         // before AccretiX starts, to notice its end in any case
         asio::signal_set signals_;
+        std::optional<mcp::Client> to_instance_;
+        // Passes the calls on to to_instance_. Over HTTP, the endpoint serves
+        // it, and the wait for the open calls looks at it.
+        mcp::Server server_{"accretix", "1.0.0"};
+        // over HTTP, with the port taken before AccretiX starts
+        std::unique_ptr<mcp::StreamableHttpSessionManager> const endpoint_;
         accretix::child_process instance_;
         std::shared_ptr<mcp::ITransport> const to_client_;
-        std::optional<mcp::Client> to_instance_;
+        bool listening_ = false;    // over HTTP, while it takes calls
+        bool stopping_ = false;
         bool served_ = false;
     };
 }    // namespace
@@ -304,7 +516,9 @@ int main(int argc, char* argv[])
     std::signal(SIGCHLD, SIG_DFL);
     try
     {
-        return bridge({argv + 1, argv + argc}).run();
+        std::vector<std::string> options(argv + 1, argv + argc);
+        std::optional<http_options> http = take_own_options(options);
+        return bridge(options, std::move(http)).run();
     }
     catch (std::exception const& e)
     {

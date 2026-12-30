@@ -1026,13 +1026,19 @@ endforeach()
 if(ACCRETIX_WITH_MCP)
   # Adds the test mcp.<name>, which asks the TOOL the QUESTIONS, with the
   # options of mcp_test.py after CHECKS and those of the demonstrator after
-  # OPTIONS
+  # OPTIONS. With HTTP, several clients ask over HTTP (mcp_http_test.py).
   function(add_mcp_test name)
-    cmake_parse_arguments(PARSE_ARGV 1 mcp "" "TOOL;QUESTIONS" "CHECKS;OPTIONS")
+    cmake_parse_arguments(
+      PARSE_ARGV 1 mcp "HTTP" "TOOL;QUESTIONS" "CHECKS;OPTIONS"
+    )
+    set(client mcp_test.py)
+    if(mcp_HTTP)
+      set(client mcp_http_test.py)
+    endif()
     add_test(
       NAME mcp.${name}
       COMMAND
-        "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/mcp_test.py"
+        "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/${client}"
         --tool=${mcp_TOOL}
         --questions=${PROJECT_SOURCE_DIR}/questions/${mcp_QUESTIONS}
         ${mcp_CHECKS} -- $<TARGET_FILE:accretix_mcp>
@@ -1141,6 +1147,22 @@ if(ACCRETIX_WITH_MCP)
     endif()
   endif()
 
+  # Over HTTP: several clients, each with a session of its own, ask at the same
+  # time, also while agents are lost; requests without the token are refused
+  add_mcp_test(http HTTP TOOL ask_rod_agent QUESTIONS heat.txt)
+  add_mcp_test(
+    http_lose
+    HTTP
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --expect-lost
+    OPTIONS
+    --lose-every=5
+  )
+
   # The server and AccretiX end while a call is open or during the start
   add_test(
     NAME mcp.end
@@ -1149,6 +1171,16 @@ if(ACCRETIX_WITH_MCP)
       $<TARGET_FILE:accretix_mcp> --hpx:threads=${ACCRETIX_TEST_THREADS}
   )
   set_tests_properties(mcp.end PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
+  # The same over HTTP, where the first SIGTERM lets the open calls end
+  add_test(
+    NAME mcp.http_end
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/mcp_http_end_test.py"
+      $<TARGET_FILE:accretix_mcp> --hpx:threads=${ACCRETIX_TEST_THREADS}
+  )
+  set_tests_properties(mcp.http_end PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
   # The endpoint of the demonstrator itself refuses who doesn't know the token
   add_test(
