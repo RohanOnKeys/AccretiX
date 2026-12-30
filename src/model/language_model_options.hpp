@@ -50,6 +50,14 @@ namespace agents {
         // the cells of the cache in all; 0: 4096 for each sequence
         std::size_t kv_cells = 0;
 
+        // How many beginnings of prompts the engine keeps for all
+        // conversations, like the instructions and tools of each kind of
+        // agent: a new conversation begins with a copy of its cache instead of
+        // computing it again. 0: none. Each needs as much memory on the model's
+        // locality as its cells in the cache. The replies can differ from
+        // those without it, as the prompts are computed in other pieces.
+        std::size_t shared_prefixes = 0;
+
         // the number of llama.cpp's compute threads
         int threads = 0;
 

@@ -674,6 +674,19 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
                ", 0 parts added;names of agents left;questions weren't answered"
   )
 
+  # The questions share their instructions and tools: the model keeps them, and
+  # at least one conversation has to start with the copy. Its last lines come
+  # before the end of the program, whose exit code the regular expression
+  # replaces.
+  add_model_test(shared_prefixes --model-threads=1 --model-shared-prefixes=2)
+  set_tests_properties(
+    demo.model.shared_prefixes
+    PROPERTIES PASS_REGULAR_EXPRESSION
+               "[1-9][0-9]* stored, [1-9][0-9]* requests started with one"
+               FAIL_REGULAR_EXPRESSION
+               ", 0 parts added;names of agents left;questions weren't answered"
+  )
+
   # The model's locality killed after the first answer, with the agents next to
   # the hub: they go on with the next model
   add_model_test(
