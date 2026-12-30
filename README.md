@@ -82,8 +82,8 @@ One of them, [HPX#8707](https://github.com/TheHPXProject/hpx/pull/8707): `--hpx:
 | [`src/agents/definition.hpp`](src/agents/definition.hpp) | what makes one kind of agent different from another: its instructions and its tools |
 | [`src/agents/router.cpp`](src/agents/router.cpp) | the model decides which kind of agent gets a question |
 | [`src/agents/rod.cpp`](src/agents/rod.cpp), [`src/agents/plate.cpp`](src/agents/plate.cpp) | the two kinds of agents, for the rod and the plate, each with `run_simulation`, `read_value`, `find_step` and `answer` |
-| [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question about both into questions for the rod and the plate |
-| [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with these kinds |
+| [`src/agents/coordinator.cpp`](src/agents/coordinator.cpp) | a coordinator that splits a question, and asks an agent of the right kind for each part: any of the others, also those from Python files |
+| [`src/agents/heat_agents.cpp`](src/agents/heat_agents.cpp) | the plugin library `accretix_heat` with the rod and the plate |
 | [`src/tools/tools.cpp`](src/tools/tools.cpp) | runs the kernels of the rod's tools and the simulations of the plate's |
 | [`src/tensix/choosing_executor.hpp`](src/tensix/choosing_executor.hpp), [`src/tensix/setup.cpp`](src/tensix/setup.cpp) | the choice of the side for each call, and the pools of Tensix cores with their options |
 | [`src/tensix/run_simulation.hpp`](src/tensix/run_simulation.hpp) | runs a whole simulation of the plate on a Tensix core or on the CPUs, whichever is faster |
@@ -115,7 +115,7 @@ ninja -C build
 ctest --test-dir build --output-on-failure
 ```
 
-The kinds of agents are plugins of HPX, loaded when the program starts: the rod, the plate and their coordinator are in the plugin library `accretix_heat`. The build puts the program into `build/bin`, the libraries into `build/lib` and the plugins into `build/lib/hpx`, where HPX looks for plugins next to the program (`../lib/hpx` from its directory). A copy of the program has to keep this layout: `bin/accretix`, `lib/libaccretix_*.so` and `lib/hpx/libhpx_accretix_*.so`.
+The kinds of agents are plugins of HPX, loaded when the program starts: the rod and the plate are in the plugin library `accretix_heat`. The coordinator is made for all kinds that are there, if there are at least two that it can ask. The build puts the program into `build/bin`, the libraries into `build/lib` and the plugins into `build/lib/hpx`, where HPX looks for plugins next to the program (`../lib/hpx` from its directory). A copy of the program has to keep this layout: `bin/accretix`, `lib/libaccretix_*.so` and `lib/hpx/libhpx_accretix_*.so`.
 
 For the card's nodes, build everything with the vector extension of their X280 cores, `-march=rv64gcv`: HPX with the modules of hpx-blackhole-modules, and AccretiX, in every build type. Put it into the toolchain file for the nodes (`CMAKE_C_FLAGS_INIT`, `CMAKE_CXX_FLAGS_INIT`) or into `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS` of each build. `parcelport_blackhole` copies with vector instructions when the compiler uses the extension, and with 8-byte stores otherwise, which makes it much slower (a warning at configure time comes with [hpx-blackhole-modules#41](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/41), still open). AccretiX's own runs use TCP between host and nodes so far (see [PLAN.md, 5.10](PLAN.md#510-communication-the-network-on-chip-parcelport-host-and-card)). Code built with `-march=rv64gcv` doesn't run on riscv64 cores without the vector extension (RVV 1.0); QEMU's user mode (8.2 and later) runs it.
 
@@ -184,7 +184,7 @@ The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out,
   - localities that the program starts itself, which leave, are killed and are replaced;
   - the hub, the model and the stores each on a locality of its own that is killed and replaced (`demo.hub_locality*`, `demo.model_locality*`, `demo.state_*`);
   - the plate (`demo.plate*`), the routing of [`questions/mixed.txt`](questions/mixed.txt) (`demo.routing*`) and the coordinator (`demo.coordinator*`).
-- **The parts alone:** `definitions`, `rod_script`, `agent_base`, `hub` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)); `agent_base_moved` moves an agent to another locality, and `hub_moved` runs agents of the hub on another locality and asks the hub from there.
+- **The parts alone:** `definitions`, `one_kind`, `rod_script`, `agent_base`, `hub` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)); `agent_base_moved` moves an agent to another locality, and `hub_moved` runs agents of the hub on another locality and asks the hub from there.
 - **With `ACCRETIX_WITH_LLAMA`:** `untagged_call` and `reply_scanner` for reading the model's replies, and `session_parts_store`, `kv_store` and `kv_store_moved` for the KV store, with synthetic parts.
 - **With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well:** `demo.model.*` runs the program with that language model, three questions one after the other: with the KV store on locality 0 and on a state locality that is killed, with the hub and the model each on a locality of its own, also when one of them is killed, and with too few threads, which the program refuses. A small model answers wrongly at times, so these tests don't require right answers.
 - **With `ACCRETIX_WITH_MCP`:** `mcp.*` asks all questions of a file at the same time through the MCP server, also while agents and their localities are lost, and after the demonstrator itself is killed; `mcp.end` ends the server and the demonstrator while a call is open and during the start, and `mcp.token` checks that the demonstrator refuses requests without its token. With `ACCRETIX_WITH_PYTHON`, `mcp.python_listed` checks that an agent from a Python file is offered, and `mcp.python_asked` asks it, with a small language model.
@@ -360,6 +360,8 @@ def cooling_time(length: float, material: str) -> float:
 
 - **The agent** has the name of the file. The model chooses it by the docstring of the file, or by those of its tools if the file has none, and by the example questions.
 - **Its tools** are the functions with `@tool`. The model reads their docstrings and the types of their parameters, which are `float`, `int` or `str`. The result is a `float` or an `int`.
+- **The coordinator** can ask these agents as well, if a question needs several. Its model reads what the file is for, and the descriptions of the parameters under `Args:`.
+- **Names:** a file can't be called `coordinator.py` or `router.py`, AccretiX has these itself.
 - **An exception** doesn't end the agent: the model reads its type and its text, and can call the tool again.
 - **A tool can run twice** for the same call, if its agent is lost before the result is saved. So a tool has to give the same result again, and must not change anything that a second run would spoil.
 - **The agents move, are parked and continue after a loss** like all others. Only the conversation goes along, with the results of the tools. What a file keeps in variables of its own stays on the locality, so a tool must not rely on it.

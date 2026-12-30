@@ -136,6 +136,11 @@ namespace agents {
                             temperature_parameter},
                         "step", -1, &find_step},
                     answer_tool()},
+            .question =
+                "a complete question: the number of points, the temperatures "
+                "of the upper, lower, left and right edge and the rest at the "
+                "start, the row and the column, and the step or the "
+                "temperature",
         };
         return plate;
     }
