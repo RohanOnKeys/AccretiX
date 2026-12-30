@@ -22,6 +22,7 @@
 #include "agents/export_definitions.hpp"
 #include "agents/services.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,19 @@ namespace agents {
         // A wrong call must not throw: the model sees the error, and can try
         // again. What a tool throws means that it has failed (see run_tool).
         hpx::function<void(conversation const&, step&, services&)> run;
+
+        // How long the agent waits for the tool, 0: without a limit. After
+        // that the step has an error, and the agent goes on. The tool can't be
+        // ended: it runs on, with data of its own, and its result is dropped.
+        // So this is only for tools that may be called again although an
+        // earlier call still runs. Not used for an agent that asks others
+        // (definition::coordinates).
+        //
+        // The agent can only go on if a worker thread is free: a tool that
+        // computes, or blocks its thread, keeps one until it ends. The limit
+        // also counts the time until a worker thread starts the tool: on a busy
+        // locality it can be too late before it has begun, and still runs then.
+        std::chrono::milliseconds time_limit{0};
     };
 
     // A kind of agent
@@ -138,6 +152,10 @@ namespace agents {
     // has failed. Except for an agent that asks others
     // (definition::coordinates): its tools throw if the hub or the other agent
     // is lost, which is the hub's to handle, so this throws again.
+    //
+    // A tool that takes longer than its time_limit has failed, too. It keeps
+    // what it uses of available, for instance a Tensix core, until it ends, and
+    // available is a new one then.
     //
     // \param d          the definition of the agent, which has the tool
     // \param c          the conversation so far

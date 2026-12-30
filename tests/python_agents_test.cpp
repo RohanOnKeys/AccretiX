@@ -158,6 +158,13 @@ namespace {
                       << " s\n";
         }
     }
+
+    // The last test: the late call keeps a worker thread until it ends
+    void test_time_limit()
+    {
+        test_result(call("checks", "in_time", {1}), 2);
+        test_error(call("checks", "too_slow"), "it took longer than 0.2 s");
+    }
 }    // namespace
 
 int hpx_main(hpx::program_options::variables_map& vm)
@@ -168,6 +175,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_definitions();
         test_calls();
         test_at_the_same_time();
+        test_time_limit();
     }
     else
     {

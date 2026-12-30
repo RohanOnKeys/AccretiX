@@ -124,9 +124,13 @@ if(ACCRETIX_WITH_PYTHON)
   )
   foreach(
     refused
-    "no_tools:no function with @tool" "bad_type:the parameter a"
-    "no_result:has to return" "broken:SyntaxError" "missing:FileNotFoundError"
+    "no_tools:no function with @tool"
+    "bad_type:the parameter a"
+    "no_result:has to return"
+    "broken:SyntaxError"
+    "missing:FileNotFoundError"
     "same_name:two tools have the name multiply"
+    "bad_limit:the time limit 0"
   )
     string(REGEX MATCH "^([a-z_]+):(.*)$" _ "${refused}")
     add_test(
