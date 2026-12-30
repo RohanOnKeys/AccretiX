@@ -95,8 +95,12 @@ namespace agents {
                     "ask the right agent for each part, one after the other. "
                     "Each agent sees only the question that you give it: "
                     "describe the thing it is about completely, with all its "
-                    "numbers, then ask for one value. Then call answer. Never "
-                    "guess.";
+                    "numbers, then ask for one value. Then call answer. If "
+                    "the question asks how much more, warmer or larger the "
+                    "first thing is than the second, the answer is the first "
+                    "value minus the second. If it asks how much less, colder "
+                    "or smaller, the answer is the second value minus the "
+                    "first. It may be negative. Never guess.";
                 d_.coordinates = true;
 
                 // sorted: the order of the kinds doesn't matter to a
