@@ -298,6 +298,33 @@ hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
     --leave-every=10 --kill-every=7 --replace-gone
 ```
 
+### Watching the model
+
+HPX prints performance counters while a program runs. AccretiX adds these for the model:
+
+| counter | meaning |
+|---|---|
+| `/accretix/time/first-token` | average time from an agent's request to the first token of the reply; the sum of the next two |
+| `/accretix/time/waiting` | the part of it until the model starts with the request |
+| `/accretix/time/prompt` | the rest: the model reads the prompt |
+| `/accretix/time/next-token` | average time between two tokens of a reply |
+| `/accretix/tokens/rate` | tokens of replies in a second, of all conversations together, also counting the time without requests |
+| `/accretix/tokens/generated` | tokens of replies |
+| `/accretix/tokens/prompt` | tokens of prompts that were computed, without those in the model's cache |
+| `/accretix/requests/completed` | answered requests |
+| `/accretix/requests/active` | requests that the model works on now |
+| `/accretix/time/steps` | the time that the model has worked |
+| `/accretix/time/prompt-steps` | the part of it in which it has read at least one prompt |
+
+Times are in nanoseconds, as in HPX's own counters. For instance, every 5 seconds, each time for these 5 seconds only:
+
+    accretix --model-file=model.gguf ... \
+        --hpx:print-counter=/accretix/time/first-token \
+        --hpx:print-counter=/accretix/tokens/rate \
+        --hpx:print-counter-interval=5000 --hpx:reset-counters
+
+Without the last two options, HPX prints them once, at the end, for the whole run. The counters are on locality 0, wherever the model lives, and go on if it is replaced; what a lost model has done since they were last read is missing. A request counts in the averages once it is complete. If the model doesn't answer within 0.2 s, for instance because it is lost, the counters show its last known numbers. The scripted model only has `/accretix/requests/completed`, where a request counts as soon as the model starts with it.
+
 ### Keeping the card open
 
 Opening the card resets all of its Tensix cores, and a model that is lost can't close it. With `--hold-card`, a program of its own opens the card once and keeps it open while models come and go: `hold_card`, a tool of TheHPXProject's [fork of tt-metal](https://github.com/TheHPXProject/tt-metal) ([tt-metal#1](https://github.com/TheHPXProject/tt-metal/pull/1)). Locality 0 starts it and asks it for the card's command queue for each new model.

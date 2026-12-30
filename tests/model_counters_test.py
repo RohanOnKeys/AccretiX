@@ -1,0 +1,87 @@
+#  Copyright (c) 2026 TheHPXProject
+#
+#  SPDX-License-Identifier: BSL-1.0
+#  Distributed under the Boost Software License, Version 1.0. (See accompanying
+#  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+"""Compares the performance counters of a language model on a locality of its
+own with what the program prints for each request (--model-times).
+
+    model_counters_test.py accretix [options]
+"""
+
+import re
+import subprocess
+import sys
+
+NAMES = ("requests/completed", "requests/active", "tokens/generated",
+         "tokens/prompt", "tokens/rate", "time/first-token", "time/waiting",
+         "time/prompt", "time/next-token", "time/steps", "time/prompt-steps")
+
+REQUEST = re.compile(
+    r"^request: .*: waited ([\d.]+) ms, prompt of (\d+) tokens ([\d.]+) ms, "
+    r"reply of (\d+) tokens ([\d.]+) ms$", re.MULTILINE)
+
+# /accretix{locality#0/total}/tokens/rate,1,12.3,[s],45,[1/s]
+COUNTER = re.compile(
+    r"^/accretix\{[^}]*\}/([\w/-]+),\d+,[\d.]+,\[s\],([\d.e+-]+)",
+    re.MULTILINE)
+
+
+def main():
+    counters = [f"--hpx:print-counter=/accretix/{name}" for name in NAMES]
+    # HPX prints them once, at the end of the program
+    result = subprocess.run(
+        [*sys.argv[1:], "--model-times", *counters], stdout=subprocess.PIPE,
+        text=True, check=False)
+    print(result.stdout)
+    if result.returncode != 0:
+        sys.exit(f"FAILED: exit code {result.returncode}")
+
+    requests = [[float(number) for number in request]
+                for request in REQUEST.findall(result.stdout)]
+    values = {name: float(value)
+              for name, value in COUNTER.findall(result.stdout)}
+    if not requests or set(values) != set(NAMES):
+        sys.exit("FAILED: no requests, or not all counters")
+
+    waited, prompt_sizes, prompt, tokens, reply = map(sum, zip(*requests))
+    n = len(requests)
+    if 0 in (request[3] for request in requests):
+        sys.exit("FAILED: an empty reply, whose times aren't in the averages")
+    failed = []
+
+    def check(name, expected, tolerance=0.0):
+        value = values[name]
+        tolerance += expected * 1e-5    # HPX prints 6 digits
+        print(f"{name}: {value:.0f}, expected {expected:.0f}")
+        if abs(value - expected) > tolerance:
+            failed.append(name)
+
+    # The lines have the times in ms with one digit, the counters are in ns.
+    # An average can be off by the rounding of one line.
+    rounding = 0.1e6
+    check("requests/completed", n)
+    check("requests/active", 0)
+    check("tokens/generated", tokens)
+    check("time/waiting", waited / n * 1e6, rounding)
+    check("time/prompt", prompt / n * 1e6, rounding)
+    check("time/first-token", (waited + prompt) / n * 1e6, 2 * rounding)
+    # The first token isn't in this time, the step for the end of a reply is. A
+    # reply without one has as many tokens as the program allows, 256.
+    ends = sum(request[3] < 256 for request in requests)
+    check("time/next-token", reply / (tokens - n + ends) * 1e6, rounding)
+
+    # Later requests of a conversation find most of their prompt in the cache
+    if not 0 < values["tokens/prompt"] <= prompt_sizes:
+        failed.append("tokens/prompt")
+    if not 0 < values["time/prompt-steps"] < values["time/steps"]:
+        failed.append("time/steps")
+    if not 0 < values["tokens/rate"] <= tokens / (values["time/steps"] / 1e9):
+        failed.append("tokens/rate")
+    if failed:
+        sys.exit(f"FAILED: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

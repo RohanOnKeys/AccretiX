@@ -1,0 +1,42 @@
+//  Copyright (c) 2026 TheHPXProject
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// What a model has done since it was created, for the performance counters of
+// model_counters.hpp
+
+#pragma once
+
+#include <cstdint>
+
+namespace agents {
+
+    // All but active only grow. The scripted model has only requests. An
+    // aggregate, so that HPX can serialize it without further code.
+    struct model_counts
+    {
+        std::int64_t requests = 0;            // answered
+        std::int64_t active = 0;              // the engine has them now
+        std::int64_t prompt_tokens = 0;       // computed, not from a cache
+        std::int64_t generated_tokens = 0;    // without the ends of replies
+
+        // The time of the engine's steps, in microseconds: of all, and of
+        // those that read prompts, which may write replies as well
+        std::int64_t step_us = 0;
+        std::int64_t prompt_step_us = 0;
+
+        // Sums over the requests that got a first token, in microseconds:
+        // from the agent's request until the engine took it, from there to
+        // the first token, and from there to the end of the reply
+        std::int64_t first_tokens = 0;
+        std::int64_t waited_us = 0;
+        std::int64_t prompt_us = 0;
+        std::int64_t reply_us = 0;
+
+        // the tokens of these requests after their first ones, with the ends of
+        // the replies, which take a step as well
+        std::int64_t further_tokens = 0;
+    };
+}    // namespace agents

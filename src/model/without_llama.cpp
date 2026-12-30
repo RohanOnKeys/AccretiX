@@ -12,6 +12,7 @@
 
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -51,6 +52,11 @@ namespace agents {
     }
 
     void language_model::use_store(hpx::id_type const&, std::uint64_t)
+    {
+        no_llama();
+    }
+
+    model_counts language_model::get_counts() const
     {
         no_llama();
     }

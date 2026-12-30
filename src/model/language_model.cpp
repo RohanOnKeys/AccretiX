@@ -18,6 +18,7 @@
 #include "model/engine_setup.hpp"
 #include "model/kv_link.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 #include "model/prefix_stats.hpp"
 #include "model/prompt_tokens.hpp"
 #include "model/reply_parsing.hpp"
@@ -83,6 +84,96 @@ namespace agents {
             std::fflush(stdout);
         }
 
+        // model_counts, for an engine that counts while others read
+        class running_counts
+        {
+        public:
+            // a step of the engine, which waits for this
+            void add_step(step_report const& step)
+            {
+                add(prompt_tokens_, step.prompt_tokens);
+                add(generated_tokens_, step.new_tokens);
+                add(step_us_, step.duration_us);
+                if (step.prompt_tokens != 0)
+                    add(prompt_step_us_, step.duration_us);
+            }
+
+            void start_request()
+            {
+                add(active_, 1);
+            }
+
+            void end_request()
+            {
+                add(active_, -1);
+            }
+
+            // An answered request, asked at that time of the engine's clock
+            void add_request(std::int64_t const asked, request_result const& r)
+            {
+                add(requests_, 1);
+
+                // the engine's times are negative for what didn't happen
+                if (r.t_admitted_us < 0 || r.t_first_publish_us < 0 ||
+                    r.t_complete_us < 0)
+                {
+                    return;
+                }
+                add(first_tokens_, 1);
+                add(waited_us_, r.t_admitted_us - asked);
+                add(prompt_us_, r.t_first_publish_us - r.t_admitted_us);
+                add(reply_us_, r.t_complete_us - r.t_first_publish_us);
+
+                // a reply that isn't cut off has an end, which isn't in it
+                auto const tokens =
+                    static_cast<std::int64_t>(r.generated_tokens.size());
+                add(further_tokens_,
+                    tokens < max_reply_tokens ? tokens : tokens - 1);
+            }
+
+            model_counts get() const
+            {
+                return {.requests = read(requests_),
+                    .active = read(active_),
+                    .prompt_tokens = read(prompt_tokens_),
+                    .generated_tokens = read(generated_tokens_),
+                    .step_us = read(step_us_),
+                    .prompt_step_us = read(prompt_step_us_),
+                    .first_tokens = read(first_tokens_),
+                    .waited_us = read(waited_us_),
+                    .prompt_us = read(prompt_us_),
+                    .reply_us = read(reply_us_),
+                    .further_tokens = read(further_tokens_)};
+            }
+
+        private:
+            using number = std::atomic<std::int64_t>;
+
+            // Each number is right by itself, and nothing else depends on
+            // their order
+            static void add(number& n, std::int64_t const value)
+            {
+                n.fetch_add(value, std::memory_order_relaxed);
+            }
+
+            static std::int64_t read(number const& n)
+            {
+                return n.load(std::memory_order_relaxed);
+            }
+
+            number requests_{0};
+            number active_{0};
+            number prompt_tokens_{0};
+            number generated_tokens_{0};
+            number step_us_{0};
+            number prompt_step_us_{0};
+            number first_tokens_{0};
+            number waited_us_{0};
+            number prompt_us_{0};
+            number reply_us_{0};
+            number further_tokens_{0};
+        };
+
         // An answer that run_tool accepts ends the agent: one number
         bool is_answer(tool_call const& call)
         {
@@ -112,8 +203,9 @@ namespace agents {
             return c.kind.name != router_name;
         }
 
-        // llama and store, which the engine uses, come before it, so that
-        // they outlive it.
+        // counts, llama and store, which the engine uses, come before it, so
+        // that they outlive it.
+        running_counts counts;
         detail::llama_setup llama;
         bool times;    // see language_model_options
         std::optional<detail::prefix_stats> prefix;
@@ -140,7 +232,12 @@ namespace agents {
             prefix.emplace(options.prefix_stats, llama.vocab());
 
         engine_options run_options = llama.make_engine_options();
-        run_options.lib.enable_responsiveness_timing = options.times;
+
+        // for the counters (model_counters.hpp), and for options.times
+        run_options.lib.enable_responsiveness_timing = true;
+        run_options.lib.step_sink = [this](step_report const& step) {
+            counts.add_step(step);
+        };
         if (options.kv_store)
         {
             store.emplace(options.kv_store);
@@ -244,13 +341,17 @@ namespace agents {
             prompt = request.prompt_tokens;
         request.decode_budget = max_reply_tokens;
 
-        // the engine only tells the time of the first token of a stream
-        request.want_stream = m.times;
         std::size_t const prompt_size = request.prompt_tokens.size();
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
-        request_result const result = m.submit(std::move(request)).get();
+        request_result const result = [&] {
+            m.counts.start_request();
+            auto const ended =
+                hpx::experimental::scope_exit([&m] { m.counts.end_request(); });
+            return m.submit(std::move(request)).get();
+        }();
+        m.counts.add_request(engine_time(asked), result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
         if (m.prefix)
@@ -300,6 +401,11 @@ namespace agents {
                 "this model was created without a KV store");
         }
         impl_->store->replace(kv_store, generation);
+    }
+
+    model_counts language_model::get_counts() const
+    {
+        return impl_->counts.get();
     }
 
     void language_model::stop()

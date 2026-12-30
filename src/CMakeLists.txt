@@ -64,6 +64,7 @@ add_library(
   model/find_numbers.cpp
   model/held_device.cpp
   model/model.cpp
+  model/model_counters.cpp
   model/plate_script.cpp
   model/rod_script.cpp
   model/scripts.cpp

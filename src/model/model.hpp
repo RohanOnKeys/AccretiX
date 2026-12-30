@@ -25,6 +25,7 @@
 
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
+#include "model/model_counts.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -78,6 +79,9 @@ namespace agents {
             // how many requests it has answered so far
             std::size_t get_requests() const;
 
+            // what it has done so far, for model_counters.hpp
+            model_counts get_counts() const;
+
             // The next KV store, once the state locality is lost, with its
             // generation, see language_model::use_store and state_locality
             void use_kv_store(
@@ -93,6 +97,7 @@ namespace agents {
             HPX_DEFINE_COMPONENT_ACTION(model, ask)
             HPX_DEFINE_COMPONENT_ACTION(model, end)
             HPX_DEFINE_COMPONENT_ACTION(model, get_requests)
+            HPX_DEFINE_COMPONENT_ACTION(model, get_counts)
             HPX_DEFINE_COMPONENT_ACTION(model, use_kv_store)
             HPX_DEFINE_COMPONENT_ACTION(model, stop)
 
@@ -136,6 +141,10 @@ namespace agents {
                 this->get_id())
                 .get();
         }
+        hpx::future<model_counts> get_counts() const
+        {
+            return hpx::async<server::model::get_counts_action>(this->get_id());
+        }
         hpx::future<void> use_kv_store(
             hpx::id_type const& kv_store, std::uint64_t generation) const
         {
@@ -155,6 +164,8 @@ HPX_REGISTER_ACTION_DECLARATION(
     agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION_DECLARATION(agents::server::model::get_requests_action,
     agents_model_get_requests_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::model::get_counts_action, agents_model_get_counts_action)
 HPX_REGISTER_ACTION_DECLARATION(agents::server::model::use_kv_store_action,
     agents_model_use_kv_store_action)
 HPX_REGISTER_ACTION_DECLARATION(
