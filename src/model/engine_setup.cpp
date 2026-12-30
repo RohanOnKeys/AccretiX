@@ -20,6 +20,7 @@
 #include "ggml-backend.h"
 #include "llama-cpp.h"
 #include "llama.h"
+#include "log.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -28,6 +29,7 @@
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 
 namespace agents::detail {
 
@@ -40,6 +42,24 @@ namespace agents::detail {
             std::call_once(once, [] {
                 common_init();
                 llama_backend_init();
+            });
+        }
+
+        // The backend for the Tensix cores writes its times for debugging,
+        // among many other lines of llama.cpp that nobody asked for
+        void print_backend_times()
+        {
+            static std::once_flag once;
+            std::call_once(once, [] {
+                llama_log_set(
+                    [](ggml_log_level const level, char const* const text,
+                        void* const data) {
+                        bool const times = level == GGML_LOG_LEVEL_DEBUG &&
+                            std::string_view(text).starts_with("ggml-tensix: ");
+                        common_log_default_callback(
+                            times ? GGML_LOG_LEVEL_WARN : level, text, data);
+                    },
+                    nullptr);
             });
         }
 
@@ -61,6 +81,8 @@ namespace agents::detail {
         }
 
         init_llama();
+        if (options.times)
+            print_backend_times();
 
         if (options.weights)
         {

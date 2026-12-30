@@ -309,6 +309,20 @@ function(add_demo_tests prefix)
     ${prefix}model_locality_killed 1 ${started_localities} --model-locality
     --kill-after=model:10 ${ARGN}
   )
+  # The same with HPX's time until it takes a silent locality for lost, which is
+  # longer than this test may run: AccretiX sees that the process has ended
+  add_demo_test(
+    ${prefix}model_locality_killed_default_time
+    1
+    --start-localities=3
+    --locality-threads=${ACCRETIX_TEST_THREADS}
+    --model-locality
+    --kill-after=model:10
+    ${ARGN}
+  )
+  set_tests_properties(
+    demo.${prefix}model_locality_killed_default_time PROPERTIES TIMEOUT 60
+  )
   add_demo_test(
     ${prefix}model_locality_hub_killed
     1
@@ -559,10 +573,13 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # The settings of the model reach the locality it lives on, whose last line
   # shows them. The regular expressions replace the check of the exit code here
   # as well.
-  add_model_test(sample_on_host --model-threads=1 --model-sample-on-device=0)
+  add_model_test(
+    sample_on_host --model-threads=1 --model-sample-on-device=0 --model-times
+  )
   set_tests_properties(
     demo.model.sample_on_host
-    PROPERTIES PASS_REGULAR_EXPRESSION "picked on the device: off"
+    PROPERTIES PASS_REGULAR_EXPRESSION
+               "request: question 1, step 0: waited .*picked on the device: off"
                FAIL_REGULAR_EXPRESSION
                ", 0 parts added;names of agents left;questions weren't answered"
   )

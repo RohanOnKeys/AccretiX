@@ -12,6 +12,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/process_local.hpp>
+#include <hpx/modules/threading.hpp>
 
 #include "agents/process_end.hpp"
 
@@ -254,7 +255,13 @@ namespace agents {
         if (handover)
             holder_.returned(last.lease, *handover);
         else
+        {
             holder_.ended(last.lease);
+
+            // Single writes of the lost process may still be on their way to
+            // the device
+            hpx::this_thread::sleep_for(std::chrono::seconds(5));
+        }
     }
 
     device_queue held_device::next_queue(hpx::id_type const& where)

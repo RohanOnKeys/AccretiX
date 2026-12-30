@@ -564,8 +564,8 @@ namespace {
                     .kv_cells = vm["model-kv-cells"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>(),
-                    .sample_on_device =
-                        vm["model-sample-on-device"].as<bool>()}](
+                    .sample_on_device = vm["model-sample-on-device"].as<bool>(),
+                    .times = vm["model-times"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
                 hpx::named_target(where, hpx::find_root_locality()), options);
@@ -1336,7 +1336,12 @@ namespace {
              "a file for a measurement of the prefill that sessions save: "
              "one line for each request, with what it shares with the "
              "previous request of its conversation and how the engine "
-             "admitted it");
+             "admitted it")
+            ("model-times", flag(false),
+             "the language model prints how long each request has waited, read "
+             "its prompt and written its reply; with GGML_TENSIX_TIMES=1 in "
+             "the environment of the model also the times of its backend for "
+             "the Tensix cores");
 
         options_description localities("Localities");
         localities.add_options()

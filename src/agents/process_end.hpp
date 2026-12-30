@@ -50,7 +50,7 @@ namespace agents::detail {
     enum class process_end : std::uint8_t
     {
         ended,      // nothing of it runs any more
-        running,    // it still runs, though it was killed
+        running,    // it still runs, after end_process() though it was killed
         unknown     // it may still run: its host gave no answer, was started
                     // again, or doesn't know the process
     };
@@ -65,6 +65,14 @@ namespace agents::detail {
     ACCRETIX_EXPORT process_end end_process(
         process_identity const& which, std::chrono::seconds timeout);
     ACCRETIX_EXPORT process_end end_process(
+        hpx::process::initializers::on_host_ const& on,
+        process_identity const& which, std::chrono::seconds timeout);
+
+    // Tells whether the given process has ended, and leaves it alone if not.
+    // The parameters are those of end_process().
+    ACCRETIX_EXPORT process_end look_at_process(
+        process_identity const& which, std::chrono::seconds timeout);
+    ACCRETIX_EXPORT process_end look_at_process(
         hpx::process::initializers::on_host_ const& on,
         process_identity const& which, std::chrono::seconds timeout);
 

@@ -220,6 +220,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 | `--model-kv-unified` | off | one cache for all conversations, in which each grows as long as there are free cells; a request that doesn't fit evicts conversations that don't decode, which with `--model-kv-store` are imported from the store at their next request |
 | `--model-kv-cells` | 0 | the cells of the model's cache for all conversations together; 0: 4096 for each place and each kept conversation |
 | `--model-prefix-stats` | | a file for a line per request of the language model: what it shares with the previous request of its conversation, and how the engine admitted it |
+| `--model-times` | off | the language model prints how long each request has waited, read its prompt and written its reply. With `GGML_TENSIX_TIMES=1` in the environment of the model's locality, its backend for the Tensix cores tells its times as well, several lines for each step |
 | `--print-steps` | off | print every call of a tool of each conversation after its answer, with its arguments and result (or error) in full precision, to compare two runs call by call |
 | `--move-every` | 0 | migrate an agent to the next locality after this many steps |
 | `--park-every` | 0 | park an agent in a component storage after this many steps, and re-create it on the next locality |
@@ -246,7 +247,7 @@ The program sets HPX's `--hpx:expect-connecting-localities` itself, so it doesn'
 | `--start-timeout` | 60 | seconds a locality may take to connect and join; it ends itself if it needs more, as the host may be gone (after up to twice that time). The host waits 15 s more for that |
 | `--processes-file` | | adds the processes of the started localities to this file |
 | `--end-processes` | | does nothing but end the processes in such a file that still run, also on other hosts, after the program that has started them failed |
-| `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for half of it is suspected of being lost, and fenced about two timeouts after its last heartbeat; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
+| `--detect-ms` | 0 | supervision's failure-detection timeout: a locality without a sign of life for half of it is suspected of being lost, and fenced about two timeouts after its last heartbeat, or at once if its process has ended; 0: HPX's (`hpx.supervision.failure_detection_timeout`, 60 s by default) |
 | `--kill-every` | 0 | kill a started locality after this many steps of all agents together; needs `--start-localities` |
 | `--leave-every` | 0 | let a started locality leave after this many steps of all agents together; needs `--start-localities` |
 | `--replace-gone` | off | start a new locality for each started one that is gone; needs `--start-localities` |
@@ -291,7 +292,7 @@ hpxrun.py build-host/bin/accretix -l 1 -t 4 -p tcp -- \
 Opening the card resets all of its Tensix cores, and a model that is lost can't close it. With `--hold-card`, a program of its own opens the card once and keeps it open while models come and go: `hold_card`, a tool of TheHPXProject's [fork of tt-metal](https://github.com/TheHPXProject/tt-metal) ([tt-metal#1](https://github.com/TheHPXProject/tt-metal/pull/1)). Locality 0 starts it and asks it for the card's command queue for each new model.
 
 - **A model that ends** gives the queue back when its process exits. Locality 0 lets the model's locality leave at the end of the program, waits for that process, and then has the card closed.
-- **A model that is lost** can't do that. The next one takes the queue over where the lost one left it, on the same node, as it needs the files there. It gets the queue only once the lost model's process has ended for certain; if its host doesn't answer, there is no next model.
+- **A model that is lost** can't do that. The next one takes the queue over where the lost one left it, on the same node, as it needs the files there. It gets the queue 5 s after the lost model's process has ended for certain, as single writes to the card may still be on their way; if its host doesn't answer, there is no next model.
 - **If the last model was lost**, or didn't give the queue back, the card stays open, and `hold_card` goes on running after the program has ended. The program says so, names the file that makes `hold_card` end, and exits with 3 if all else is right. Don't kill it: that can hang the card.
 - **If the program itself fails or is killed** while a model uses the card, the card stays open as well, without that message. SIGTERM to [`accretix_mcp`](#asking-the-agents-from-other-programs) does the same: close its standard input instead, and wait until it has ended.
 
