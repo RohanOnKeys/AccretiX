@@ -39,6 +39,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace agents {
 
@@ -60,9 +61,11 @@ namespace agents {
         // class is emitted there, once
         ~agent_factory_base() override;
 
-        // The kind: its instructions and its tools. The tools are functions in
-        // the library of the kind, which stays loaded while the program runs.
-        virtual definition const& get_definition() const = 0;
+        // The kinds: their instructions and their tools. The tools are
+        // functions in the library, which stays loaded while the program runs.
+        // Most plugins have one kind. Those of python/python_agents.cpp are
+        // only known at run time.
+        virtual std::vector<definition const*> get_definitions() const = 0;
 
         // Creates an agent of this kind, as hpx::new_ does: where says on which
         // locality, and which locality manages its name (an agent can
@@ -108,9 +111,9 @@ namespace agents {
         {
         }
 
-        definition const& get_definition() const override
+        std::vector<definition const*> get_definitions() const override
         {
-            return Definition();
+            return {&Definition()};
         }
 
         hpx::future<hpx::id_type> create(

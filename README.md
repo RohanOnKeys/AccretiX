@@ -171,6 +171,10 @@ The build fails if the program wasn't compiled from the same sources (its digest
 
 With `-DACCRETIX_WITH_MCP=ON`, other programs can ask the agents over [MCP](https://modelcontextprotocol.io), the Model Context Protocol, see [Asking the agents from other programs](#asking-the-agents-from-other-programs). This needs CMake 3.28, the development files of OpenSSL 3, and the headers of Boost 1.74 or later (Asio and Beast; the Asio that comes with HPX is the one without Boost). The build downloads [mcp-cpp-sdk](https://github.com/yurirocha15/mcp-cpp-sdk) 0.5.0 (Apache-2.0), and [nlohmann/json](https://github.com/nlohmann/json) 3.12.0 (MIT) if it isn't installed.
 
+### With tools written in Python
+
+With `-DACCRETIX_WITH_PYTHON=ON`, agents can use tools that are written in Python, see [Tools written in Python](#tools-written-in-python). This needs Python 3.14.1 or newer with its headers and its library; `-DPython_ROOT_DIR=<directory>` selects one. CMake downloads [pybind11](https://github.com/pybind/pybind11). With a free-threaded Python (`-DPython_FIND_ABI="ANY;ANY;ANY;ON"`), the tools of several agents run at the same time, otherwise one after the other.
+
 ### Tests
 
 The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out, and `-DACCRETIX_TEST_THREADS=<n>` sets the number of worker threads of each locality (2 by default).
@@ -183,13 +187,16 @@ The tests are in [`tests/`](tests); `-DACCRETIX_WITH_TESTS=OFF` leaves them out,
 - **The parts alone:** `definitions`, `rod_script`, `agent_base`, `hub` and `coordinator` (with a fake hub, on [`questions/both.txt`](questions/both.txt)); `agent_base_moved` moves an agent to another locality, and `hub_moved` runs agents of the hub on another locality and asks the hub from there.
 - **With `ACCRETIX_WITH_LLAMA`:** `untagged_call` and `reply_scanner` for reading the model's replies, and `session_parts_store`, `kv_store` and `kv_store_moved` for the KV store, with synthetic parts.
 - **With `-DACCRETIX_TEST_MODEL=<a GGUF file>` as well:** `demo.model.*` runs the program with that language model, three questions one after the other: with the KV store on locality 0 and on a state locality that is killed, with the hub and the model each on a locality of its own, also when one of them is killed, and with too few threads, which the program refuses. A small model answers wrongly at times, so these tests don't require right answers.
-- **With `ACCRETIX_WITH_MCP`:** `mcp.*` asks all questions of a file at the same time through the MCP server, also while agents and their localities are lost, and after the demonstrator itself is killed; `mcp.end` ends the server and the demonstrator while a call is open and during the start, and `mcp.token` checks that the demonstrator refuses requests without its token.
+- **With `ACCRETIX_WITH_MCP`:** `mcp.*` asks all questions of a file at the same time through the MCP server, also while agents and their localities are lost, and after the demonstrator itself is killed; `mcp.end` ends the server and the demonstrator while a call is open and during the start, and `mcp.token` checks that the demonstrator refuses requests without its token. With `ACCRETIX_WITH_PYTHON`, `mcp.python_listed` checks that an agent from a Python file is offered, and `mcp.python_asked` asks it, with a small language model.
+- **With `ACCRETIX_WITH_PYTHON`:** `python_agents*` calls tools written in Python, right ones, failing ones and many at the same time, and gives the program files that it can't use.
 - **With `ACCRETIX_WITH_TENSIX` and ttsim:** `demo.tensix.*` and `tensix.*`, see [With Tensix cores](#with-tensix-cores).
 
 The CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) has two jobs, and each build fails if it has fewer tests than expected:
 
 - In the image `ghcr.io/thehpxproject/llama-hpx-engine`, with HPX and the installed engine, it builds the demonstrator without and with the language model and runs the tests of both, with Qwen3-0.6B (Q8_0, 610 MiB) from Hugging Face as the test model. That image is a package private to the organization. The workflow "HPX engine image" of TheHPXProject/llama.cpp (branch `hpx-engine`) builds it on demand, and every night when HPX's master or the branch has changed.
 - In `ghcr.io/thehpxproject/hpx-tensix`, it builds with `ACCRETIX_WITH_TENSIX=ON` and `ACCRETIX_WITH_MCP=ON` and runs all tests.
+
+The builds with the language model and with Tensix cores also have `ACCRETIX_WITH_PYTHON=ON`, with a free-threaded Python 3.14 that the CI downloads ([`.github/actions/get-python`](.github/actions/get-python/action.yml)). `mcp.python_asked` needs both the language model and MCP, which no job has yet.
 
 [`check-formatting.yml`](.github/workflows/check-formatting.yml) checks `src/` and `tests/` with clang-format and every CMakeLists.txt with cmake-format; [`reuse.yml`](.github/workflows/reuse.yml) checks the license headers. [`cancel-workflows.yml`](.github/workflows/cancel-workflows.yml) cancels the runs of a pull request once it is merged or closed, or on the label `cancel-ci` or the comment `/cancel-ci`.
 
@@ -207,6 +214,7 @@ hpxrun.py build/bin/accretix -l 4 -t 4 -p tcp -- --park-every=2 --move-every=3
 |---|---|---|
 | `--questions` | [`questions/heat.txt`](questions/heat.txt) | the file with the questions |
 | `--kind` | `rod` | the kind of all agents, `rod`, `plate` or `coordinator`; the questions for `plate` are in [`questions/plate.txt`](questions/plate.txt). With `auto`, the model decides for each question which kind of agent gets it, for instance those of [`questions/mixed.txt`](questions/mixed.txt) and [`questions/both.txt`](questions/both.txt) |
+| `--python-tools` | | files with [tools written in Python](#tools-written-in-python), separated by commas; each is one more kind of agent, needs `ACCRETIX_WITH_PYTHON` |
 | `--agents` | 16 | agents at a time |
 | `--places` | 4 | requests the model works on at a time |
 | `--think-us` | 1000 | how long the scripted model thinks per request |
@@ -325,6 +333,37 @@ The server starts `accretix` next to it, with `--serve-mcp`, and passes the call
 The server answers its client once the demonstrator is ready, with a large language model after the model is loaded; a client may need a longer time limit for the start. When the client closes the standard input, the open questions are still answered. SIGTERM ends both programs at once, and then the localities that the demonstrator has started, such as a language model's. If the server is killed, the demonstrator ends once its open questions are answered. Up to 1024 calls can be open at a time, more are refused.
 
 `--serve-mcp` doesn't work with `--hub-locality` yet. The progress of a call isn't reported, and a client can't cancel a question that an agent works on.
+
+### Tools written in Python
+
+A file with Python functions becomes a kind of agent, without building anything:
+
+```python
+from accretix import tool
+
+@tool
+def cooling_time(length: float, material: str) -> float:
+    """Time in seconds until the middle of a hot rod has cooled down.
+
+    Args:
+        length: length of the rod in meters
+        material: copper, steel or aluminum
+
+    Examples:
+        How long does a copper rod of 1 m take to cool down?
+    """
+    ...
+```
+
+[`examples/cooling.py`](examples/cooling.py) is the whole file. `--python-tools=examples/cooling.py --kind=cooling` gives all questions to such agents, `--kind=auto` lets the model decide. This needs a language model.
+
+- **The agent** has the name of the file. The model chooses it by the docstring of the file, or by those of its tools if the file has none, and by the example questions.
+- **Its tools** are the functions with `@tool`. The model reads their docstrings and the types of their parameters, which are `float`, `int` or `str`. The result is a `float` or an `int`.
+- **An exception** doesn't end the agent: the model reads its type and its text, and can call the tool again.
+- **A tool can run twice** for the same call, if its agent is lost before the result is saved. So a tool has to give the same result again, and must not change anything that a second run would spoil.
+- **The agents move, are parked and continue after a loss** like all others. Only the conversation goes along, with the results of the tools. What a file keeps in variables of its own stays on the locality, so a tool must not rely on it.
+- **Other modules** can be next to a file, which imports them by their names (`import helper`; with importlib: `importlib.import_module(".helper", __package__)`). Each file gets those of its own directory, also if two files have modules with the same name.
+- **The files** have to be at the same path for all localities, and their Python runs inside AccretiX, with all of its rights: use only files that you trust.
 
 ### On Tensix cores
 

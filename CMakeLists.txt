@@ -121,6 +121,38 @@ if(ACCRETIX_WITH_MCP)
   endblock()
 endif()
 
+# Agents whose tools are written in Python, in files that are given at run time
+# (--python-tools). Needs Python 3.14.1 or newer, with its library for programs
+# that embed it: older ones can't be told where the stack of an HPX thread ends,
+# and a recursion without an end could crash the program. With a free-threaded
+# Python, several agents can run such tools at the same time. pybind11
+# (BSD-3-Clause) is downloaded.
+option(ACCRETIX_WITH_PYTHON "Offer agents with tools written in Python" OFF)
+
+if(ACCRETIX_WITH_PYTHON)
+  # Both kinds of Python will do. CMake looks for a free-threaded one only if it
+  # is asked to, which it understands since 3.30.
+  if(NOT DEFINED Python_FIND_ABI AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.30)
+    set(Python_FIND_ABI "ANY" "ANY" "ANY" "ANY")
+  endif()
+
+  # pybind11 takes the Python that is found here
+  find_package(
+    Python 3.14.1 REQUIRED COMPONENTS Interpreter Development.Module
+                                      Development.Embed
+  )
+
+  include(FetchContent)
+  # v3.1.0
+  fetchcontent_declare(
+    pybind11
+    GIT_REPOSITORY https://github.com/pybind/pybind11.git
+    GIT_TAG 97bf890db679505a14dfe547a5e77bb2bd05dc90
+    EXCLUDE_FROM_ALL SYSTEM
+  )
+  fetchcontent_makeavailable(pybind11)
+endif()
+
 # As HPX does: the program and the tests in bin, the libraries in lib, and the
 # plugin libraries with the kinds of agents in lib/hpx (see src/CMakeLists.txt).
 # The runtime looks for plugins in lib/hpx next to the directory of the

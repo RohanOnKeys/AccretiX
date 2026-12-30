@@ -1,0 +1,4 @@
+# question | right answer | accepted error
+How long does a copper rod of 1 m take until its middle has cooled down? | 2322.31 | 2
+When has a steel bar of 0.2 m cooled down in its middle? | 859.254 | 0.9
+How many seconds does an aluminum rod of 0.5 m need to cool down? | 664.372 | 0.7

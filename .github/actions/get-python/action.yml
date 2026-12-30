@@ -1,0 +1,26 @@
+# Copyright (c) 2026 TheHPXProject
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+# Puts a Python that programs can embed into the directory "python" of the
+# workspace, for ACCRETIX_WITH_PYTHON: the free-threaded one, so that several
+# agents can run their tools at the same time. It comes from
+# python-build-standalone, at a fixed version, checked against its SHA-256. The
+# images have an older Python, which stays the one that runs the tests' scripts.
+
+name: Get Python
+description: Get a free-threaded Python 3.14 with its library
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    run: |
+      python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+        https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-x86_64-unknown-linux-gnu-freethreaded-install_only_stripped.tar.gz \
+        python.tar.gz
+      echo "dc6ce5ec25e8932ed1949394e0267bf3803a2b8def373bfe35fc1cba3de16df3  python.tar.gz" | sha256sum -c
+      tar -xzf python.tar.gz
+      python/bin/python3.14t --version

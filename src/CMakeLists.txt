@@ -123,6 +123,32 @@ add_hpx_library(
   FOLDER "Plugins"
 )
 
+# The agents whose tools are written in Python (python/python_agents.cpp). The
+# source of the Python module that their files import becomes a part of the
+# library, as a string, so that no other file is needed at run time.
+if(ACCRETIX_WITH_PYTHON)
+  set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS python/accretix.py
+  )
+  file(READ python/accretix.py accretix_module)
+  configure_file(
+    python/accretix_module.hpp.in
+    "${CMAKE_CURRENT_BINARY_DIR}/python/accretix_module.hpp" @ONLY
+  )
+
+  add_hpx_library(
+    accretix_python PLUGIN NOEXPORT
+    SOURCES python/python_agents.cpp
+    DEPENDENCIES accretix_agents pybind11::embed
+    FOLDER "Plugins"
+  )
+  target_include_directories(
+    accretix_python PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+endif()
+
 # The program. It loads the kinds of agents at run time, so they are built with
 # it, without being linked.
 add_executable(accretix main.cpp)
@@ -130,6 +156,10 @@ add_executable(accretix main.cpp)
 target_link_libraries(accretix PRIVATE accretix_agents)
 
 add_dependencies(accretix accretix_heat)
+if(ACCRETIX_WITH_PYTHON)
+  add_dependencies(accretix accretix_python)
+  target_compile_definitions(accretix PRIVATE ACCRETIX_HAVE_PYTHON)
+endif()
 
 # The agents as tools over MCP: the endpoint in the program, and the MCP server,
 # which starts the program and has no part of HPX

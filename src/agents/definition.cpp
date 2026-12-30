@@ -94,26 +94,26 @@ namespace agents {
                 auto factory =
                     hpx::get_plugin_factory<agent_factory_base>(name);
 
-                // the program finds a kind's factory by the kind's name
-                definition const& d = factory->get_definition();
-                if (name.substr(prefix.size()) != d.name)
+                for (definition const* d : factory->get_definitions())
                 {
-                    throw std::runtime_error(hpx::util::format(
-                        "the plugin '{}' has the agent '{}', which needs the "
-                        "plugin name '{}{}'",
-                        name, d.name, agent_plugin_prefix, d.name));
+                    // The router's name is taken: the hub and the model would
+                    // take such an agent's conversation for the router's.
+                    if (std::string_view(d->name) == router_name)
+                    {
+                        throw std::runtime_error(hpx::util::format(
+                            "the plugin '{}' has the agent '{}', a name the "
+                            "routing has (router.hpp)",
+                            name, d->name));
+                    }
+                    if (!kinds.factories.emplace(d->name, factory).second)
+                    {
+                        throw std::runtime_error(hpx::util::format(
+                            "the plugin '{}' has the agent '{}', which another "
+                            "one has already",
+                            name, d->name));
+                    }
+                    kinds.definitions.push_back(d);
                 }
-                // The router's name is taken: the hub and the model would
-                // take such an agent's conversation for the router's.
-                if (std::string_view(d.name) == router_name)
-                {
-                    throw std::runtime_error(hpx::util::format(
-                        "the plugin '{}' has the agent '{}', a name the "
-                        "routing has (router.hpp)",
-                        name, d.name));
-                }
-                kinds.definitions.push_back(&d);
-                kinds.factories.emplace(d.name, std::move(factory));
             }
             return kinds;
         }

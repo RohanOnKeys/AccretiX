@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <hpx/modules/functional.hpp>
+
 #include "agents/conversation.hpp"
 #include "agents/export_definitions.hpp"
 #include "agents/services.hpp"
@@ -58,13 +60,14 @@ namespace agents {
         char const* result_name;
         int decimals;
 
-        // Runs the tool: sets the result or the error of the step, whose call
-        // has the right number of arguments, all of them finite, and of texts,
-        // none of them empty. The conversation has the steps before this one.
+        // Runs the tool, for a conversation, with its new step: sets the
+        // result or the error of the step, whose call has the right number of
+        // arguments, all of them finite, and of texts, none of them empty. The
+        // conversation has the steps before this one.
         //
         // A wrong call must not throw: the model sees the error, and can try
         // again. What a tool throws means that it has failed (see run_tool).
-        void (*run)(conversation const& c, step& s, services& available);
+        hpx::function<void(conversation const&, step&, services&)> run;
     };
 
     // A kind of agent

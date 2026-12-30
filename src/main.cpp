@@ -317,6 +317,12 @@ namespace {
 #else
             false;
 #endif
+        bool const python =
+#if defined(ACCRETIX_HAVE_PYTHON)
+            true;
+#else
+            false;
+#endif
         auto const on = [&](char const* name) { return vm[name].as<bool>(); };
         auto const count = [&](char const* name) {
             return vm[name].as<std::size_t>();
@@ -365,6 +371,17 @@ namespace {
                  "--model-threads, and HPX refuses more threads",
                 model_file && !model_on_hosts(vm),
                 model_threads(vm) <= hpx::threads::hardware_concurrency()},
+            need{"--python-tools needs a build with ACCRETIX_WITH_PYTHON",
+                !vm["python-tools"].as<std::string>().empty(), python},
+            // commas separate the full paths for the other localities as well
+            need{"--python-tools can't use files in a directory with a comma "
+                 "in its name",
+                true, std::ranges::none_of(
+                    split(vm["python-tools"].as<std::string>()),
+                    [](std::string const& file) {
+                        return std::filesystem::absolute(file).string().find(
+                                   ',') != std::string::npos;
+                    })},
             need{"--serve-mcp needs a build with ACCRETIX_WITH_MCP",
                 serve, mcp},
             need{"--serve-mcp doesn't support --hub-locality yet",
@@ -490,6 +507,18 @@ namespace {
         }
         lo.arguments.push_back(
             hpx::util::format("--detect-ms={}", lo.detect.count()));
+
+        // the started localities need the same kinds of agents, and have
+        // another working directory
+        std::string files;
+        for (std::string const& file :
+            split(vm["python-tools"].as<std::string>()))
+        {
+            files += files.empty() ? "--python-tools=" : ",";
+            files += std::filesystem::absolute(file).string();
+        }
+        if (!files.empty())
+            lo.arguments.push_back(std::move(files));
 
 #if defined(ACCRETIX_HAVE_TENSIX)
         // the started localities set up their pools of Tensix cores alike
@@ -898,11 +927,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // The kinds of agents are plugins (agents/agent_factory.hpp). Without
     // them, for instance in a copy of the program without lib/hpx, there is
     // nothing to ask.
-    if (agents::all_definitions().empty())
+    try
     {
-        return stop("no kinds of agents are loaded: their plugin libraries "
-                    "(libhpx_accretix_*.so) belong in ../lib/hpx, seen from "
-                    "the directory of the program");
+        if (agents::all_definitions().empty())
+        {
+            return stop("no kinds of agents are loaded: their plugin libraries "
+                        "(libhpx_accretix_*.so) belong in ../lib/hpx, seen "
+                        "from the directory of the program");
+        }
+    }
+    catch (std::exception const& e)
+    {
+        return stop(e.what());
     }
 
     // "auto" is no kind: the model decides for each question
@@ -1268,6 +1304,10 @@ namespace {
              "the kind of all agents (one of the loaded plugins, for "
              "instance rod, plate or coordinator), or auto: the model "
              "decides for each question")
+            ("python-tools", value<std::string>()->default_value(""),
+             "files with tools written in Python, separated by commas: each "
+             "is a kind of agent with the file's name. All localities read "
+             "them. Needs a build with ACCRETIX_WITH_PYTHON")
             ("agents", value<std::size_t>()->default_value(hub_defaults.agents),
              "number of agents that work at the same time")
             ("max-steps",
@@ -1488,6 +1528,23 @@ int main(int argc, char* argv[])
     params.cfg = {"hpx.agas.max_pending_refcnt_requests!=1",
         only_ends ? "hpx.expect_connecting_localities=0" :
                     "hpx.expect_connecting_localities=1"};
+
+    // The kinds of agents are found on every locality, also where hpx_main
+    // doesn't run, so the files with Python tools are in the configuration
+    constexpr std::string_view python_tools = "--python-tools";
+    for (int i = 1; i != argc; ++i)
+    {
+        std::string_view files = argv[i];
+        if (!files.starts_with(python_tools))
+            continue;
+        files.remove_prefix(python_tools.size());
+        if (files.starts_with('='))
+            files.remove_prefix(1);
+        else if (files.empty() && i + 1 != argc)
+            files = argv[i + 1];
+        params.cfg.push_back(
+            hpx::util::format("accretix.python_tools!={}", files));
+    }
 
     // Locality 0 shares the machine with those that it starts, for the model,
     // the stores and others, so by default it doesn't take all cores, as HPX
