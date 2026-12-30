@@ -450,7 +450,7 @@ A new model can go on with the weights and the queue of commands that a lost one
   | --- | --- |
   | loading the model, whose weights were still on the card | 24.9 s |
   | HPX waits for an answer of the lost locality; can go with [hpx#9148](https://github.com/TheHPXProject/hpx/pull/9148) (merged) | 5 s |
-  | waiting for writes of the lost model that may still be on their way; is to begin with the known end of the old process instead of after the start of the new one, and then overlaps with the wait above (next pull request) | 5 s |
+  | waiting for writes of the lost model that may still be on their way; is to begin with the known end of the old process instead of after the start of the new one, and then overlaps with the wait above ([AccretiX#89](https://github.com/TheHPXProject/AccretiX/pull/89), open) | 5 s |
   | from the loaded weights to the first request, probably filling the empty cache with zeros, which took 6.3 s in a test of the engine | about 6 s |
   | the rest: looking for the old process, starting the new one | about 2 s |
 
