@@ -7,8 +7,8 @@
 """Ends the MCP server over HTTP, or AccretiX, while a call is open or during
 the start, and checks that nothing hangs and nothing is left behind. Also
 checks the start with a port in use, with the URL file of an earlier run and
-with an AccretiX that fails, and that AccretiX doesn't hold the server's
-socket.
+with an AccretiX that fails, that AccretiX doesn't hold the server's sockets,
+and that the server starts an AccretiX again that has failed.
 
     mcp_http_end_test.py accretix_mcp [options]
 """
@@ -95,8 +95,9 @@ def terminate_twice_with_open_call(command, env):
 
 
 def kill_instance_with_open_call(command, env):
-    """The client gets an error, soon, and the server ends by itself."""
-    server, client = connect(command, env, SLOW)
+    """Without restarts, the client gets an error, soon, and the server ends
+    by itself."""
+    server, client = connect(command + ["--restarts=0"], env, SLOW)
     call = open_call(client)
     start_time = time.monotonic()
     for child in children_of(server.pid):
@@ -106,6 +107,62 @@ def kill_instance_with_open_call(command, env):
     code = server.wait(SOON)
     return (response is not None and response["result"].get("isError")
             and seconds < SOON and code > 0)
+
+
+def restart_with_open_call(command, env):
+    """The client keeps its session, and the next AccretiX answers the open
+    question. It holds no socket of the server, not even that of the client,
+    which was connected before it was started."""
+    server, client = connect(command, env, "--think-us=1000000")
+    call = open_call(client)
+    first, = children_of(server.pid)
+    os.kill(first, signal.SIGKILL)
+    response = call.result(3 * SOON)
+    second, = children_of(server.pid)
+    shared = sockets_of(server.pid) & sockets_of(second)
+    later = client.ask("ask_rod_agent", QUESTION, client.next_id())
+    server.send_signal(signal.SIGTERM)
+    return (second != first and not shared
+            and response is not None and not response["result"].get("isError")
+            and later is not None and not later["result"].get("isError")
+            and server.wait(SOON) == 0)
+
+
+def terminate_during_restart(command, env):
+    """The first SIGTERM still lets the open question end, which the next
+    AccretiX answers."""
+    server, client = connect(command, env, "--think-us=1000000")
+    call = open_call(client)
+    for child in children_of(server.pid):
+        os.kill(child, signal.SIGKILL)
+    server.send_signal(signal.SIGTERM)
+    response = call.result(3 * SOON)
+    return (response is not None and not response["result"].get("isError")
+            and server.wait(SOON) == 0)
+
+
+def terminate_twice_during_restart(command, env):
+    """The second SIGTERM ends all at once."""
+    server, client = connect(command, env, SLOW)
+    open_call(client)
+    for child in children_of(server.pid):
+        os.kill(child, signal.SIGKILL)
+    server.send_signal(signal.SIGTERM)
+    time.sleep(0.1)
+    server.send_signal(signal.SIGTERM)
+    server.wait(SOON)
+    return True    # its exit code depends on how far the restart was
+
+
+def sockets_of(pid):
+    """The sockets that a process holds."""
+    found = set()
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            found.add(os.readlink(f"/proc/{pid}/fd/{fd}"))
+        except OSError:
+            pass    # closed meanwhile
+    return {name for name in found if name.startswith("socket:")}
 
 
 def terminate_during_start(command, env):
@@ -193,7 +250,9 @@ def main():
     failed = 0
     for check in (terminate_with_open_call, interrupt_with_open_call,
                   terminate_twice_with_open_call,
-                  kill_instance_with_open_call, terminate_during_start,
+                  kill_instance_with_open_call, restart_with_open_call,
+                  terminate_during_restart, terminate_twice_during_restart,
+                  terminate_during_start,
                   port_in_use, earlier_url_file, socket_not_inherited,
                   fail_to_start):
         with tempfile.TemporaryDirectory() as directory:

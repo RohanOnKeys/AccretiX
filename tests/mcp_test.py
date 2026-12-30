@@ -17,7 +17,7 @@ are right, the server refuses what it should, and ends with 0. With
 --expect-tool, the server has to offer this tool, with TEXT in its description.
 With --expect-lost, agents have to be lost while they work. With --kill,
 AccretiX is killed after the answers: a call then has an error, and the server
-doesn't end with 0.
+doesn't end with 0 (it needs --restarts=0 for that).
 """
 
 import argparse
