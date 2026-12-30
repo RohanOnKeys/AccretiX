@@ -6,8 +6,13 @@
 
 """Multiplies numbers."""
 
+import importlib
+
 import helper
 from accretix import tool
+
+if importlib.import_module(".helper", __package__) is not helper:
+    raise ImportError("importlib has found another helper")
 
 
 @tool

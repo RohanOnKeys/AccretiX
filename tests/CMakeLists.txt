@@ -471,6 +471,16 @@ if(ACCRETIX_WITH_PYTHON)
   add_refused_test(
     python_tools --python-tools=missing.py "the tools in missing.py can't be"
   )
+  # the full path has a comma, which separates files
+  set(comma_directory "${CMAKE_CURRENT_BINARY_DIR}/with,comma")
+  file(MAKE_DIRECTORY "${comma_directory}")
+  add_refused_test(
+    python_tools_comma --python-tools=missing.py "a directory with a comma"
+  )
+  set_tests_properties(
+    demo.refused.python_tools_comma PROPERTIES WORKING_DIRECTORY
+                                               "${comma_directory}"
+  )
 else()
   add_refused_test(
     python_tools --python-tools=missing.py "needs a build with .*PYTHON"

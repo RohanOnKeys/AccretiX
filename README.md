@@ -359,7 +359,7 @@ def cooling_time(length: float, material: str) -> float:
 - **An exception** doesn't end the agent: the model reads its type and its text, and can call the tool again.
 - **A tool can run twice** for the same call, if its agent is lost before the result is saved. So a tool has to give the same result again, and must not change anything that a second run would spoil.
 - **The agents move, are parked and continue after a loss** like all others. Only the conversation goes along, with the results of the tools. What a file keeps in variables of its own stays on the locality, so a tool must not rely on it.
-- **Other modules** can be next to a file, which imports them by their names. Each file gets those of its own directory, also if two files have modules with the same name.
+- **Other modules** can be next to a file, which imports them by their names (`import helper`; with importlib: `importlib.import_module(".helper", __package__)`). Each file gets those of its own directory, also if two files have modules with the same name.
 - **The files** have to be at the same path for all localities, and their Python runs inside AccretiX, with all of its rights: use only files that you trust.
 
 ### On Tensix cores

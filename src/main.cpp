@@ -372,6 +372,15 @@ namespace {
                 model_threads(vm) <= hpx::threads::hardware_concurrency()},
             need{"--python-tools needs a build with ACCRETIX_WITH_PYTHON",
                 !vm["python-tools"].as<std::string>().empty(), python},
+            // commas separate the full paths for the other localities as well
+            need{"--python-tools can't use files in a directory with a comma "
+                 "in its name",
+                true, std::ranges::none_of(
+                    split(vm["python-tools"].as<std::string>()),
+                    [](std::string const& file) {
+                        return std::filesystem::absolute(file).string().find(
+                                   ',') != std::string::npos;
+                    })},
             need{"--serve-mcp needs a build with ACCRETIX_WITH_MCP",
                 serve, mcp},
             need{"--serve-mcp doesn't support --hub-locality yet",
