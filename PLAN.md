@@ -496,7 +496,7 @@ What has to follow, with the most that each step can gain:
 | 1 | zones inside a single write, to see what takes its 11 to 24 µs | helps every replay |
 | 2 | the KV cache written in blocks instead of single rows: built and tested in the simulator ([llama.cpp#44](https://github.com/TheHPXProject/llama.cpp/pull/44)), its gain on the card isn't measured yet. TT-NN's `fill_cache` writes 32 cells at once, from a multiple of 32 on. Later prompts start anywhere: the engine cuts them so that only the rows before the first and after the last full block are written one by one. AccretiX switches this on with `ubatch_aligned` ([AccretiX#101](https://github.com/TheHPXProject/AccretiX/pull/101)) | 1.8 s of a first prompt |
 | 3 | one attention for all tokens of a pass (P2 below): built and tested in the simulator ([llama.cpp#47](https://github.com/TheHPXProject/llama.cpp/pull/47)) for blocks of 32 tokens, its gain on the card is not measured yet. The results are no longer the same bits as token by token; the whole Qwen3-4B gave the same tokens as the CPU in the simulator | 0.8 s of a first prompt |
-| 4 | fewer new arguments and fewer replays for a token (P1 below) | 23 of the 42 ms of a token |
+| 4 | fewer new arguments and fewer replays for a token (P1 below): built and tested in the simulator ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open; it needs a change in the tt-metal fork first). The operations of a layer are one command list, so a token of Qwen3-4B needs 62 replays instead of 832, with the same bits. Its gain on the card is not measured yet | 23 of the 42 ms of a token |
 | 5 | record again after each step | |
 
 **Planned: faster tokens and prompts** (2026-12-28, [AccretiX#65](https://github.com/TheHPXProject/AccretiX/issues/65))
@@ -505,7 +505,7 @@ Tenstorrent [publishes](https://github.com/tenstorrent/tt-metal/blob/main/models
 
 | | what | first, or where it stands |
 | --- | --- | --- |
-| P1 | one command list for a whole step, instead of one for each operation: about 30 of the 49 ms are writing commands or waiting for space in the queue | measured: about 23 ms are writing, 7 ms waiting ([AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96)), so this stays before P4 |
+| P1 | one command list for each layer, instead of one for each operation ([llama.cpp#49](https://github.com/TheHPXProject/llama.cpp/pull/49), open, tested in the simulator only): about 30 of the 49 ms are writing commands or waiting for space in the queue | measured: about 23 ms are writing, 7 ms waiting ([AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96)), so this stays before P4 |
 | P2 | prompts in blocks of more than 32 tokens, with one attention for the whole block instead of one for each token (70 of the 115 ms in the graphs of a step of 32) | TT-NN's `sdpa` as a program that can be recorded |
 | P3 | guessing tokens by looking them up in the prompt, several checked in one step: agents repeat names of tools, JSON and numbers | in the engine ([llama.cpp#23](https://github.com/TheHPXProject/llama.cpp/pull/23), merged): a third of the steps, all 66 answers right (5.5). [llama.cpp#25](https://github.com/TheHPXProject/llama.cpp/pull/25), which it needs on the card, is merged. Left: an option in AccretiX, and a run on the card |
 | P4 | the weights sharded by DRAM bank, with two readers per bank ([28% for Tenstorrent](https://github.com/tenstorrent/tt-metal/pull/55080)) | the bandwidth of a layer's products on the card |
