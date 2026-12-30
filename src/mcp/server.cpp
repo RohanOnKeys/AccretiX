@@ -53,6 +53,9 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 namespace {
 
     namespace asio = boost::asio;
@@ -207,6 +210,7 @@ namespace {
             std::optional<http_options> http)
           : http_(std::move(http))
           , signals_(context_, SIGINT, SIGTERM, SIGCHLD)
+          , endpoint_(take_port())
           // over HTTP, Ctrl-C in a terminal reaches only this program,
           // which then lets the open calls end
           , instance_(command(options), "ACCRETIX_MCP_TOKEN=" + token_,
@@ -229,6 +233,10 @@ namespace {
                 served_ = true;
                 signals_.cancel();
                 close_instance();
+                // over HTTP, also if AccretiX hasn't become ready: clients
+                // that wait are refused now, not once AccretiX has ended
+                if (endpoint_)
+                    endpoint_->close();
             });
             context_.run();
 
@@ -311,7 +319,7 @@ namespace {
                         stop_listening();
                     }
                 }
-                else if (endpoint_ != nullptr && !stopping_)
+                else if (listening_ && !stopping_)
                 {
                     // Over HTTP, the first signal lets the open calls end
                     stop_listening();
@@ -337,17 +345,16 @@ namespace {
         {
             if (to_client_)
                 to_client_->close();
-            if (endpoint_ != nullptr)
+            if (endpoint_)
                 endpoint_->close();
         }
 
         // Over HTTP: takes no more calls from now on, and closes the endpoint
-        // once the open ones are answered. The wait holds on to what it needs
-        // of the endpoint, also if the endpoint is closed and gone before. It
-        // looks at server_ as well, which is why that lives as long as this.
+        // once the open ones are answered. The wait looks at the endpoint and
+        // at server_, which both live as long as this.
         void stop_listening()
         {
-            if (endpoint_ == nullptr || stopping_)
+            if (!listening_ || stopping_)
                 return;
             stopping_ = true;
             // as long as a call may take, see client_options
@@ -377,43 +384,68 @@ namespace {
                 co_await server_.run(to_client_, context_.get_executor());
         }
 
-        // Listens on this machine until the endpoint is closed. The clients
-        // share the connection to AccretiX; those of protocol 2025-11-25 get
-        // a session each.
-        mcp::Task<void> serve_http()
+        // Over HTTP: removes the URL file of an earlier run, and takes the
+        // port on this machine before AccretiX starts, so that a port in use
+        // is noticed at once, and not after a model has been loaded. Clients
+        // that connect before AccretiX is ready wait.
+        std::unique_ptr<mcp::StreamableHttpSessionManager> take_port()
         {
-            mcp::StreamableHttpSessionManager endpoint(
+            if (!http_)
+                return nullptr;
+            // whoever waits for the file mustn't read the URL of an earlier run
+            if (!http_->url_file.empty())
+                fs::remove(http_->url_file);
+
+            auto endpoint = std::make_unique<mcp::StreamableHttpSessionManager>(
                 context_.get_executor(), "127.0.0.1", http_->port, server_);
-            endpoint.set_bearer_token_validator(
+            endpoint->set_bearer_token_validator(
                 [&token = http_->token](std::string_view given) {
                     return given.size() == token.size() &&
                         CRYPTO_memcmp(
                             given.data(), token.data(), token.size()) == 0;
                 });
 
+            // AccretiX, and what it starts, mustn't inherit the socket: the
+            // port would stay in use after this program has ended, and
+            // connects would still succeed with nobody to accept them. The
+            // library doesn't give out the socket, so all files are marked;
+            // nothing that this program starts needs one of them.
+            int const files =
+                static_cast<int>((std::min) (::sysconf(_SC_OPEN_MAX), 65536L));
+            for (int fd = 3; fd < files; ++fd)
+                ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+            return endpoint;
+        }
+
+        // Takes calls until the endpoint is closed. The clients share the
+        // connection to AccretiX; those of protocol 2025-11-25 get a session
+        // each.
+        mcp::Task<void> serve_http()
+        {
             // AccretiX may have ended while its tools were listed, and
             // nothing would notice it then
             if (!instance_.is_running())
                 throw std::runtime_error("AccretiX ended before it was ready");
 
             std::string const url =
-                "http://127.0.0.1:" + std::to_string(endpoint.port()) + "/mcp";
+                "http://127.0.0.1:" + std::to_string(endpoint_->port()) +
+                "/mcp";
             if (!http_->url_file.empty())
                 write_file(http_->url_file, url);
             std::fprintf(
                 stderr, "accretix_mcp: listening on %s\n", url.c_str());
 
-            endpoint_ = &endpoint;
+            listening_ = true;
             std::exception_ptr error;
             try
             {
-                co_await endpoint.listen();
+                co_await endpoint_->listen();
             }
             catch (...)
             {
                 error = std::current_exception();
             }
-            endpoint_ = nullptr;
+            listening_ = false;
             if (error)
                 std::rethrow_exception(error);
         }
@@ -461,14 +493,15 @@ namespace {
         asio::io_context context_{1};
         // before AccretiX starts, to notice its end in any case
         asio::signal_set signals_;
+        std::optional<mcp::Client> to_instance_;
+        // Passes the calls on to to_instance_. Over HTTP, the endpoint serves
+        // it, and the wait for the open calls looks at it.
+        mcp::Server server_{"accretix", "1.0.0"};
+        // over HTTP, with the port taken before AccretiX starts
+        std::unique_ptr<mcp::StreamableHttpSessionManager> const endpoint_;
         accretix::child_process instance_;
         std::shared_ptr<mcp::ITransport> const to_client_;
-        std::optional<mcp::Client> to_instance_;
-        // Passes the calls on to to_instance_. Over HTTP, the wait for the
-        // open calls still looks at it after the endpoint is closed.
-        mcp::Server server_{"accretix", "1.0.0"};
-        // while it listens over HTTP
-        mcp::StreamableHttpSessionManager* endpoint_ = nullptr;
+        bool listening_ = false;    // over HTTP, while it takes calls
         bool stopping_ = false;
         bool served_ = false;
     };

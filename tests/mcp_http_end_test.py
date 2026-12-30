@@ -5,7 +5,10 @@
 #  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 """Ends the MCP server over HTTP, or AccretiX, while a call is open or during
-the start, and checks that nothing hangs and nothing is left behind.
+the start, and checks that nothing hangs and nothing is left behind. Also
+checks the start with a port in use, with the URL file of an earlier run and
+with an AccretiX that fails, and that AccretiX doesn't hold the server's
+socket.
 
     mcp_http_end_test.py accretix_mcp [options]
 """
@@ -14,6 +17,8 @@ import concurrent.futures
 import os
 import secrets
 import signal
+import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -114,11 +119,83 @@ def terminate_during_start(command, env):
         return server.wait(SOON) > 0
 
 
+def port_in_use(command, env):
+    """A port in use ends the server at once, before AccretiX starts."""
+    with socket.socket() as taken, tempfile.TemporaryDirectory() as directory:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        server = launch(command, os.path.join(directory, "url"),
+                        secrets.token_hex(32), taken.getsockname()[1],
+                        env=env, stderr=subprocess.PIPE)
+        started = False
+        end = time.monotonic() + SOON
+        while server.poll() is None and time.monotonic() < end:
+            started = started or bool(children_of(server.pid))
+            time.sleep(0.001)
+        _, errors = server.communicate(timeout=SOON)
+        return (server.returncode > 0 and not started
+                and b"Address already in use" in errors)
+
+
+def earlier_url_file(command, env):
+    """The URL file of an earlier run is removed at the start, so whoever
+    waits for the file gets the URL of this one."""
+    earlier = "http://127.0.0.1:1/mcp"
+    with tempfile.TemporaryDirectory() as directory:
+        url_file = os.path.join(directory, "url")
+        with open(url_file, "w", encoding="ascii") as f:
+            f.write(earlier + "\n")
+        token = secrets.token_hex(32)
+        server = launch(command, url_file, token, env=env)
+        # AccretiX starts after the file is removed
+        while not children_of(server.pid) or not os.path.exists(url_file):
+            if server.poll() is not None:
+                return False
+            time.sleep(0.001)
+        with open(url_file, encoding="ascii") as f:
+            url = f.read().strip()
+        right = url != earlier and Client(url, token).initialize()
+        server.send_signal(signal.SIGTERM)
+        return right and server.wait(SOON) == 0
+
+
+def socket_not_inherited(command, env):
+    """AccretiX doesn't hold the socket that the server listens on, which
+    would keep the port in use after the server has ended."""
+    server, client = connect(command, env, "--think-us=1000000")
+    port = int(client.url.split(":")[-1].split("/")[0])
+    with open("/proc/net/tcp", encoding="ascii") as f:
+        listening = {f"socket:[{row[9]}]" for row in map(str.split, f)
+                     if row[1].endswith(f":{port:04X}") and row[3] == "0A"}
+    held = set()
+    for child in children_of(server.pid):
+        try:
+            for fd in os.listdir(f"/proc/{child}/fd"):
+                held.add(os.readlink(f"/proc/{child}/fd/{fd}"))
+        except OSError:
+            pass
+    server.send_signal(signal.SIGTERM)
+    return (server.wait(SOON) == 0 and bool(listening)
+            and not listening & held)
+
+
+def fail_to_start(command, env):
+    """If AccretiX fails to start, the server ends with an error, and writes
+    no URL."""
+    with tempfile.TemporaryDirectory() as directory:
+        url_file = os.path.join(directory, "url")
+        server = launch(command + ["--hub-locality"], url_file,
+                        secrets.token_hex(32), env=env)
+        return server.wait(SOON) > 0 and not os.path.exists(url_file)
+
+
 def main():
     failed = 0
     for check in (terminate_with_open_call, interrupt_with_open_call,
                   terminate_twice_with_open_call,
-                  kill_instance_with_open_call, terminate_during_start):
+                  kill_instance_with_open_call, terminate_during_start,
+                  port_in_use, earlier_url_file, socket_not_inherited,
+                  fail_to_start):
         with tempfile.TemporaryDirectory() as directory:
             start_time = time.monotonic()
             try:

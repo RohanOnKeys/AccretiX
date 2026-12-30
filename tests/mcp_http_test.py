@@ -119,10 +119,11 @@ class Client:
             "name": tool, "arguments": {"question": question}}, request_id)
 
 
-def launch(command, url_file, token, **options):
-    """Starts the server on a port that the system chooses, with the token
-    for its clients if there is one."""
-    command = (command[:1] + ["--http=0", "--http-url-file=" + url_file] +
+def launch(command, url_file, token, port=0, **options):
+    """Starts the server on the port, 0 for one that the system chooses, with
+    the token for its clients if there is one."""
+    command = (command[:1] +
+               [f"--http={port}", "--http-url-file=" + url_file] +
                command[1:])
     environment = {k: v for k, v in options.pop("env", os.environ).items()
                    if k != VARIABLE}
