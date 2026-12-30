@@ -4,27 +4,35 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The agent for questions that need several others. It divides the question,
-// asks an agent of the right kind for each part, and makes one answer of
-// theirs.
-
+#include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/runtime_components.hpp>
 
-#include "agents/definition.hpp"
-#include "agents/heat_agents.hpp"
+#include "agents/coordinator.hpp"
+
+#include "agents/agent.hpp"
+#include "agents/conversation.hpp"
 #include "agents/hub.hpp"
 #include "agents/services.hpp"
 
+#include <cstdint>
+#include <deque>
+#include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace agents {
 
     namespace {
 
-        // Asks an agent of another kind, given by the function that returns
-        // its definition
-        template <definition const& (*Other)()>
-        void ask(conversation const&, step& s, services& available)
+        // Asks an agent of another kind
+        void ask(agent_kind const& kind, step& s, services& available)
         {
             if (!available.ask)
             {
@@ -36,14 +44,13 @@ namespace agents {
             std::optional<double> answer;
             try
             {
-                answer = available.ask(s.call.texts[0], Other().kind()).get();
+                answer = available.ask(s.call.texts[0], kind).get();
             }
             catch (hpx::exception const& e)
             {
                 // The hub refuses the question if it has no agents of the
-                // other kind, which is a plugin and may be disabled. That is
-                // the model's to know. Any other error is a failure, after
-                // which the hub does this step again.
+                // other kind. That is the model's to know. Any other error is
+                // a failure, after which the hub does this step again.
                 if (!is_refused_question(e))
                     throw;
                 s.error = hpx::get_error_what(e);
@@ -54,48 +61,97 @@ namespace agents {
             else
                 s.error = "the agent has found no answer to this question";
         }
+
+        // Goes on with a hash (FNV-1a). Not std::hash: the versions made of it
+        // are saved, and compared between localities on different processors.
+        std::uint32_t add_to_hash(
+            std::uint32_t hash, std::string_view const text)
+        {
+            for (char const c : text)
+                hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+            return hash;
+        }
+
+        struct coordinator_factory : agent_factory_base
+        {
+            explicit coordinator_factory(
+                std::vector<definition const*> const& kinds)
+            {
+                d_.name = "coordinator";
+                d_.description =
+                    "Answers questions that need several of the other agents, "
+                    "for instance how much warmer, longer or later one thing "
+                    "is than another of a different kind. Not for questions "
+                    "that one of the other agents can answer alone.";
+                d_.instructions =
+                    "You answer a question with the help of other agents. Use "
+                    "one tool at a time. Split the question into parts, and "
+                    "ask the right agent for each part, one after the other. "
+                    "Each agent sees only the question that you give it: "
+                    "describe the thing it is about completely, with all its "
+                    "numbers, then ask for one value. Then call answer. Never "
+                    "guess.";
+                d_.coordinates = true;
+
+                // A conversation only goes on with the same agents to ask, in
+                // the same versions
+                std::uint32_t version = 2166136261u;
+                for (definition const* const other : kinds)
+                {
+                    if (other->coordinates)
+                        continue;
+                    d_.tools.push_back(ask_tool(*other));
+                    version = add_to_hash(version,
+                        hpx::util::format(
+                            "{} {}\n", other->name, other->version));
+                }
+                d_.tools.push_back(answer_tool());
+                d_.version = version != 0 ? version : 1;    // 0 isn't one
+            }
+
+            std::vector<definition const*> get_definitions() const override
+            {
+                return {&d_};
+            }
+
+            hpx::future<hpx::id_type> create(
+                hpx::named_target_distribution_policy const& where,
+                conversation c, hpx::id_type const& model,
+                hpx::id_type const& hub) const override
+            {
+                return hpx::new_<server::agent>(
+                    where, std::move(c), model, hub);
+            }
+
+        private:
+            tool ask_tool(definition const& other)
+            {
+                std::string const& name = texts_.emplace_back(
+                    hpx::util::format("ask_{}_agent", other.name));
+                std::string const& description =
+                    texts_.emplace_back(hpx::util::format(
+                        "Asks this agent one question, and returns its answer, "
+                        "a number. {}",
+                        other.description));
+                char const* const question = other.question != nullptr ?
+                    other.question :
+                    "a complete question, with everything that the agent has "
+                    "to know";
+
+                return {name.c_str(), description.c_str(),
+                    {{"question", "string", question}}, "answer", 2,
+                    [kind = other.kind()](conversation const&, step& s,
+                        services& available) { ask(kind, s, available); }};
+            }
+
+            std::deque<std::string> texts_;    // the definition points to them
+            definition d_ = {};
+        };
     }    // namespace
 
-    definition const& coordinator_definition()
+    std::shared_ptr<agent_factory_base> make_coordinator(
+        std::vector<definition const*> const& kinds)
     {
-        static definition const coordinator = {
-            .name = "coordinator",
-            .version = 1,
-            .description =
-                "Answers questions that are about two things at once: one "
-                "long and thin, such as a rod, and one flat and square, such "
-                "as a plate. For instance how much warmer a point of the one "
-                "is than a point of the other. Not for questions about only "
-                "one of them.",
-            .instructions =
-                "You answer a question about a rod and a plate with the help "
-                "of two agents. Use one tool at a time. First ask the one, "
-                "then the other. Each agent sees only the question that you "
-                "give it: describe the rod or the plate completely, with all "
-                "its numbers, then ask for one temperature, or for the step "
-                "at which a point reaches a temperature. Then call answer. "
-                "Never guess.",
-            .tools = {{"ask_rod_agent",
-                          "Asks the agent for the rod one question. Returns "
-                          "its answer, a number.",
-                          {{"question", "string",
-                              "a complete question: the temperatures of the "
-                              "left end, the right end and the rest at the "
-                              "start, the point, and the step or the "
-                              "temperature"}},
-                          "answer", 2, &ask<&rod_definition>},
-                {"ask_plate_agent",
-                    "Asks the agent for the plate one question. Returns its "
-                    "answer, a number.",
-                    {{"question", "string",
-                        "a complete question: the number of points, the "
-                        "temperatures of the upper, lower, left and right "
-                        "edge and the rest at the start, the row and the "
-                        "column, and the step or the temperature"}},
-                    "answer", 2, &ask<&plate_definition>},
-                answer_tool()},
-            .coordinates = true,
-        };
-        return coordinator;
+        return std::make_shared<coordinator_factory>(kinds);
     }
 }    // namespace agents

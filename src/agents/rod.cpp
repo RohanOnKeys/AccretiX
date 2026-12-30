@@ -105,6 +105,10 @@ namespace agents {
                         temperature_parameter},
                     "step", -1, &find_step},
                 answer_tool()},
+            .question =
+                "a complete question: the temperatures of the left end, the "
+                "right end and the rest at the start, the point, and the step "
+                "or the temperature",
         };
         return rod;
     }

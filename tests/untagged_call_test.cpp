@@ -12,6 +12,7 @@
 
 #include <hpx/modules/testing.hpp>
 
+#include "agents/coordinator.hpp"
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
 #include "model/reply_parsing.hpp"
@@ -186,7 +187,9 @@ namespace {
     {
         // form 2 of two tools, and form 3 where the agent's results have the
         // tool's name: the coordinator's agents answer with {"answer": ...}
-        agents::definition const& c = agents::coordinator_definition();
+        auto const coordinator = agents::make_coordinator(
+            {&agents::plate_definition(), &agents::rod_definition()});
+        agents::definition const& c = *coordinator->get_definitions().front();
         test_none(c, R"({"question": "What is the temperature of point 3?"})");
         test_none(c, R"({"answer": 12.5})");
         test_call(c, R"({"value": 12.5})", "answer", R"({"value":12.5})");

@@ -52,9 +52,10 @@ namespace {
         }
     }
 
-    // The kinds of the plugin library accretix_heat are all found, in the
-    // order of their plugin names, each with its factory. Without this, the
-    // tests that go through all_definitions() would pass with no kinds at all.
+    // The kinds of the plugin library accretix_heat are all found, in the order
+    // of their plugin names, each with its factory, and the coordinator comes
+    // first. Without this, the tests that go through all_definitions() would
+    // pass with no kinds at all.
     void test_plugins()
     {
         auto const& all = agents::all_definitions();
@@ -66,13 +67,20 @@ namespace {
 
         // the definitions the plugins give are those of the library itself,
         // which this test links
-        for (agents::definition const* d : {&agents::coordinator_definition(),
-                 &agents::plate_definition(), &agents::rod_definition()})
+        for (agents::definition const* d :
+            {&agents::plate_definition(), &agents::rod_definition()})
         {
             HPX_TEST(agents::find_definition(d->name) == d);
             HPX_TEST(agents::get_agent_factory(d->kind()).get_definitions() ==
                 std::vector<agents::definition const*>{d});
         }
+
+        // the coordinator isn't a plugin, but has a factory as well
+        agents::definition const* const c =
+            agents::find_definition("coordinator");
+        HPX_TEST(c != nullptr &&
+            agents::get_agent_factory(c->kind()).get_definitions() ==
+                std::vector<agents::definition const*>{c});
 
         // the router has a definition, but no agents are created for it
         HPX_TEST_THROW(

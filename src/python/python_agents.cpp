@@ -177,6 +177,9 @@ namespace agents {
                 "fails, read its error and call it again with other "
                 "arguments. When you have the result, call answer.";
 
+            // the arguments that its tools take, for a coordinator
+            std::string question = "a complete question, with all values that "
+                                   "it needs:";
             for (auto const& [tool_name, text, parameters, function] : tools)
             {
                 tool& made = agent.d.tools.emplace_back();
@@ -186,6 +189,7 @@ namespace agents {
                 {
                     made.parameters.push_back(
                         {keep(parameter), keep(type), keep(meaning)});
+                    question += hpx::util::format(" {};", meaning);
                 }
                 made.result_name = "result";
                 made.decimals = -1;
@@ -201,6 +205,8 @@ namespace agents {
                 };
             }
             agent.d.tools.push_back(answer_tool());
+            question.back() = '.';
+            agent.d.question = keep(question);
             return agent;
         }
 

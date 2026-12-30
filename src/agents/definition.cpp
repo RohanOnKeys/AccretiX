@@ -12,6 +12,7 @@
 #include <hpx/modules/synchronization.hpp>
 
 #include "agents/agent_factory.hpp"
+#include "agents/coordinator.hpp"
 #include "agents/definition.hpp"
 #include "agents/router.hpp"
 
@@ -115,6 +116,24 @@ namespace agents {
                     kinds.definitions.push_back(d);
                 }
             }
+
+            // The coordinator can ask all others, so it is made last. With only
+            // one kind there is nothing to split.
+            if (kinds.definitions.size() < 2)
+                return kinds;
+            auto coordinator = make_coordinator(kinds.definitions);
+            definition const* const d = coordinator->get_definitions().front();
+            if (kinds.factories.contains(d->name))
+            {
+                throw std::runtime_error(hpx::util::format(
+                    "a plugin has the agent '{}', the name of AccretiX's own "
+                    "agent that asks the others",
+                    d->name));
+            }
+            kinds.factories.emplace(d->name, std::move(coordinator));
+
+            // first, before those that it asks
+            kinds.definitions.insert(kinds.definitions.begin(), d);
             return kinds;
         }
 

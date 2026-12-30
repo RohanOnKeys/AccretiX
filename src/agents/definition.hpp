@@ -98,6 +98,11 @@ namespace agents {
         // time: it would take the places of the agents it waits for.
         bool coordinates = false;
 
+        // What a question for such an agent has to say, for the model of an
+        // agent that asks it (see coordinator.hpp): it sees nothing else.
+        // nullptr: nothing in particular.
+        char const* question = nullptr;
+
         // The name and the version, for the conversations of new agents
         agent_kind kind() const
         {
