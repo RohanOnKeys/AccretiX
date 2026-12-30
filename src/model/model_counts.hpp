@@ -17,6 +17,9 @@ namespace agents {
     // aggregate, so that HPX can serialize it without further code.
     struct model_counts
     {
+        // grows with each change of the other numbers: the later one of two
+        // answers of a model has the larger one
+        std::int64_t revision = 0;
         std::int64_t requests = 0;            // answered
         std::int64_t active = 0;              // the engine has them now
         std::int64_t prompt_tokens = 0;       // computed, not from a cache

@@ -36,6 +36,7 @@ namespace agents {
         model_counts add(
             model_counts a, model_counts const& b, std::int64_t const sign = 1)
         {
+            a.revision += sign * b.revision;
             a.requests += sign * b.requests;
             a.active += sign * b.active;
             a.prompt_tokens += sign * b.prompt_tokens;
@@ -84,8 +85,7 @@ namespace agents {
                 // An answer can be overtaken by a later one, or by the next
                 // model
                 if (answered && generation == generation_ &&
-                    counts.step_us >= last_.step_us &&
-                    counts.requests >= last_.requests)
+                    counts.revision >= last_.revision)
                 {
                     last_ = counts;
                 }
@@ -163,7 +163,7 @@ namespace agents {
 
                 // somebody else has reset the counter in between
                 if (now < from->time ||
-                    now_counts.step_us < from->counts.step_us)
+                    now_counts.revision < from->counts.revision)
                     return value(
                         change{.counts = {.active = now_counts.active}});
 

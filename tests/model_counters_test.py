@@ -61,15 +61,17 @@ def main():
     # The lines have the times in ms with one digit, the counters are in ns.
     # An average can be off by the rounding of one line.
     rounding = 0.1e6
+    # A reply without an end has as many tokens as the program allows, 256
+    ends = sum(request[3] < 256 for request in requests)
     check("requests/completed", n)
     check("requests/active", 0)
-    check("tokens/generated", tokens)
+    # The last step can end after the last answer, and is missing then. It has
+    # a token only for a reply without an end.
+    check("tokens/generated", tokens, n - ends)
     check("time/waiting", waited / n * 1e6, rounding)
     check("time/prompt", prompt / n * 1e6, rounding)
     check("time/first-token", (waited + prompt) / n * 1e6, 2 * rounding)
-    # The first token isn't in this time, the step for the end of a reply is. A
-    # reply without one has as many tokens as the program allows, 256.
-    ends = sum(request[3] < 256 for request in requests)
+    # The first token isn't in this time, the step for the end of a reply is
     check("time/next-token", reply / (tokens - n + ends) * 1e6, rounding)
 
     # Later requests of a conversation find most of their prompt in the cache
@@ -77,7 +79,8 @@ def main():
         failed.append("tokens/prompt")
     if not 0 < values["time/prompt-steps"] < values["time/steps"]:
         failed.append("time/steps")
-    if not 0 < values["tokens/rate"] <= tokens / (values["time/steps"] / 1e9):
+    # a whole number: 0 if the program was slow to start
+    if not 0 <= values["tokens/rate"] <= tokens / (values["time/steps"] / 1e9):
         failed.append("tokens/rate")
     if failed:
         sys.exit(f"FAILED: {', '.join(failed)}")
