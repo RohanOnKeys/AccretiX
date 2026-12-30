@@ -11,6 +11,7 @@
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -59,8 +60,10 @@ namespace agents {
 
         // Asks the model for the next call of a tool. A reply that isn't a
         // call gives a call without a name, which run_tool reports as an
-        // error.
-        tool_call next_call(conversation const& c);
+        // error. The agent has asked at the time `asked`, which may have been
+        // before there was a place for it (option --model-times).
+        tool_call next_call(
+            conversation const& c, std::chrono::steady_clock::time_point asked);
 
         // The conversation has its outcome: the engine frees its cache, the
         // model drops the texts of its replies, and the KV store forgets it

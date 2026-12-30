@@ -51,11 +51,11 @@ namespace agents {
         // the most tokens of one reply: enough for one call of a tool
         constexpr std::int32_t max_reply_tokens = 256;
 
-        // The engine's clock, in microseconds
-        std::int64_t engine_time()
+        // On the engine's clock, in microseconds
+        std::int64_t engine_time(std::chrono::steady_clock::time_point const t)
         {
             return std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now().time_since_epoch())
+                t.time_since_epoch())
                 .count();
         }
 
@@ -64,6 +64,12 @@ namespace agents {
         void print_times(conversation const& c, std::size_t const prompt_size,
             std::int64_t const asked, request_result const& r)
         {
+            // the engine's times are negative for what didn't happen
+            if (r.t_admitted_us < 0 || r.t_complete_us < 0)
+                return;
+            std::int64_t const first_token = r.t_first_publish_us < 0 ?
+                r.t_complete_us :    // the reply is empty
+                r.t_first_publish_us;
             auto const ms = [](std::int64_t const from, std::int64_t const to) {
                 return static_cast<double>(to - from) / 1000;
             };
@@ -72,9 +78,8 @@ namespace agents {
                         "%.1f ms\n",
                 static_cast<unsigned long long>(c.number), c.steps.size(),
                 ms(asked, r.t_admitted_us), prompt_size,
-                ms(r.t_admitted_us, r.t_first_publish_us),
-                r.generated_tokens.size(),
-                ms(r.t_first_publish_us, r.t_complete_us));
+                ms(r.t_admitted_us, first_token), r.generated_tokens.size(),
+                ms(first_token, r.t_complete_us));
             std::fflush(stdout);
         }
 
@@ -251,7 +256,8 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(conversation const& c)
+    tool_call language_model::next_call(conversation const& c,
+        std::chrono::steady_clock::time_point const asked)
     {
         impl& m = *impl_;
         llama_vocab const* const vocab = m.llama.vocab();
@@ -288,13 +294,12 @@ namespace agents {
         // the engine only tells the time of the first token of a stream
         request.want_stream = m.times;
         std::size_t const prompt_size = request.prompt_tokens.size();
-        std::int64_t const asked = engine_time();
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
         request_result const result = m.submit(std::move(request)).get();
         if (m.times)
-            print_times(c, prompt_size, asked, result);
+            print_times(c, prompt_size, engine_time(asked), result);
         if (m.prefix)
             m.prefix->record(key, c.steps.size(), prompt, result);
 
