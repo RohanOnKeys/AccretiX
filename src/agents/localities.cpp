@@ -378,6 +378,10 @@ namespace agents {
             hpx::mutex end_mtx;
             std::optional<detail::process_end> process_state;
 
+            // When it was known to have ended, which is later than its end.
+            // Guarded by end_mtx.
+            std::chrono::steady_clock::time_point ended_at;
+
             // Whether supervision suspects the locality: it has missed
             // heartbeats, and is about to be taken for lost
             // (event::losing_locality). It may still recover. Guarded by
@@ -553,19 +557,23 @@ namespace agents {
             void set_ended()
             {
                 std::lock_guard<hpx::mutex> l(end_mtx);
+                if (process_state == detail::process_end::ended)
+                    return;
                 process_state = detail::process_end::ended;
+                ended_at = std::chrono::steady_clock::now();
             }
 
             // Ends the process of the locality, unless that has happened
             // already: supervision may have taken it for lost while it only
-            // didn't answer. Returns whether it has ended for certain. If not,
-            // for instance as its host doesn't answer, another call tries it
-            // again.
-            bool end_process(hpx::id_type const& id, started_process process)
+            // didn't answer. Returns when it was known to have ended for
+            // certain. Empty if it isn't, for instance as its host doesn't
+            // answer: another call tries it again.
+            std::optional<std::chrono::steady_clock::time_point> end_process(
+                hpx::id_type const& id, started_process process)
             {
                 std::lock_guard<hpx::mutex> l(end_mtx);
                 if (process_state == detail::process_end::ended)
-                    return true;
+                    return ended_at;
 
                 detail::process_end result = detail::process_end::unknown;
                 try
@@ -592,7 +600,10 @@ namespace agents {
                         what);
                     process_state = result;
                 }
-                return result == detail::process_end::ended;
+                if (result != detail::process_end::ended)
+                    return {};
+                ended_at = std::chrono::steady_clock::now();
+                return ended_at;
             }
         };
 
@@ -755,7 +766,7 @@ namespace agents {
         {
             auto const unused = std::make_shared<gone_state>();
             unused->set_gone(id);
-            bool const has_ended = unused->end_process(id, process);
+            bool const has_ended = unused->end_process(id, process).has_value();
             unused->clean_up(id);
             if (!has_ended)
             {
@@ -1457,8 +1468,8 @@ namespace agents {
         return true;
     }
 
-    bool server::started_localities::end_process(
-        hpx::id_type const& locality) const
+    std::optional<std::chrono::milliseconds>
+    server::started_localities::end_process(hpx::id_type const& locality) const
     {
         auto const d = data_;    // see data_
 
@@ -1468,8 +1479,15 @@ namespace agents {
             if (started_locality const* const s = d->find(locality))
                 found = *s;
         }
-        return found && found->is_gone() &&
+        if (!found || !found->is_gone())
+            return {};
+
+        std::optional<std::chrono::steady_clock::time_point> const ended =
             found->on_gone->end_process(found->id, found->process);
+        if (!ended)
+            return {};
+        return std::chrono::floor<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - *ended);
     }
 
     int run_started_locality(std::chrono::milliseconds detect)
@@ -1689,7 +1707,8 @@ namespace agents {
         return call<server::started_localities::kill_action>(locality);
     }
 
-    bool started_localities::end_process(hpx::id_type const& locality) const
+    std::optional<std::chrono::milliseconds> started_localities::end_process(
+        hpx::id_type const& locality) const
     {
         return call<server::started_localities::end_process_action>(locality);
     }

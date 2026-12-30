@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -169,7 +170,8 @@ namespace agents {
             bool leaving(hpx::id_type const& locality) const;
             hpx::future<void> leave(hpx::id_type const& locality) const;
             bool kill(hpx::id_type const& locality) const;
-            bool end_process(hpx::id_type const& locality) const;
+            std::optional<std::chrono::milliseconds> end_process(
+                hpx::id_type const& locality) const;
             void finish();
 
             // Counts an agent on a locality until release() is called with
@@ -288,10 +290,12 @@ namespace agents {
         // already.
         bool kill(hpx::id_type const& locality) const;
 
-        // Whether the process of a started locality that is gone has ended for
-        // certain. Ends it if it still runs. False for a locality that is
-        // still there, or that wasn't started on locality 0.
-        bool end_process(hpx::id_type const& locality) const;
+        // Ends the process of a started locality that is gone if it still
+        // runs. Returns for how long it is known to have ended. Empty if it
+        // hasn't ended for certain, and for a locality that is still there or
+        // that wasn't started on locality 0.
+        std::optional<std::chrono::milliseconds> end_process(
+            hpx::id_type const& locality) const;
 
         // Prepares the end of the application, when the hub has finished:
         // waits for the localities that leave, ends those that supervision
