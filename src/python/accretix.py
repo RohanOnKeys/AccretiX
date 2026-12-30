@@ -20,12 +20,31 @@
             How long does a copper rod of 1 m take to cool down?
         '''
 
+or with a class, whose methods are the tools. Each agent has an object of it,
+whose data it keeps from one call to the next:
+
+    from accretix import agent, tool
+
+    @agent
+    class Rod:
+        '''Answers questions about a rod that is heated step by step.'''
+
+        def __init__(self):
+            self.temperature = 20.0
+
+        @tool
+        def heat(self, energy: float) -> float:
+            '''Heats the rod, and gives its new temperature.'''
+            self.temperature += energy / 450
+            return self.temperature
+
 With @tool(time_limit=30), the agent waits for the tool for 30 seconds at most.
 
 AccretiX makes a kind of agent of each such file (python/python_agents.cpp).
 """
 
 import builtins
+import dataclasses
 import functools
 import importlib.machinery
 import importlib.util
@@ -33,22 +52,28 @@ import inspect
 import math
 import numbers
 import pathlib
+import pickle
 import re
 import sys
 import types
 import typing
 import zlib
 
-__all__ = ["tool"]
+__all__ = ["agent", "tool"]
 
 # the types of the parameters, as JSON schema calls them
 _TYPES = {float: "number", int: "integer", str: "string"}
+
+# The most bytes that the data of an agent may have. They are sent and saved with
+# its conversation after each step.
+_MAX_DATA = 64 * 1024
 
 _SECTION = re.compile(r"(Args|Returns|Raises|Examples):\s*$")
 
 
 def tool(function=None, *, time_limit=None):
-    """Makes a function a tool of the agent of its file.
+    """Makes a function, or a method of a class with @agent, a tool of the agent
+    of its file.
 
     time_limit: the seconds that the agent waits for the tool, at most a day.
     After that the model reads an error. The function isn't ended: it runs on,
@@ -59,6 +84,13 @@ def tool(function=None, *, time_limit=None):
         )
 
     def make_tool(function):
+        # what decorators such as functools.cache make of a function will do
+        if isinstance(function, (staticmethod, classmethod)) or not (
+            inspect.isfunction(inspect.unwrap(function))
+        ):
+            raise TypeError(
+                f"@tool is for functions and methods, not {function!r}"
+            )
         _describe(function)  # an error is reported where it is defined
         function._accretix_tool = True
         # in milliseconds, 0: none
@@ -67,6 +99,21 @@ def tool(function=None, *, time_limit=None):
 
     # @tool, or @tool(...)
     return make_tool if function is None else make_tool(function)
+
+
+def agent(cls):
+    """Makes the methods of a class that have @tool the tools of the agent of
+    its file."""
+    if not inspect.isclass(cls):
+        raise TypeError(f"@agent is for classes, not {cls!r}")
+    cls._accretix_agent = True
+    return cls
+
+
+def _is_method(function):
+    """Whether a function was defined in a class."""
+    owner = function.__qualname__.rpartition(".")[0]
+    return owner != "" and not owner.endswith("<locals>")
 
 
 def _split(text):
@@ -100,7 +147,7 @@ def _arguments(lines):
 
 def _describe(function):
     """The name, the description, the examples, and the parameters of a tool:
-    their names, types and descriptions."""
+    their names, types and descriptions, without the object of a method."""
     name = function.__name__
     description, sections = _split(function.__doc__)
     if not description:
@@ -112,7 +159,15 @@ def _describe(function):
 
     texts = _arguments(sections.get("Args", []))
     parameters = []
-    for p in inspect.signature(function).parameters.values():
+    signature = list(inspect.signature(function).parameters.values())
+    if _is_method(function):
+        if not signature or signature[0].kind not in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            raise TypeError(f"the tool {name} is a method, and needs self")
+        del signature[0]
+    for p in signature:
         if p.kind not in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
             raise TypeError(f"the tool {name} can't have the parameter {p}")
         if hints.get(p.name) not in _TYPES:
@@ -127,11 +182,37 @@ def _describe(function):
     return name, description, examples, parameters
 
 
-def _caller(function, parameters):
-    """The function as AccretiX calls it: with the numbers and the texts, each
-    in the order of the parameters that take them."""
+def _save(instance):
+    """The data of an agent, as AccretiX keeps it."""
+    try:
+        data = pickle.dumps(instance)
+        # some objects can be saved, but not read again: with those, all later
+        # calls of the agent would fail
+        pickle.loads(data)
+    except Exception as e:
+        raise TypeError(f"the agent's data can't be saved: {e}") from e
+    if len(data) > _MAX_DATA:
+        raise ValueError(
+            f"the agent's data has {len(data)} bytes, and can't be saved with "
+            f"more than {_MAX_DATA}"
+        )
+    return data
 
-    def call(values, texts):
+
+def _new(cls):
+    """An object for a new agent: a copy, which shares nothing with the
+    variables of the file."""
+    return pickle.loads(_save(cls()))
+
+
+def _caller(function, parameters, cls=None):
+    """The function as AccretiX calls it: with the numbers and the texts, each
+    in the order of the parameters that take them, and with the data of the
+    agent, which is empty before its first call. Returns the result and the new
+    data. If a call fails, the agent keeps the data it had. The tools of a file
+    without a class have no data."""
+
+    def call(values, texts, data):
         values, texts, arguments = iter(values), iter(texts), {}
         for name, kind, _ in parameters:
             if kind == "string":
@@ -144,10 +225,14 @@ def _caller(function, parameters):
                 value = int(value)
             arguments[name] = value
 
-        result = function(**arguments)
+        if cls is None:
+            result = function(**arguments)
+        else:
+            instance = pickle.loads(data) if data else _new(cls)
+            result = function(instance, **arguments)
         if not isinstance(result, numbers.Real) or not math.isfinite(result):
             raise TypeError(f"the result {result!r} isn't a number")
-        return float(result)
+        return float(result), b"" if cls is None else _save(instance)
 
     return call
 
@@ -241,6 +326,92 @@ def _run_file(path):
     return module
 
 
+def _find_agent(path, module):
+    """The class with @agent of a file, or None. It can derive from another one,
+    of this file or of another module."""
+    classes = {
+        c
+        for c in vars(module).values()
+        # not a class that only derives from one with @agent
+        if inspect.isclass(c) and "_accretix_agent" in vars(c)
+    }
+    classes -= {base for c in classes for base in c.__mro__[1:]}
+    if len(classes) > 1:
+        raise ValueError(f"{path}: more than one class with @agent")
+    return next(iter(classes), None)
+
+
+def _is_tool(member):
+    """Whether @tool was used on a member of a class, also below staticmethod,
+    classmethod or property, which can't be tools."""
+    return any(
+        getattr(m, "_accretix_tool", False)
+        for m in (
+            member,
+            getattr(member, "__wrapped__", None),
+            getattr(member, "fget", None),
+        )
+    )
+
+
+def _check_other_classes(path, module, cls):
+    """A class with tools that isn't used is a mistake: @agent is missing."""
+    for c in vars(module).values():
+        if (
+            inspect.isclass(c)
+            and c.__module__ == module.__name__
+            and not (cls and issubclass(cls, c))
+            and any(map(_is_tool, vars(c).values()))
+        ):
+            raise ValueError(
+                f"{path}: {c.__name__} has methods with @tool, but isn't the "
+                "class with @agent"
+            )
+
+
+def _description_of(cls):
+    """The docstring of a class, but not the one that dataclass makes."""
+    text = cls.__doc__ or ""
+    made = dataclasses.is_dataclass(cls) and text.startswith(cls.__name__ + "(")
+    return "" if made else _split(text)[0]
+
+
+def _find_tools(path, module, cls):
+    """The functions with @tool of a file, or the methods with @tool of its
+    class, also those of its base classes."""
+    _check_other_classes(path, module, cls)
+    functions = [
+        f
+        for f in vars(module).values()
+        if getattr(f, "_accretix_tool", False) and not _is_method(f)
+    ]
+    if cls is None:
+        if not functions:
+            raise ValueError(
+                f"{path}: there is no function with @tool, and no class with "
+                "@agent"
+            )
+        return functions
+
+    if functions:
+        raise ValueError(
+            f"{path}: with a class with @agent, the tools have to be its "
+            f"methods, but {functions[0].__name__} is a function"
+        )
+    members = {}
+    for base in reversed(cls.__mro__):
+        members.update(vars(base))
+    methods = []
+    for name, member in members.items():
+        if _is_tool(member):
+            if not inspect.isfunction(member):
+                raise TypeError(f"{path}: the tool {name} has to be a method")
+            methods.append(member)
+    if not methods:
+        raise ValueError(f"{path}: {cls.__name__} has no method with @tool")
+    return methods
+
+
 def _load(path):
     """Runs a file. Returns the name of its agent, its version, its
     description, and its tools: their names, descriptions, parameters, time
@@ -253,34 +424,41 @@ def _load(path):
     if not path.is_file():
         raise FileNotFoundError(f"{path} isn't there")
     module = _run_file(path)
+    cls = _find_agent(path, module)
 
     tools, descriptions, examples, functions = [], [], [], {}
-    for function in vars(module).values():
-        if getattr(function, "_accretix_tool", False):
-            tool_name, text, questions, parameters = _describe(function)
-            # the same function can have several names in a file
-            if functions.setdefault(tool_name, function) is not function:
-                raise ValueError(f"{path}: two tools have the name {tool_name}")
-            if any(t[0] == tool_name for t in tools):
-                continue
-            tools.append(
-                (
-                    tool_name,
-                    text,
-                    parameters,
-                    function._accretix_time_limit,
-                    _caller(function, parameters),
-                )
+    for function in _find_tools(path, module, cls):
+        tool_name, text, questions, parameters = _describe(function)
+        # the same function can have several names in a file
+        if functions.setdefault(tool_name, function) is not function:
+            raise ValueError(f"{path}: two tools have the name {tool_name}")
+        if any(t[0] == tool_name for t in tools):
+            continue
+        tools.append(
+            (
+                tool_name,
+                text,
+                parameters,
+                function._accretix_time_limit,
+                _caller(function, parameters, cls),
             )
-            descriptions.append(text)
-            examples += questions
-    if not tools:
-        raise ValueError(f"{path}: there is no function with @tool")
+        )
+        descriptions.append(text)
+        examples += questions
     if any(t[0] == "answer" for t in tools):
         raise ValueError(f"{path}: 'answer' is the tool that ends an agent")
+    if cls is not None:
+        # an object that can't be made or saved is an error now, and not only
+        # in the first call of an agent
+        _new(cls)
 
-    # What the agent is chosen by: the file's docstring, or its tools'
-    description = _split(module.__doc__)[0] or " ".join(descriptions)
+    # What the agent is chosen by: the docstring of the file or of its class, or
+    # those of its tools
+    description = (
+        _split(module.__doc__)[0]
+        or (_description_of(cls) if cls else "")
+        or " ".join(descriptions)
+    )
     if examples:
         description += " Questions for it, for example: " + " ".join(examples)
 
