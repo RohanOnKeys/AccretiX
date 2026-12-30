@@ -13,6 +13,7 @@
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include "agents/coordinator.hpp"
@@ -184,6 +185,24 @@ namespace {
             {"ask_tide_agent", {}, {"When is high tide?"}}, available);
         HPX_TEST(s.error.empty());
         HPX_TEST_EQ(s.result, 12.5);
+
+        // The same kind can be asked about several things in one
+        // conversation: each question reaches an agent, with its own answer
+        available.ask = [](std::string const& question, agent_kind const& k) {
+            HPX_TEST_EQ(k.name, std::string("tide"));
+            return hpx::make_ready_future(std::optional<double>(
+                question == "When is high tide in Brest?" ? 4.0 : 11.0));
+        };
+        conversation c{d.kind(), "How much later is it in Hamburg?", {}};
+        for (char const* const question :
+            {"When is high tide in Brest?", "When is high tide in Hamburg?"})
+        {
+            c.steps.push_back(
+                run_tool(d, c, {"ask_tide_agent", {}, {question}}, available));
+            HPX_TEST(c.steps.back().error.empty());
+        }
+        HPX_TEST_EQ(c.steps[0].result, 4.0);
+        HPX_TEST_EQ(c.steps[1].result, 11.0);
 
         // Conversations only go on with the same agents to ask: the version
         // depends on them, and on nothing else
