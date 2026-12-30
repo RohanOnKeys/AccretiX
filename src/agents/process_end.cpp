@@ -4,6 +4,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/future.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/process_local.hpp>
 #include <hpx/modules/threading.hpp>
@@ -12,15 +13,21 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace agents::detail {
@@ -159,6 +166,69 @@ namespace agents::detail {
             std::error_code ec;
             return std::filesystem::read_symlink(path, ec).string();
         }
+
+        // One line for each process: its identity, the host, the number of
+        // options and the options. The host and the options are quoted, as
+        // they may be empty or contain spaces.
+        std::string to_line(listed_process const& process)
+        {
+            process_identity const& id = process.identity;
+            std::ostringstream line;
+            line << id.pid << ' ' << id.start_time << ' ' << id.boot << ' '
+                 << id.namespaces << ' ' << std::quoted(process.host) << ' '
+                 << process.ssh_options.size();
+            for (std::string const& option : process.ssh_options)
+                line << ' ' << std::quoted(option);
+            line << '\n';
+            return line.str();
+        }
+
+        // Empty for a line that isn't complete: the instance may have been
+        // killed while it wrote the last one
+        std::optional<listed_process> from_line(std::string const& text)
+        {
+            listed_process result;
+            process_identity& id = result.identity;
+            std::size_t options = 0;
+            std::istringstream line(text);
+            line >> id.pid >> id.start_time >> id.boot >> id.namespaces >>
+                std::quoted(result.host) >> options;
+            for (std::size_t i = 0; line && i != options; ++i)
+                line >> std::quoted(result.ssh_options.emplace_back());
+            if (!line)
+                return std::nullopt;
+            return result;
+        }
+
+        // Whether the process has ended for certain
+        bool end_one(
+            listed_process const& process, std::chrono::seconds const timeout)
+        {
+            process_end result = process_end::unknown;
+            try
+            {
+                result = process.host.empty() ?
+                    end_process(process.identity, timeout) :
+                    end_process(
+                        hpx::process::initializers::on_host(process.host,
+                            hpx::process::ssh(process.ssh_options)),
+                        process.identity, timeout);
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr, "ending a process failed: %s\n", e.what());
+            }
+            if (result != process_end::ended)
+            {
+                std::fprintf(stderr, "process %d on %s %s\n",
+                    static_cast<int>(process.identity.pid),
+                    process.host.empty() ? "this machine" :
+                                           process.host.c_str(),
+                    result == process_end::running ? "still runs" :
+                                                     "may still run");
+            }
+            return result == process_end::ended;
+        }
     }    // namespace
 
     process_identity this_process()
@@ -208,5 +278,52 @@ namespace agents::detail {
         hpx::iostream::file_descriptor_sink const output(output_file);
         return run_script(script, arguments, timeout, on,
             hpx::process::initializers::bind_stdout(output));
+    }
+
+    void add_to_list(std::string const& file, listed_process const& process)
+    {
+        int const list = ::open(
+            file.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+        if (list == -1)
+            throw std::runtime_error("can't open " + file);
+
+        // at once, so that no other line gets in between
+        std::string const line = to_line(process);
+        ssize_t const written = ::write(list, line.data(), line.size());
+        ::close(list);
+        if (written != static_cast<ssize_t>(line.size()))
+            throw std::runtime_error("can't write " + file);
+    }
+
+    std::size_t end_listed(
+        std::string const& file, std::chrono::seconds const timeout)
+    {
+        std::size_t left = 0;
+        std::vector<hpx::future<bool>> ended;
+        std::ifstream list(file);
+        if (!list)
+            throw std::runtime_error("can't read " + file);
+        for (std::string line; std::getline(list, line);)
+        {
+            if (std::optional<listed_process> process = from_line(line))
+            {
+                ended.push_back(
+                    hpx::async([process = std::move(*process), timeout] {
+                        return end_one(process, timeout);
+                    }));
+            }
+            else
+            {
+                std::fprintf(stderr,
+                    "%s has a line that isn't complete, a process may still "
+                    "run\n",
+                    file.c_str());
+                ++left;
+            }
+        }
+
+        for (hpx::future<bool>& f : ended)
+            left += f.get() ? 0 : 1;
+        return left;
     }
 }    // namespace agents::detail

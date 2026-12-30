@@ -15,6 +15,7 @@
 #include "agents/export_definitions.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -75,4 +76,28 @@ namespace agents::detail {
         hpx::process::initializers::on_host_ const& on, char const* script,
         std::vector<std::string> const& arguments, std::chrono::seconds timeout,
         std::string const& output_file);
+
+    // The processes that an instance of AccretiX has started are listed in a
+    // file, so that somebody else can end them if the instance fails: they
+    // can't join another one, and would take part in what belongs to that.
+    struct listed_process
+    {
+        process_identity identity;
+        std::string host{};    // empty for this machine
+        std::vector<std::string> ssh_options{};
+    };
+
+    // Adds a process to the file, which is created if needed, for this user
+    // only: its ssh options can run commands. One caller at a time. Throws
+    // std::runtime_error if it can't.
+    ACCRETIX_EXPORT void add_to_list(
+        std::string const& file, listed_process const& process);
+
+    // Ends all processes in the file, at the same time, as end_process() does.
+    // Those that have ended already are left alone, also if their pid belongs
+    // to another process now. Returns how many may still run, with the lines
+    // that can't be read. Throws std::runtime_error if there is no such file.
+    // Call it on an HPX thread.
+    ACCRETIX_EXPORT std::size_t end_listed(
+        std::string const& file, std::chrono::seconds timeout);
 }    // namespace agents::detail

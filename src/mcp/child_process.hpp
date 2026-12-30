@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,6 +45,9 @@ namespace accretix {
         // Closes the pipe and waits until the program has ended. Returns its
         // exit code, or 128 plus the signal that has ended it.
         int finish();
+
+        // The same, but kills the program if it needs longer than that
+        int finish(std::chrono::seconds timeout);
 
     private:
         pid_t pid_ = -1;

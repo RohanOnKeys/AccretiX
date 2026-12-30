@@ -157,6 +157,26 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# A started locality ends by itself if locality 0 is lost while no supervision
+# runs that would notice it
+add_executable(lost_root lost_root.cpp)
+target_link_libraries(lost_root PRIVATE accretix_agents)
+foreach(when joining leaving)
+  add_test(
+    NAME lost_root.${when}
+    COMMAND
+      "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/lost_root_test.py"
+      ${when} $<TARGET_FILE:lost_root> --hpx:threads=2
+  )
+  set_tests_properties(lost_root.${when} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+endforeach()
+
+# Locality 0 gives up a started locality that has registered, but never runs
+add_test(NAME lost_root.connecting COMMAND lost_root --when=connecting
+                                           --hpx:threads=2
+)
+set_tests_properties(lost_root.connecting PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+
 # The KV store's parts of each conversation (model/session_parts_store.hpp),
 # with synthetic parts in llama.cpp's format
 if(ACCRETIX_WITH_LLAMA)
