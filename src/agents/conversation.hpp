@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace agents {
@@ -64,6 +65,10 @@ namespace agents {
         kernel_side kernel = kernel_side::none;
         std::uint8_t why = 0;    // agents::tensix::reason, if kernel isn't none
                                  // and AccretiX is built with Tensix cores
+
+        // What tool_data of the conversation is after the step. Empty: the tool
+        // didn't change it. conversation::add takes it out of the step.
+        std::string tool_data = {};
     };
 
     // The whole state of an agent: what kind it is, its question, and what it
@@ -72,6 +77,9 @@ namespace agents {
     // This is all that is needed to continue the work, on any locality and by a
     // new agent if the old one is lost. Data that can be calculated again, like
     // the results of simulations, isn't a part of it. This keeps it small.
+    //
+    // It can contain data of tools that runs code when it is read (tool_data).
+    // So conversations may only come from AccretiX's own localities and stores.
     struct conversation
     {
         agent_kind kind;
@@ -82,6 +90,23 @@ namespace agents {
         // them. 0: not asked through a hub. A coordinator gives it with the
         // questions it asks itself (see question_key in hub.hpp).
         std::uint64_t number = 0;
+
+        // The data that the tools of the agent keep from one call to the next,
+        // as it was after the last step, in a form that only they know. Empty
+        // for tools without data, before the first call, and when the agent is
+        // done. The model gets it with the rest, but only looks at the steps.
+        std::string tool_data = {};
+
+        // Adds a step, whose tool data takes the place of the one before
+        void add(step s)
+        {
+            std::string data = std::exchange(s.tool_data, {});
+            steps.push_back(std::move(s));
+            if (is_done())
+                tool_data = {};    // no tool needs it any more
+            else if (!data.empty())
+                tool_data = std::move(data);
+        }
 
         // The last step of an agent is a valid call of the tool "answer".
         bool is_done() const

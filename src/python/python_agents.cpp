@@ -201,10 +201,11 @@ namespace agents {
                 // a reference that is never given back: hpx::function is
                 // copied and destroyed by threads that don't use Python
                 py::handle const call = function.inc_ref();
-                made.run = [call](conversation const&, step& s, services&) {
-                    s.result = with_python([&] {
-                        return py::cast<double>(
-                            call(s.call.arguments, s.call.texts));
+                made.run = [call](conversation const& c, step& s, services&) {
+                    std::tie(s.result, s.tool_data) = with_python([&] {
+                        return py::cast<std::pair<double, std::string>>(
+                            call(s.call.arguments, s.call.texts,
+                                py::bytes(c.tool_data)));
                     });
                 };
             }
