@@ -595,7 +595,7 @@ namespace agents {
                             return hpx::make_ready_future();
                         }
                     },
-                    "hub: update conversation store"));
+                    "update conversation store"));
             }
 
             detail::current_conversations& stores_;
@@ -1081,7 +1081,7 @@ namespace agents {
                 auto const answered_at_end = std::move(open);
                 return this->answer(question, kind, number, self);
             },
-            "hub: answer question"));
+            "answer question"));
         if (!keyed)
             return f;
 

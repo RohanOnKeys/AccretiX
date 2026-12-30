@@ -165,8 +165,8 @@ namespace agents {
         }
 
         decoder.emplace(std::move(run_options));
-        running = hpx::async(hpx::annotated_function(
-            [this] { run(); }, "language model engine"));
+        running = hpx::async(
+            hpx::annotated_function([this] { run(); }, "run language model"));
     }
 
     void language_model::impl::run()

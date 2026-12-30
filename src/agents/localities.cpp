@@ -668,7 +668,7 @@ namespace agents {
                     "clean up lost locality"));
             hpx::post(hpx::annotated_function(
                 [id, gone, process]() { gone->end_process(id, process); },
-                "end lost locality"));
+                "end process of lost locality"));
         }
 
         // Supervision takes a silent locality for lost only after a long time:
@@ -1147,32 +1147,35 @@ namespace agents {
             hpx::future_status::ready)
         {
             // Should it connect after all, nobody uses it
-            launched.then([d, host, known = known](
-                              hpx::future<process::child>&& late) mutable {
-                if (late.has_exception())
-                {
-                    // It may have registered before it ended. No other one may
-                    // be starting now, as that wouldn't answer either, and
-                    // supervision takes care of those that have started.
-                    std::lock_guard<hpx::mutex> l(d->start_mtx);
+            launched.then(hpx::annotated_function(
+                [d, host, known = known](
+                    hpx::future<process::child>&& late) mutable {
+                    if (late.has_exception())
                     {
-                        std::lock_guard<hpx::mutex> l2(d->mtx);
-                        for (started_locality const& s : d->started)
-                            known.push_back(s.id);
+                        // It may have registered before it ended. No other one may
+                        // be starting now, as that wouldn't answer either, and
+                        // supervision takes care of those that have started.
+                        std::lock_guard<hpx::mutex> l(d->start_mtx);
+                        {
+                            std::lock_guard<hpx::mutex> l2(d->mtx);
+                            for (started_locality const& s : d->started)
+                                known.push_back(s.id);
+                        }
+                        remove_dead(known);
+                        return;
                     }
-                    remove_dead(known);
-                    return;
-                }
-                process::child child = late.get();
-                hpx::id_type const id = child.locality(hpx::launch::sync);
-                if (!id)
-                    return;
-                d->discard(id,
-                    started_process{.child = std::move(child),
-                        .identity = hpx::async<agents_this_process_action>(id),
-                        .host = host,
-                        .ssh_options = d->options.ssh_options});
-            });
+                    process::child child = late.get();
+                    hpx::id_type const id = child.locality(hpx::launch::sync);
+                    if (!id)
+                        return;
+                    d->discard(id,
+                        started_process{.child = std::move(child),
+                            .identity =
+                                hpx::async<agents_this_process_action>(id),
+                            .host = host,
+                            .ssh_options = d->options.ssh_options});
+                },
+                "discard late locality"));
             HPX_THROW_EXCEPTION(hpx::error::network_error,
                 "agents::started_localities::start",
                 "a new locality on {} hasn't connected within {} s", where,
@@ -1207,14 +1210,15 @@ namespace agents {
         // It can be ended from now on, also if this one fails
         if (!options.processes_file.empty())
         {
-            process.identity.then(
+            process.identity.then(hpx::annotated_function(
                 [d, host](hpx::shared_future<detail::process_identity> f) {
                     if (f.has_exception())
                         return;
                     d->add_to_list({.identity = f.get(),
                         .host = host,
                         .ssh_options = d->options.ssh_options});
-                });
+                },
+                "add process to list"));
         }
 
         // Join the new locality. Its supervision may not run yet: it starts
