@@ -6,6 +6,7 @@
 
 #include "model/load_weights.hpp"
 
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 
@@ -41,6 +42,10 @@ namespace agents::detail {
         // last one. A node of the card has 4 GB of memory.
         constexpr std::size_t piece_size = std::size_t(8) << 20;
         constexpr std::size_t pieces_ahead = 4;
+
+        // The pieces in which tiles are read back from the device. Smaller, as
+        // the first and the last one of a tensor are handled on one core only.
+        constexpr std::size_t checked_piece_size = std::size_t(1) << 20;
 
         // The state of load_model that llama.cpp's callback gets
         class loader
@@ -148,9 +153,11 @@ namespace agents::detail {
 
                 // whole tiles, whose sizes are multiples of the 8 bytes that
                 // the checksum needs
-                std::size_t const piece =
-                    (std::max) (piece_size / page, std::size_t(1)) * page;
-                if (has_tiles(tensor, t, piece))
+                auto const whole_tiles = [page](std::size_t const bytes) {
+                    return (std::max) (bytes / page, std::size_t(1)) * page;
+                };
+                std::size_t const piece = whole_tiles(piece_size);
+                if (has_tiles(tensor, t, whole_tiles(checked_piece_size)))
                 {
                     loaded_.kept += size;
                     return true;
@@ -185,21 +192,35 @@ namespace agents::detail {
             {
                 if (!tiles_.get || !may_have_tiles_)
                     return false;
-                weights_checksum sum;
-                buffer<char> data((std::min) (piece, std::size_t(t.size)));
-                for (std::size_t at = 0; at != t.size;)
+
+                // One piece is read while another core adds the one before to
+                // the checksum. That task owns all it uses: this function
+                // doesn't have to wait for it if reading fails.
+                std::size_t const size = t.size;
+                std::size_t const largest = (std::min) (piece, size);
+                auto const sum = std::make_shared<weights_checksum>();
+                buffer<char> data(largest);
+                hpx::future<buffer<char>> added =
+                    hpx::make_ready_future(buffer<char>(largest));
+                for (std::size_t at = 0; at != size;)
                 {
-                    std::size_t const n =
-                        (std::min) (piece, std::size_t(t.size) - at);
+                    std::size_t const n = (std::min) (piece, size - at);
                     if (!tiles_.get(tensor, at, n, data.data()))
                     {
                         may_have_tiles_ = false;
                         return false;
                     }
-                    sum.add(data.data(), n);
+                    buffer<char> free = added.get();
+                    added =
+                        hpx::async([sum, n, read = std::move(data)]() mutable {
+                            sum->add(read.data(), n);
+                            return std::move(read);
+                        });
+                    data = std::move(free);
                     at += n;
                 }
-                may_have_tiles_ = sum.value() == t.checksum;
+                added.get();
+                may_have_tiles_ = sum->value() == t.checksum;
                 return may_have_tiles_;
             }
 
