@@ -890,6 +890,36 @@ add_test(
 )
 set_tests_properties(demo.model_paused PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 
+# A locality is lost while it starts, or while the hub's starts, which needs the
+# others
+foreach(
+  lost_case
+  agents:agents
+  stores:stores
+  model:model
+  hub:hub
+  agents:hub
+  stores:hub
+  model:hub
+)
+  string(REPLACE ":" ";" lost_case ${lost_case})
+  list(GET lost_case 0 lost)
+  list(GET lost_case 1 starting)
+  add_test(
+    NAME demo.lost_while_starting.${lost}.${starting}
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/lost_while_starting_test.py" ${lost}
+      ${starting} $<TARGET_FILE:accretix>
+      --hpx:threads=${ACCRETIX_TEST_THREADS} --kind=rod
+      --questions=${PROJECT_SOURCE_DIR}/questions/heat.txt --think-us=20000
+  )
+  set_tests_properties(
+    demo.lost_while_starting.${lost}.${starting} PROPERTIES TIMEOUT 120
+                                                            RUN_SERIAL TRUE
+  )
+endforeach()
+
 # The model's locality on another host is lost while its process still runs:
 # locality 0 ends it, or tells that the host doesn't answer
 foreach(host answers silent)

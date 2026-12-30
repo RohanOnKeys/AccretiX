@@ -1058,7 +1058,35 @@ namespace agents {
         // this locality for lost. hpx::finalize stops it as well.
     }
 
+    // A new locality can be lost while it starts. Then this starts another
+    // one, but not for good: it may end each time, for instance for want of
+    // memory. One that has used up its time isn't followed by another one.
     hpx::supervision::joined_peer server::started_localities::start(
+        locality_use const use) const
+    {
+        constexpr int max_tries = 3;
+        auto const deadline =
+            std::chrono::steady_clock::now() + data_->options.start_timeout;
+        for (int tries = 1;; ++tries)
+        {
+            try
+            {
+                return start_once(use);
+            }
+            catch (hpx::exception const& e)
+            {
+                if (tries == max_tries ||
+                    std::chrono::steady_clock::now() >= deadline)
+                    throw;
+                std::fprintf(stderr,
+                    "a new locality was lost while it started, starting "
+                    "another one: %s\n",
+                    e.what());
+            }
+        }
+    }
+
+    hpx::supervision::joined_peer server::started_localities::start_once(
         locality_use const use) const
     {
         auto const d = data_;    // see data_
