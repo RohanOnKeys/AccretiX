@@ -49,6 +49,12 @@ namespace agents::detail {
             return sample_on_device_;
         }
 
+        // whether conversations start with copies of common beginnings
+        bool shares_prefixes() const noexcept
+        {
+            return shared_prefixes_ != 0;
+        }
+
         // the most tokens that llama.cpp computes at once
         std::uint32_t tokens_per_pass() const noexcept
         {
@@ -70,5 +76,9 @@ namespace agents::detail {
 
         // see samples_on_device
         bool sample_on_device_ = false;
+
+        // how many beginnings of prompts the engine keeps for all
+        // conversations, see shares_prefixes
+        std::int32_t shared_prefixes_ = 0;
     };
 }    // namespace agents::detail

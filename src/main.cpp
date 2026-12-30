@@ -591,6 +591,8 @@ namespace {
                     .places = places,
                     .kept = model_kept(vm),
                     .kv_cells = vm["model-kv-cells"].as<std::size_t>(),
+                    .shared_prefixes =
+                        vm["model-shared-prefixes"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>(),
                     .sample_on_device = vm["model-sample-on-device"].as<bool>(),
@@ -1372,6 +1374,11 @@ namespace {
              "the cells of the language model's cache in all, for all "
              "conversations together; 0: 4096 for each place and each kept "
              "conversation")
+            ("model-shared-prefixes", value<std::size_t>()->default_value(0),
+             "how many beginnings of prompts the language model keeps for all "
+             "conversations, like the instructions and tools of each kind of "
+             "agent, so that it doesn't compute them again for each question; "
+             "0: none")
             ("model-prefix-stats", value<std::string>()->default_value(""),
              "a file for a measurement of the prefill that sessions save: "
              "one line for each request, with what it shares with the "

@@ -79,6 +79,13 @@ namespace agents::detail {
                 "the language model needs 1 to {} places, not {}",
                 max_sequences, options.places));
         }
+        if (options.shared_prefixes >
+            static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        {
+            throw std::invalid_argument(hpx::util::format(
+                "the language model can't keep {} beginnings of prompts",
+                options.shared_prefixes));
+        }
 
         init_llama();
         if (options.times)
@@ -159,6 +166,7 @@ namespace agents::detail {
         }
 
         sample_on_device_ = options.sample_on_device;
+        shared_prefixes_ = static_cast<std::int32_t>(options.shared_prefixes);
         vocab_ = llama_model_get_vocab(model_.get());
         templates_ = common_chat_templates_init(model_.get(), "");
     }
@@ -174,6 +182,7 @@ namespace agents::detail {
         options.lib.initial_idle_slots = sequences_;
         options.lib.keep_alive = true;
         options.lib.sample_on_device = sample_on_device_;
+        options.lib.max_shared_prefixes = shared_prefixes_;
         return options;
     }
 }    // namespace agents::detail

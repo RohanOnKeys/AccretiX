@@ -106,8 +106,8 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 83
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 8
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 84
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 9
         test "$(ctest --test-dir build-llama --show-only | grep -c 'python_agents')" -ge 15
         ctest --test-dir build-llama --output-on-failure
 
