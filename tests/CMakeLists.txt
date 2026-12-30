@@ -137,6 +137,7 @@ if(ACCRETIX_WITH_PYTHON)
     "agent_static:the tool one has to be a method"
     "agent_not_made:missing 1 required positional argument"
     "agent_not_saved:data can't be saved"
+    "bad_limit:the time limit 0"
   )
     string(REGEX MATCH "^([a-z_]+):(.*)$" _ "${refused}")
     add_test(

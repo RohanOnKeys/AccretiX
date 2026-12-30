@@ -19,6 +19,7 @@
 #include "agents/definition.hpp"
 #include "agents/services.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <stdexcept>
@@ -276,6 +277,28 @@ namespace {
                       << " s\n";
         }
     }
+
+    // The last test: the late call keeps a worker thread until it ends
+    void test_time_limit()
+    {
+        test_result(call("checks", "in_time", {1}), 2);
+        test_error(call("checks", "too_slow"), "it took longer than 0.2 s");
+
+        // the data of a late call doesn't reach the conversation, neither at
+        // once nor when the call ends
+        agents::definition const* const d =
+            agents::find_definition("keeps_data");
+        agents::services none;
+        agents::conversation c{d->kind(), "", {}};
+        c.add(agents::run_tool(*d, c, {"add", {3}}, none));
+        c.add(agents::run_tool(*d, c, {"add_too_late", {10}}, none));
+        test_error(c.steps.back(), "it took longer than 0.2 s");
+        c.add(agents::run_tool(*d, c, {"add", {1}}, none));
+        test_result(c.steps.back(), 4);
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        c.add(agents::run_tool(*d, c, {"total", {}}, none));
+        test_result(c.steps.back(), 4);
+    }
 }    // namespace
 
 int hpx_main(hpx::program_options::variables_map& vm)
@@ -288,6 +311,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
         test_data();
         test_data_at_the_same_time();
         test_at_the_same_time();
+        test_time_limit();
     }
     else
     {

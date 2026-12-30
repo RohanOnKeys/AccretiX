@@ -38,6 +38,8 @@ whose data it keeps from one call to the next:
             self.temperature += energy / 450
             return self.temperature
 
+With @tool(time_limit=30), the agent waits for the tool for 30 seconds at most.
+
 AccretiX makes a kind of agent of each such file (python/python_agents.cpp).
 """
 
@@ -69,17 +71,34 @@ _MAX_DATA = 64 * 1024
 _SECTION = re.compile(r"(Args|Returns|Raises|Examples):\s*$")
 
 
-def tool(function):
+def tool(function=None, *, time_limit=None):
     """Makes a function, or a method of a class with @agent, a tool of the agent
-    of its file."""
-    # what decorators such as functools.cache make of a function will do, too
-    if isinstance(function, (staticmethod, classmethod)) or not (
-        inspect.isfunction(inspect.unwrap(function))
-    ):
-        raise TypeError(f"@tool is for functions and methods, not {function!r}")
-    _describe(function)  # an error is reported where the function is defined
-    function._accretix_tool = True
-    return function
+    of its file.
+
+    time_limit: the seconds that the agent waits for the tool, at most a day.
+    After that the model reads an error. The function isn't ended: it runs on,
+    and its result is dropped."""
+    if time_limit is not None and not 0 < time_limit <= 86400:
+        raise ValueError(
+            f"the time limit {time_limit!r} isn't between 0 and 86400 seconds"
+        )
+
+    def make_tool(function):
+        # what decorators such as functools.cache make of a function will do
+        if isinstance(function, (staticmethod, classmethod)) or not (
+            inspect.isfunction(inspect.unwrap(function))
+        ):
+            raise TypeError(
+                f"@tool is for functions and methods, not {function!r}"
+            )
+        _describe(function)  # an error is reported where it is defined
+        function._accretix_tool = True
+        # in milliseconds, 0: none
+        function._accretix_time_limit = math.ceil((time_limit or 0) * 1000)
+        return function
+
+    # @tool, or @tool(...)
+    return make_tool if function is None else make_tool(function)
 
 
 def agent(cls):
@@ -395,8 +414,8 @@ def _find_tools(path, module, cls):
 
 def _load(path):
     """Runs a file. Returns the name of its agent, its version, its
-    description, and its tools: their names, descriptions, parameters and the
-    functions that call them."""
+    description, and its tools: their names, descriptions, parameters, time
+    limits and the functions that call them."""
     path = pathlib.Path(path).resolve()
     name = path.stem
     if not re.fullmatch(r"[A-Za-z]\w*", name):
@@ -416,7 +435,13 @@ def _load(path):
         if any(t[0] == tool_name for t in tools):
             continue
         tools.append(
-            (tool_name, text, parameters, _caller(function, parameters, cls))
+            (
+                tool_name,
+                text,
+                parameters,
+                function._accretix_time_limit,
+                _caller(function, parameters, cls),
+            )
         )
         descriptions.append(text)
         examples += questions

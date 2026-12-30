@@ -9,6 +9,7 @@
 import functools
 import math
 import sys
+import time
 
 from accretix import tool
 
@@ -73,4 +74,17 @@ def work(n: int) -> float:
 @functools.cache
 def cached(n: int) -> int:
     """Is only calculated once."""
+    return n + 1
+
+
+@tool(time_limit=0.2)
+def too_slow() -> int:
+    """Takes longer than its limit."""
+    time.sleep(1)
+    return 1
+
+
+@tool(time_limit=60)
+def in_time(n: int) -> int:
+    """Takes less time than its limit."""
     return n + 1

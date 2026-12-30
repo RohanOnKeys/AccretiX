@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 
 from accretix import agent, tool
@@ -58,6 +59,13 @@ class Data(Base):
         """Changes the sum, and fails then."""
         self.sum += n
         raise ValueError("after the change")
+
+    @tool(time_limit=0.2)
+    def add_too_late(self, n: int) -> int:
+        """Changes the sum, but takes longer than its limit."""
+        self.sum += n
+        time.sleep(1)
+        return self.sum
 
     @tool
     def add_without_result(self, n: int) -> int:
