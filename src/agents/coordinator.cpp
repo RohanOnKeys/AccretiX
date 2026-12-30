@@ -84,10 +84,11 @@ namespace agents {
             {
                 d_.name = "coordinator";
                 d_.description =
-                    "Answers questions that need several of the other agents, "
-                    "for instance how much warmer, longer or later one thing "
-                    "is than another of a different kind. Not for questions "
-                    "that one of the other agents can answer alone.";
+                    "Answers questions about two or more different things, by "
+                    "asking the other agents about each of them. Not for a "
+                    "question about only one thing, also not if it asks for "
+                    "the difference between two values of that thing: the "
+                    "agent for it answers that alone.";
                 d_.instructions =
                     "You answer a question with the help of other agents. Use "
                     "one tool at a time. Split the question into parts, and "
