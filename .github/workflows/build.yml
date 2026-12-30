@@ -152,7 +152,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 118
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 121
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 40
-        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 9
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 12
         ctest --test-dir build --output-on-failure
