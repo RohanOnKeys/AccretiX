@@ -476,6 +476,11 @@ A new model can go on with the weights and the queue of commands that a lost one
 
 The X280 cores can't write commands fast enough to keep the Tensix cores busy. The number of replays decides: on average, each costs 11 to 16 µs, and 14 to 24 µs more with new arguments. The KV cache is written with one replay for each token, layer, and K or V, 45,288 in a first prompt. The recording doesn't show the Tensix cores themselves.
 
+Each step is judged by two numbers, for one conversation and for several at once:
+
+- **The time to the first token:** today 2.6 s for a new question and about 0.2 s for later prompts. Steps 1 to 3 below shorten it, and sharing the instructions ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)), about 580 of the 630 tokens of a first prompt.
+- **Tokens/s from there on:** today about 24 with one conversation. Steps 1 and 4 raise it, to about 50 at most; more needs P3 to P5 below.
+
 What has to follow, with the most that each step can gain:
 
 | | what | at most |
