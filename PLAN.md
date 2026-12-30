@@ -6,7 +6,7 @@
 
 # AccretiX: the plan, where it stands, and what is missing
 
-This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request, or on main right after it. Last updated 2026-12-29.
+This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request, or on main right after it. Last updated 2026-12-30.
 
 AccretiX has its core working: agents answer questions about two simulations on the host (the rod also on the card's four RISC-V nodes), survive localities that join, leave and are killed, and run their kernels on Tensix cores. With the language model on the card's Tensix cores, one node of the card has answered questions about the rod (2026-12-28), at 23 tokens/s with one conversation and 80 with eight. Started by the whole program, on a node as a locality of its own, the model was killed there and replaced, 27 s after the loss in the latest run, and all 8 questions were answered right (2026-12-30). The MCP server takes questions from other programs. Users can add agents with tools written in Python ([AccretiX#83](https://github.com/TheHPXProject/AccretiX/pull/83)). Missing are agents and the model on the card at the same time in localities of their own, an MCP server that is reached over the network and starts AccretiX again when locality 0 is lost, a third simulation and more cards. This document is for people who want to contribute: what AccretiX is meant to become, what works, what is missing, and where each missing piece starts.
 
@@ -460,13 +460,39 @@ A new model can go on with the weights and the queue of commands that a lost one
 - **Times of the requests** (`--model-times`, [AccretiX#87](https://github.com/TheHPXProject/AccretiX/pull/87), merged), second run, one conversation at a time: the first prompt of a question, about 629 tokens, takes 3.5 s, the later ones with about 60 new tokens 0.17 to 0.20 s, and a token of a reply 45 ms. The prompts are half of the time for the answers (30.8 of 62.3 s). In the third and fourth run, without the backend's own log of its times (`GGML_TENSIX_TIMES`) and with the faster writes, the first prompt takes 2.6 s and a token 41 ms; how much comes from which of the two isn't known.
 - It needs the certain end of a lost locality (5.2, [AccretiX#78](https://github.com/TheHPXProject/AccretiX/pull/78), merged). Without that the card is opened anew. A program on a node also waits for earlier writes to the card before it moves a window ([hpx-blackhole-modules#50](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/50), merged).
 
+**Where the time goes on the node** (recorded with Tracy, 2026-12-30, [AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96))
+
+30 s of AccretiX with the model on a node of the card and one conversation at a time. Recording makes prompts about 20% slower and tokens 3%, so the shares are more reliable than the times.
+
+| mean | first prompt, about 630 tokens | token |
+| --- | --- | --- |
+| in all | 3269 ms | 41.9 ms |
+| writing arguments and commands to the queue | 74% | 55% |
+| waiting for the Tensix cores | 0.3% | 16% |
+| replays of recorded command lists | 82,203 | 834 |
+| `SET_ROWS`, writing the KV cache | 56% | 8% |
+| `FLASH_ATTN_EXT`, the attention | 24% | 8% |
+| `MUL_MAT` | 6% | 25% |
+
+The X280 cores can't write commands fast enough to keep the Tensix cores busy. The number of replays decides: on average, each costs 11 to 16 µs, and 14 to 24 µs more with new arguments. The KV cache is written with one replay for each token, layer, and K or V, 45,288 in a first prompt. The recording doesn't show the Tensix cores themselves.
+
+What has to follow, with the most that each step can gain:
+
+| | what | at most |
+| --- | --- | --- |
+| 1 | zones inside a single write, to see what takes its 11 to 24 µs | helps every replay |
+| 2 | the KV cache written in blocks instead of single rows. TT-NN's `fill_cache` does that from cells that are multiples of 32; later prompts start anywhere, and need a kernel of our own or single rows at their beginning | 1.8 s of a first prompt |
+| 3 | one attention for all tokens of a pass (P2 below) | 0.8 s of a first prompt |
+| 4 | fewer new arguments and fewer replays for a token (P1 below) | 23 of the 42 ms of a token |
+| 5 | record again after each step | |
+
 **Planned: faster tokens and prompts** (2026-12-28, [AccretiX#65](https://github.com/TheHPXProject/AccretiX/issues/65))
 
 Tenstorrent [publishes](https://github.com/tenstorrent/tt-metal/blob/main/models/README.md) 33.1 tokens/s for each of 32 users with Llama 3.1 8B on one P150, and [42](https://github.com/tenstorrent/tt-metal/pull/55080) after a later change; with Qwen3-4B we are at about 20 tokens/s for one conversation and 7 for each of 16. For prompts the distance is larger: [2048 tokens in 243 ms](https://github.com/tenstorrent/tt-transformers/pull/96), against 1024 in 4.25 s here. Their runs use all 8 DRAM channels of the card and 128-token prompts for the table; the nodes' Linux leaves us 4 channels. Reading the weights would take about 20 of our 49 ms per token at the 209 GB/s measured, so the memory isn't the limit yet. In this order:
 
 | | what | first, or where it stands |
 | --- | --- | --- |
-| P1 | one command list for a whole step, instead of one for each operation: about 30 of the 49 ms are writing commands or waiting for space in the queue | measure how these 30 ms split; if it is mostly waiting, P4 comes first |
+| P1 | one command list for a whole step, instead of one for each operation: about 30 of the 49 ms are writing commands or waiting for space in the queue | measured: about 23 ms are writing, 7 ms waiting ([AccretiX#96](https://github.com/TheHPXProject/AccretiX/issues/96)), so this stays before P4 |
 | P2 | prompts in blocks of more than 32 tokens, with one attention for the whole block instead of one for each token (70 of the 115 ms in the graphs of a step of 32) | TT-NN's `sdpa` as a program that can be recorded |
 | P3 | guessing tokens by looking them up in the prompt, several checked in one step: agents repeat names of tools, JSON and numbers | in the engine ([llama.cpp#23](https://github.com/TheHPXProject/llama.cpp/pull/23), merged): a third of the steps, all 66 answers right (5.5). [llama.cpp#25](https://github.com/TheHPXProject/llama.cpp/pull/25), which it needs on the card, is merged. Left: an option in AccretiX, and a run on the card |
 | P4 | the weights sharded by DRAM bank, with two readers per bank ([28% for Tenstorrent](https://github.com/tenstorrent/tt-metal/pull/55080)) | the bandwidth of a layer's products on the card |
