@@ -126,4 +126,11 @@ namespace agents {
             return steps.back().result;
         }
     };
+
+    // what tells the conversations apart, also in the engine's sessions and
+    // in the KV store
+    inline std::string conversation_key(conversation const& c)
+    {
+        return c.kind.name + '#' + std::to_string(c.number) + '#' + c.question;
+    }
 }    // namespace agents

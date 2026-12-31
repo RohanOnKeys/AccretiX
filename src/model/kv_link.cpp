@@ -95,7 +95,10 @@ namespace agents::detail {
         };
         options.lib.evict_sink = [this](std::string key, bool const stored) {
             if (stored)
-                forget(key);
+            {
+                ++evicted_;
+                drop(key);
+            }
         };
     }
 
@@ -156,14 +159,13 @@ namespace agents::detail {
         }
     }
 
-    // A conversation the engine evicted: its next request imports it from
-    // the store. One whose import is under way stays: the import brings it
-    // back. A request that came between the eviction and this report finds
-    // the conversation in the engine, and the import finds it there too;
-    // one evicted again before its request is prefilled.
-    void kv_link::forget(std::string const& key)
+    // The engine evicted the conversation, or freed its cache with a request
+    // that was cancelled. One whose import is under way stays: the import
+    // brings it back. A request that came before this report finds the
+    // conversation in the engine, and the import finds it there too; one that
+    // the engine has lost again before its request is prefilled.
+    void kv_link::drop(std::string const& key)
     {
-        ++evicted_;
         std::lock_guard<hpx::mutex> lock(known_mutex_);
         if (auto const it = known_.find(key);
             it != known_.end() && it->second.is_ready())

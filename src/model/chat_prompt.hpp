@@ -29,8 +29,4 @@ namespace agents::detail {
     // isn't known, as the call that was parsed from it.
     common_chat_templates_inputs chat_inputs(
         definition const& d, conversation const& c);
-
-    // what tells the conversations apart, also in the engine's sessions and
-    // in the KV store
-    std::string conversation_key(conversation const& c);
 }    // namespace agents::detail

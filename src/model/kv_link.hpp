@@ -58,6 +58,10 @@ namespace agents::detail {
         // as without the store.
         void restore(std::string const& key, engine& decoder);
 
+        // The engine doesn't have the conversation's cache any more: its next
+        // request imports it from the store.
+        void drop(std::string const& key);
+
         // The conversation has ended: the store forgets it, and takes none
         // of its parts until the next claim. Throws if the store refuses.
         void end(std::string const& key);
@@ -81,9 +85,6 @@ namespace agents::detail {
 
         // The store can be replaced at any time: every call takes a copy
         claimed_store current() const;
-
-        // the engine evicted the conversation, see connect
-        void forget(std::string const& key);
 
         hpx::mutex known_mutex_;
         std::map<std::string, hpx::shared_future<void>> known_;

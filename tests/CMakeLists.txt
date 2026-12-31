@@ -177,6 +177,13 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The queue of the requests to a model, by itself and with the scripted model
+add_unit_test(
+  request_queue request_queue
+  LIBRARIES accretix_agents accretix_heat
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # What all agents have in common, with an agent and the scripted model, and with
 # agents that move to the other locality
 add_unit_test(
@@ -647,6 +654,17 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
                  FAIL_REGULAR_EXPRESSION ", 0 parts added"
     )
   endfunction()
+
+  # Requests that are cancelled while the model works on them
+  add_unit_test(
+    model.cancel_request cancel_request
+    LIBRARIES accretix_agents accretix_heat
+    ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+              --model-file=${ACCRETIX_TEST_MODEL}
+  )
+  set_tests_properties(
+    model.cancel_request PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE
+  )
 
   # The performance counters of the model, which lives on a locality of its own,
   # against what the program prints for each request

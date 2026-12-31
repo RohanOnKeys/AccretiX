@@ -10,6 +10,8 @@
 
 #include "model/language_model.hpp"
 
+#include <hpx/modules/synchronization.hpp>
+
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model_counts.hpp"
@@ -40,8 +42,8 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(
-        conversation const&, std::chrono::steady_clock::time_point)
+    tool_call language_model::next_call(conversation const&,
+        std::chrono::steady_clock::time_point, hpx::stop_token const&)
     {
         no_llama();
     }

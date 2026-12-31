@@ -26,12 +26,14 @@
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model_counts.hpp"
+#include "model/request_queue.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 namespace agents {
 
@@ -69,7 +71,21 @@ namespace agents {
             // Chooses the next step for an agent. Waits for a free place first,
             // like a request to a real model. The waiting thread is suspended
             // and uses no core.
+            // Throws request_cancelled if the request is cancelled, but not if
+            // it was about to end.
             tool_call ask(conversation const& c);
+
+            // What it does with the request of a conversation (its key, see
+            // conversation_key): it may only wait for a place, which says
+            // nothing about the model.
+            request_state look(std::string const& conversation) const;
+
+            // Cancels the requests that the conversation has now, as nobody
+            // waits for the answer any more. Returns how many there were. One
+            // that waits is never worked on. One that the model works on ends
+            // after the model's current step, which can be the one that reads
+            // the whole prompt, and has its place until then.
+            std::size_t cancel(std::string const& conversation);
 
             // The conversation has its outcome, the hub won't ask for it
             // again: the language model forgets it (language_model::end).
@@ -96,6 +112,8 @@ namespace agents {
             void stop();
 
             HPX_DEFINE_COMPONENT_ACTION(model, ask)
+            HPX_DEFINE_COMPONENT_ACTION(model, look)
+            HPX_DEFINE_COMPONENT_ACTION(model, cancel)
             HPX_DEFINE_COMPONENT_ACTION(model, end)
             HPX_DEFINE_COMPONENT_ACTION(model, get_requests)
             HPX_DEFINE_COMPONENT_ACTION(model, get_counts)
@@ -103,7 +121,11 @@ namespace agents {
             HPX_DEFINE_COMPONENT_ACTION(model, stop)
 
         private:
-            hpx::counting_semaphore_var<> places_{1};
+            // Thinks about a request, for the script. Throws request_cancelled
+            // if it is cancelled.
+            void think(hpx::stop_token const& cancelled) const;
+
+            request_queue queue_{1};
             std::shared_ptr<language_model> language_model_;
             std::chrono::microseconds think_time_{0};
             std::atomic<std::size_t> requests_{0};
@@ -129,6 +151,16 @@ namespace agents {
         hpx::future<tool_call> ask(conversation const& c) const
         {
             return hpx::async<server::model::ask_action>(this->get_id(), c);
+        }
+        hpx::future<request_state> look(std::string const& conversation) const
+        {
+            return hpx::async<server::model::look_action>(
+                this->get_id(), conversation);
+        }
+        hpx::future<std::size_t> cancel(std::string const& conversation) const
+        {
+            return hpx::async<server::model::cancel_action>(
+                this->get_id(), conversation);
         }
         hpx::future<void> end(conversation const& c) const
         {
@@ -162,6 +194,10 @@ namespace agents {
 
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::model::ask_action, agents_model_ask_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::model::look_action, agents_model_look_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    agents::server::model::cancel_action, agents_model_cancel_action)
 HPX_REGISTER_ACTION_DECLARATION(
     agents::server::model::end_action, agents_model_end_action)
 HPX_REGISTER_ACTION_DECLARATION(agents::server::model::get_requests_action,

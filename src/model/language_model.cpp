@@ -22,6 +22,7 @@
 #include "model/prefix_stats.hpp"
 #include "model/prompt_tokens.hpp"
 #include "model/reply_parsing.hpp"
+#include "model/request_queue.hpp"
 
 // llama.cpp: the model and its chat templates, and its HPX engine
 #include "chat.h"
@@ -179,7 +180,7 @@ namespace agents {
         void run();
 
         // Hands a request to the engine. Throws once it was stopped.
-        hpx::future<request_result> submit(submit_request request);
+        submit_handle submit(submit_request request);
 
         // The router asks once for each question: its cache isn't kept.
         bool keeps_session(conversation const& c) const
@@ -269,13 +270,12 @@ namespace agents {
             running.wait();
     }
 
-    hpx::future<request_result> language_model::impl::submit(
-        submit_request request)
+    submit_handle language_model::impl::submit(submit_request request)
     {
         std::lock_guard<hpx::mutex> lock(stop_mutex);
         if (stopped)
             throw std::runtime_error("the language model was stopped");
-        return decoder->submit_request(std::move(request)).result;
+        return decoder->submit_request(std::move(request));
     }
 
     language_model::impl::~impl()
@@ -292,18 +292,23 @@ namespace agents {
     language_model::~language_model() = default;
 
     tool_call language_model::next_call(conversation const& c,
-        std::chrono::steady_clock::time_point const asked)
+        std::chrono::steady_clock::time_point const asked,
+        hpx::stop_token const& cancelled)
     {
         impl& m = *impl_;
         llama_vocab const* const vocab = m.llama.vocab();
         definition const& d = get_definition(c.kind);
         bool const keep = m.keeps_session(c);
-        std::string const key = detail::conversation_key(c);
+        std::string const key = conversation_key(c);
 
         // the chat, with the tools, as the template of the model writes it
         common_chat_session session(
             m.llama.templates(), vocab, detail::chat_inputs(d, c));
 
+        // Not for a request that was cancelled just now: nobody may be left
+        // who ends the conversation again
+        if (cancelled.stop_requested())
+            throw request_cancelled();
         if (keep && m.store)
             m.store->restore(key, *m.decoder);
 
@@ -333,8 +338,26 @@ namespace agents {
             m.counts.start_request();
             auto const ended =
                 hpx::experimental::scope_exit([&m] { m.counts.end_request(); });
-            return m.submit(std::move(request)).get();
+            // The import from the store can take a while
+            if (cancelled.stop_requested())
+                throw request_cancelled();
+            submit_handle submitted = m.submit(std::move(request));
+
+            // The engine ends it after its current step, and frees the
+            // conversation's cache
+            hpx::stop_callback const cancel(
+                cancelled, [&m, token = submitted.token] {
+                    m.decoder->cancel_request(token);
+                });
+            return submitted.result.get();
         }();
+        if (result.status == request_status::cancelled)
+        {
+            // so the next request of the conversation has to import it
+            if (keep && m.store)
+                m.store->drop(key);
+            throw request_cancelled();
+        }
         m.counts.add_request(engine_time(asked), result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
@@ -366,7 +389,7 @@ namespace agents {
         impl& m = *impl_;
         if (!m.keeps_session(c))
             return;
-        std::string const key = detail::conversation_key(c);
+        std::string const key = conversation_key(c);
 
         // The engine frees the conversation's cache at once, and returns
         // once its parts on their way are sent: a later eviction doesn't
