@@ -173,7 +173,7 @@ def leave_during_restart(command, env):
     for delay in (0, 0.3, 0.6, 1, 1.5):
         with tempfile.TemporaryFile() as log:
             client = Client(
-                command + ["--start-localities=2", "--start-timeout=10"],
+                command + ["--start-localities=2", "--start-timeout=60"],
                 env=env, stderr=log)
             client.initialize()
             kill_instance(client.server)
@@ -182,9 +182,9 @@ def leave_during_restart(command, env):
             time.sleep(delay)
             client.server.stdin.close()
             client.server.wait(2 * SOON)
-            # Nobody knows a locality yet that was just being started: it ends
-            # itself, after up to twice its start timeout
-            end = time.monotonic() + 25
+            # Also a locality that was just being started: it is in the list of
+            # processes, or finds that there is none any more
+            end = time.monotonic() + SOON
             while started_by(env["TMPDIR"]):
                 if time.monotonic() > end:
                     return False

@@ -103,6 +103,9 @@ namespace accretix {
         std::filesystem::path const url_file_ = directory_.path() / "url";
         std::filesystem::path const processes_file_ =
             directory_.path() / "processes";
+        // what end_left_behind() has made of it
+        std::filesystem::path const to_end_file_ =
+            directory_.path() / "processes-to-end";
         std::string const token_;
         child_process process_;
         std::optional<mcp::Client> client_;
