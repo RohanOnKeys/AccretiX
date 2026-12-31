@@ -12,6 +12,7 @@
 
 #include "agents/process_end.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -29,6 +30,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace agents::detail {
@@ -297,19 +299,46 @@ namespace agents::detail {
             hpx::process::initializers::bind_stdout(output));
     }
 
-    void add_to_list(std::string const& file, listed_process const& process)
+    void create_list(std::string const& file)
     {
-        int const list = ::open(
-            file.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+        int const list =
+            ::open(file.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         if (list == -1)
+            throw std::runtime_error("can't create " + file);
+        ::close(list);
+    }
+
+    bool is_file(int const open_file, std::string const& name)
+    {
+        struct ::stat opened = {};
+        struct ::stat named = {};
+        return ::fstat(open_file, &opened) == 0 &&
+            ::stat(name.c_str(), &named) == 0 &&
+            opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+    }
+
+    bool add_to_list(std::string const& file, listed_process const& process)
+    {
+        int const list = ::open(file.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
+        if (list == -1)
+        {
+            if (errno == ENOENT)
+                return false;
             throw std::runtime_error("can't open " + file);
+        }
 
         // at once, so that no other line gets in between
         std::string const line = to_line(process);
         ssize_t const written = ::write(list, line.data(), line.size());
+
+        // Looked at after the line is there: a list that is renamed later is
+        // read with it
+        bool const in_use = is_file(list, file);
         ::close(list);
-        if (written != static_cast<ssize_t>(line.size()))
+
+        if (in_use && written != static_cast<ssize_t>(line.size()))
             throw std::runtime_error("can't write " + file);
+        return in_use;
     }
 
     std::size_t end_listed(

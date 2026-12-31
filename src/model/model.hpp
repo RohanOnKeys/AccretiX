@@ -156,6 +156,14 @@ namespace agents {
             return hpx::async<server::model::stop_action>(this->get_id());
         }
     };
+
+    // Loading a language model takes long, and nobody wants it in a recording
+    // of the questions. With --hpx:ini=hpx.tracing.enabled=0, HPX doesn't record
+    // when the program starts. A model turns that on where it lives once it is
+    // created, and this does so here, without waiting for it. If it can't be
+    // created, nothing changes. Without the setting everything is recorded from
+    // the start, and this has no effect.
+    void trace_from_creation(model const& m);
 }    // namespace agents
 
 HPX_REGISTER_ACTION_DECLARATION(

@@ -152,8 +152,18 @@ namespace accretix {
 
     mcp::Task<bool> instance::end_left_behind()
     {
+        // From here on, a locality that is just starting finds no list any
+        // more, and ends itself. (The second time, there is no such file.)
         std::error_code ec;
-        if (fs::file_size(processes_file_, ec) == 0 || ec)
+        fs::rename(processes_file_, to_end_file_, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory)
+        {
+            std::fprintf(stderr,
+                "accretix_mcp: can't end what AccretiX has left behind: %s\n",
+                ec.message().c_str());
+            co_return false;
+        }
+        if (fs::file_size(to_end_file_, ec) == 0 || ec)
             co_return true;    // it hasn't started any
         try
         {
@@ -162,7 +172,7 @@ namespace accretix {
             // so does bh-host-keeper, which looks like AccretiX.
             close_files_on_exec();
             child_process ending(
-                {program(), "--end-processes=" + processes_file_.string(),
+                {program(), "--end-processes=" + to_end_file_.string(),
                     "--hpx:threads=1"},
                 "ACCRETIX_MCP_TOKEN=");
 
@@ -177,7 +187,7 @@ namespace accretix {
             // kills it if it still runs
             if (ending.finish(std::chrono::seconds(0)) == 0)
             {
-                fs::remove(processes_file_, ec);
+                fs::remove(to_end_file_, ec);
                 co_return true;
             }
             std::fprintf(stderr,
