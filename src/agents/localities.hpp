@@ -92,9 +92,16 @@ namespace agents {
         std::vector<std::string> arguments;
 
         // Lists the processes of the localities, for whoever has to end them
-        // if this program fails (see end_listed() in process_end.hpp). Empty:
-        // no list
+        // if this program fails (see end_listed() in process_end.hpp), once
+        // they have connected. Empty: no list
         std::string processes_file;
+
+        // The localities on this machine list themselves before HPX starts (see
+        // main()): one that is still connecting when this program fails is
+        // known then as well. Whoever ends them has to rename the file first.
+        // Not with a card: a locality may be opening it, and shouldn't be
+        // killed.
+        bool list_early = false;
 
         // HPX worker threads of each locality, but for the hub's and the
         // model's

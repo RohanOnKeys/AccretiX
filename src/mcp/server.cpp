@@ -168,6 +168,7 @@ namespace {
         constexpr std::string_view port_option = "--http=";
         constexpr std::string_view url_file_option = "--http-url-file=";
         constexpr std::string_view restarts_option = "--restarts=";
+        constexpr std::string_view list_early_option = "--list-early";
         std::optional<std::string> port;
         std::optional<std::string> url_file;
         std::optional<std::string> restarts;
@@ -178,8 +179,8 @@ namespace {
                 url_file = argument.substr(url_file_option.size());
             else if (argument.starts_with(restarts_option))
                 restarts = argument.substr(restarts_option.size());
-            else
-                return false;
+            else if (!argument.starts_with(list_early_option))
+                return false;    // (that one is decided below)
             return true;
         });
 
@@ -200,6 +201,12 @@ namespace {
                 "accretix_mcp: AccretiX may use a card, so it won't be started "
                 "again after a failure\n");
         }
+        // A locality that is still starting would be in the way of the next
+        // AccretiX, so it has to be known. Not without restarts: there may be a
+        // card that uses_card() doesn't see, and a locality that is opening it
+        // shouldn't be killed. It ends itself later.
+        if (own.restarts != 0)
+            arguments.insert(arguments.begin(), std::string(list_early_option));
         own.http = to_http_options(port, url_file);
         return own;
     }
