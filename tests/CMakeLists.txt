@@ -157,6 +157,15 @@ if(ACCRETIX_WITH_PYTHON)
       --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py
       "--refused=the name of AccretiX's own agent"
   )
+
+  # A tool that must not run twice, with agents, hubs and stores that are lost
+  add_unit_test(
+    not_twice not_twice
+    TIMEOUT 120
+    LIBRARIES accretix_agents accretix_heat HPX::wrap_main
+    ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+              --hpx:ini=accretix.python_tools!=${python_files}/not_twice.py
+  )
 endif()
 
 # The script of the rod with the wordings of the questions it accepts
@@ -590,6 +599,17 @@ if(ACCRETIX_WITH_PYTHON)
   set_tests_properties(
     demo.python_data_checkpoint PROPERTIES FAIL_REGULAR_EXPRESSION
                                            "next conversation store is empty"
+  )
+
+  # The same rod, whose values must not be read twice for the same call: all
+  # answers are right, also if it isn't known whether a tool has run
+  add_demo_test(
+    python_once_all 4 --python-tools=${python_files}/heated_rod_once.py
+    KIND heated_rod_once --park-every=2 --move-every=3 --lose-every=5
+  )
+  add_demo_test(
+    python_once_kill_replace 1 --python-tools=${python_files}/heated_rod_once.py
+    KIND heated_rod_once ${started_localities} --kill-every=15 --replace-gone
   )
 
   # the name of the file is in the error, also on the command line
