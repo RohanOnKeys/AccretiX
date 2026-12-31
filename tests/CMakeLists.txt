@@ -194,15 +194,13 @@ add_unit_test(
 
 # A started locality that finds no list of processes ends at once: whoever ends
 # those in the list has begun already (--list-early)
-add_test(NAME list_gone
-         COMMAND accretix --hpx:connect
-                 "--processes-file=${CMAKE_CURRENT_BINARY_DIR}/no_such_list"
+add_test(
+  NAME list_gone
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/list_gone_test.py"
+    $<TARGET_FILE:accretix>
 )
-set_tests_properties(
-  list_gone
-  PROPERTIES TIMEOUT 20 PASS_REGULAR_EXPRESSION
-             "a started locality ends, as AccretiX has failed meanwhile"
-)
+set_tests_properties(list_gone PROPERTIES TIMEOUT 60)
 
 # The client of the program that keeps the card open, with a stand-in for that
 add_unit_test(

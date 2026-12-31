@@ -48,6 +48,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -68,6 +69,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -410,7 +413,8 @@ namespace {
                 vm.count("tensix") == 0 ||
                     !vm["tensix"].as<std::string>().starts_with("card")},
             need{"--list-early needs --processes-file",
-                on("list-early"), vm.count("processes-file") != 0},
+                on("list-early"), vm.count("processes-file") != 0 &&
+                    !vm["processes-file"].as<std::string>().empty()},
             need{"--list-early doesn't work with a card: a locality that is "
                  "opening it could be killed",
                 on("list-early"), vm["hold-card"].as<std::string>().empty() &&
@@ -505,11 +509,11 @@ namespace {
             lo.leave_timeout = std::chrono::seconds(120);
 
         if (vm.count("processes-file") != 0)
+            lo.processes_file = vm["processes-file"].as<std::string>();
+        if (!lo.processes_file.empty())    // the started localities get it too
         {
-            // the started localities get it as well
-            lo.processes_file = std::filesystem::absolute(
-                vm["processes-file"].as<std::string>())
-                                    .string();
+            lo.processes_file =
+                std::filesystem::absolute(lo.processes_file).string();
         }
 
         lo.list_early = vm["list-early"].as<bool>();
@@ -1575,6 +1579,17 @@ namespace {
         return desc;
     }
 
+    // Prints why this process isn't in the list of processes. Nobody would end
+    // it, so it must not wait for somebody who has stopped reading stderr:
+    // after a second, SIGALRM ends it.
+    void report_unlisted(char const* const what)
+    {
+        std::signal(SIGALRM, SIG_DFL);
+        ::alarm(1);
+        std::fprintf(stderr, "%s\n", what);
+        ::alarm(0);
+    }
+
     // A locality that was started on this machine lists itself for
     // --end-processes, if locality 0 asks for it (--list-early). Before HPX
     // starts: if locality 0 fails while this one is still connecting, nobody
@@ -1599,17 +1614,18 @@ namespace {
             if (agents::detail::add_to_list(
                     file, {.identity = agents::detail::this_process()}))
                 return true;
-            std::fprintf(stderr,
-                "a started locality ends, as AccretiX has failed meanwhile\n");
+            report_unlisted(
+                "a started locality ends, as AccretiX has failed meanwhile");
             return false;
         }
         catch (std::exception const& e)
         {
             // it works without that
-            std::fprintf(stderr,
-                "a started process isn't listed, and may be left behind if "
-                "locality 0 fails: %s\n",
-                e.what());
+            report_unlisted(
+                hpx::util::format("a started process isn't listed, and may be "
+                                  "left behind if locality 0 fails: {}",
+                    e.what())
+                    .c_str());
             return true;
         }
     }
