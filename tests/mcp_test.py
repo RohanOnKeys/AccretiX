@@ -74,8 +74,20 @@ class Client:
         self.send("notifications/initialized", notification=True)
 
 
+def command_line(pid):
+    """Empty for a process that has ended."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
 def children_of(pid):
-    """The processes started by any thread of the given one."""
+    """The programs started by any thread of the given process. A child with
+    the command line of its parent isn't one: it hasn't started its program
+    yet, or never will, as the process that HPX's Blackhole parcelport forks to
+    keep the host's memory (bh-host-keeper)."""
     children = []
     for thread in os.listdir(f"/proc/{pid}/task"):
         try:
@@ -84,7 +96,9 @@ def children_of(pid):
                 children += [int(child) for child in f.read().split()]
         except FileNotFoundError:
             pass    # the thread has just ended
-    return children
+    own = command_line(pid)
+    return [child for child in children
+            if command_line(child) not in (b"", own)]
 
 
 def main():

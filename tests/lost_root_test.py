@@ -31,6 +31,18 @@ ENDS = {"joining": ["exit code 1", f"signal {int(signal.SIGABRT)}"],
 LIMIT = 20
 
 
+def next_ended():
+    """The process, name and status of a child that has ended, the process is
+    0 if there is none."""
+    ended = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if ended is None:
+        return 0, "", 0
+    # the name is there only until somebody has waited for the process
+    with open(f"/proc/{ended.si_pid}/comm", encoding="utf-8") as f:
+        name = f.read().strip()
+    return ended.si_pid, name, os.waitpid(ended.si_pid, 0)[1]
+
+
 def main():
     when, *command = sys.argv[1:]
 
@@ -50,10 +62,12 @@ def main():
     start = time.monotonic()
     while time.monotonic() - start < LIMIT:
         try:
-            pid, status = os.waitpid(-1, os.WNOHANG)
+            pid, name, status = next_ended()
         except ChildProcessError:
             sys.exit("there was no started locality")
-        if pid != 0:
+        # with HPX's Blackhole parcelport, this process also inherits the one
+        # that keeps the memory of locality 0
+        if pid != 0 and name != "bh-host-keeper":
             how = (f"signal {os.WTERMSIG(status)}" if os.WIFSIGNALED(status)
                    else f"exit code {os.WEXITSTATUS(status)}")
             print(f"the started locality ended after "

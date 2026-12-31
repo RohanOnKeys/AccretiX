@@ -80,17 +80,20 @@ def kill_instance_with_open_call(command, **options):
 
 
 def started_by(directory):
-    """The processes that run with this TMPDIR, except for the server."""
+    """The processes that run with this TMPDIR, except for the server, and for
+    the one with which HPX's Blackhole parcelport keeps the host's memory: that
+    ends by itself, once no node can write there anymore."""
     found = []
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/environ", "rb") as f:
                 variables = f.read().split(b"\0")
             with open(f"/proc/{pid}/stat") as f:
-                state = f.read().rsplit(")", 1)[1].split()[0]
+                name, state = f.read().split("(", 1)[1].rsplit(")", 1)
         except OSError:
             continue
-        if f"TMPDIR={directory}".encode() in variables and state != "Z":
+        if (f"TMPDIR={directory}".encode() in variables
+                and state.split()[0] != "Z" and name != "bh-host-keeper"):
             found.append(int(pid))
     return found
 
