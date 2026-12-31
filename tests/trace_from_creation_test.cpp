@@ -55,9 +55,10 @@ namespace {
 
         // no language model has this file, nor can one be created without
         // llama.cpp
+        agents::language_model_options nowhere;
+        nowhere.path = "/nowhere/model.gguf";
         agents::model failed = hpx::new_<agents::model>(
-            hpx::named_target(where, hpx::find_root_locality()),
-            agents::language_model_options{.path = "/nowhere/model.gguf"});
+            hpx::named_target(where, hpx::find_root_locality()), nowhere);
         agents::trace_from_creation(failed);
         bool thrown = false;
         try
