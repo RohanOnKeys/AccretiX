@@ -177,6 +177,14 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# Recording starts with the model, here and on the other locality. Only an HPX
+# with Tracy can leave out what comes before.
+add_unit_test(
+  trace_from_creation trace_from_creation MOVED
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # What all agents have in common, with an agent and the scripted model, and with
 # agents that move to the other locality
 add_unit_test(

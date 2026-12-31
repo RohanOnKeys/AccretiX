@@ -269,6 +269,10 @@ namespace agents {
         // locality_options::leave_timeout of locality 0, in seconds
         constexpr char const* leave_timeout_entry = "accretix.leave_timeout";
 
+        // Whether HPX records from the start, see trace_from_creation in
+        // model/model.hpp
+        constexpr char const* tracing_entry = "hpx.tracing.enabled";
+
         // The configuration entry that locality 0 has given to this locality
         std::chrono::seconds get_seconds(
             char const* const entry, std::chrono::seconds const otherwise)
@@ -1240,6 +1244,13 @@ namespace agents {
             "--hpx:ini={}!={}", startup_timeout_entry, time_left.count()));
         arguments.push_back(hpx::util::format("--hpx:ini={}!={}",
             leave_timeout_entry, options.leave_timeout.count()));
+
+        // Where no model will turn the recording on, it is on from the start,
+        // also if this process has HPX_TRACING_ENABLED=0 in its environment,
+        // which a new one on this machine inherits
+        arguments.push_back(hpx::util::format("--hpx:ini={}!={}", tracing_entry,
+            how.gets_model ? hpx::get_config_entry(tracing_entry, "1") :
+                             std::string("1")));
 
         std::vector<hpx::id_type> const known = hpx::find_all_localities();
 

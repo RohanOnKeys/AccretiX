@@ -151,7 +151,8 @@ namespace {
     {
         return {.threads = (std::max) (vm["locality-threads"].as<std::size_t>(),
                     has_model ? model_threads(vm) : 0),
-            .on_hosts = lives_on_hosts(vm, option)};
+            .on_hosts = lives_on_hosts(vm, option),
+            .gets_model = has_model};
     }
 
     agents::locality_options::own_locality hub_locality_from(
@@ -1051,7 +1052,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         kv_store_id = make_kv_store(hpx::find_here());
     }
 
-    // Each model that is created is the one that the performance counters show
+    // Each model that is created is the one that the performance counters show,
+    // and what comes before it may be left out of a recording
     agents::model_maker const make_model =
         [make = state && make_kv_store ?
                 model_maker_from(vm, *state, weights) :
@@ -1059,6 +1061,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
             hpx::id_type const& where) {
             agents::model m = make(where);
             agents::count_model(m);
+            agents::trace_from_creation(m);
             return m;
         };
 
