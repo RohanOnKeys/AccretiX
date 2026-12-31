@@ -21,6 +21,20 @@ The design of AccretiX's KV store (2026-12-24), the component behind the KV back
   3. submits the request.
 - **A restored cache is the same byte for byte** (InferX: 120 of 120 rebuilt states), so the answers are those of a kept cache. Prefilling again after an eviction would change the batch shape and, with Q4_K weights, the logits.
 
+## Import or compute again
+
+Importing a conversation isn't always the faster way: on the Tensix cores prompts are fast, and the link between the card and the host can be slow. With `--model-kv-restore=fastest`, the default, the model chooses for each conversation, after an eviction as well as after the loss of the model before it:
+
+- **What it measures:** the time of its imports for each token, from the request to the store until the cache is there, and the time of the engine's steps for each token of a prompt. Older measurements count less and less (`kv_costs`). Both contain what else goes on at the time.
+- **What it compares:** the import of all tokens of the prompt with the computation of those that it doesn't have. With `--model-shared-prefixes` it has the beginning that the prompt shares with the last one of the same kind of agent.
+- **As long as one of the times is unknown, it imports.** Until the first import is measured, only one runs at a time, so that the choice is there for the second one, also if a new model needs all conversations at once.
+- **The next model starts with these times.** The model sends them to the store with each part, and the store gives them to the model that claims it next.
+- **It tries again:** while conversations are computed again, no import is measured. With each of them the model takes imports for 5 % faster than before, until it tries one. If that takes twice as long as computing, it is tried again after 14 conversations.
+
+A conversation that is computed again is also sent to the store again, from its beginning. That goes on in the background and isn't part of the comparison.
+
+Computing a conversation again can change its next answers, see above. For runs that have to give the same tokens each time, `--model-kv-restore=import` always imports; `compute` never does, to compare the two.
+
 ## Trims
 
 Reusing the longest common prefix trims what the engine kept past `matched`, but leaves the cache of `[0, matched)` unchanged, so the store's parts of that range stay right. Each part carries `from` and a hash of the session's tokens before `from`. On an append whose hash matches, the store cuts the session back to `from` first. The engine's next part then starts at the kept prefix ([llama.cpp#9](https://github.com/TheHPXProject/llama.cpp/pull/9), [AccretiX#17](https://github.com/TheHPXProject/AccretiX/pull/17)).

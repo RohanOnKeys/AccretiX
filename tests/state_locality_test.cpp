@@ -92,7 +92,7 @@ namespace {
     void add_parts(agents::state_locality::in_use const& stores)
     {
         agents::kv_store const store(stores.kv_store);
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         store.add_part(synthetic::make_part(tokens, 0, 12, "a"), owner).get();
         store.add_part(synthetic::make_part(tokens, 12, 20, "a"), owner).get();
     }

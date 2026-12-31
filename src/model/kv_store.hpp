@@ -23,6 +23,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#include "model/kv_costs.hpp"
 #include "model/kv_store_stats.hpp"
 #include "model/session_parts_store.hpp"
 
@@ -38,6 +39,14 @@
 #include <vector>
 
 namespace agents {
+
+    // What a model gets when it claims the KV store. An aggregate, so that HPX
+    // can serialize it without further code.
+    struct kv_claim
+    {
+        std::uint64_t owner = 0;    // the new owner epoch
+        kv_costs costs;             // what the model before this one measured
+    };
 
     namespace server {
 
@@ -86,9 +95,9 @@ namespace agents {
             }
 
             // see the client below
-            std::uint64_t claim();
+            kv_claim claim();
             session_parts_store::added add_part(
-                session_part part, std::uint64_t owner);
+                session_part part, std::uint64_t owner, kv_costs costs);
             std::vector<session_part> parts(std::string session_id,
                 std::optional<session_kv_layout> layout) const;
             void erase(std::string session_id, std::uint64_t owner);
@@ -110,6 +119,7 @@ namespace agents {
               , owner_(rhs.owner_)
               , ended_(std::move(rhs.ended_))
               , parts_directory_(std::move(rhs.parts_directory_))
+              , costs_(rhs.costs_)
             {
             }
             kv_store& operator=(kv_store&&) = delete;
@@ -131,7 +141,7 @@ namespace agents {
                 std::unique_lock<hpx::mutex> l(mtx_, std::defer_lock);
                 if (checkpoint)
                     l.lock();
-                ar & store_ & added_ & refused_ & owner_ & ended_;
+                ar & store_ & added_ & refused_ & owner_ & ended_ & costs_;
             }
 
         private:
@@ -148,6 +158,7 @@ namespace agents {
             // the sessions erased since the last claim
             std::set<std::string> ended_;
             std::string parts_directory_;    // see the constructor
+            kv_costs costs_;                 // from the last part
 
             // throws if `owner` isn't the current owner epoch
             void check_owner(std::uint64_t owner, char const* what) const;
@@ -176,7 +187,7 @@ namespace agents {
         // Makes the caller the store's owner: returns a new owner epoch,
         // for add_part and erase. Writes with an earlier one are refused
         // from now on, and erased sessions take parts again.
-        hpx::future<std::uint64_t> claim() const
+        hpx::future<kv_claim> claim() const
         {
             return hpx::async<server::kv_store::claim_action>(this->get_id());
         }
@@ -184,12 +195,13 @@ namespace agents {
         // Adds a part of a session, see session_parts_store::add. The
         // future holds an error if the store refused the part (also for an
         // earlier owner epoch, or a session erased since the last claim);
-        // the session in the store is then as it was.
-        hpx::future<session_parts_store::added> add_part(
-            session_part part, std::uint64_t owner) const
+        // the session in the store is then as it was. The costs are for the
+        // model that claims the store next.
+        hpx::future<session_parts_store::added> add_part(session_part part,
+            std::uint64_t owner, kv_costs const& costs = {}) const
         {
             return hpx::async<server::kv_store::add_part_action>(
-                this->get_id(), std::move(part), owner);
+                this->get_id(), std::move(part), owner, costs);
         }
 
         // The session's parts, see session_parts_store::parts. With a layout

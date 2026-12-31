@@ -37,6 +37,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -181,6 +183,28 @@ namespace agents {
             return c.kind.name != router_name;
         }
 
+        // How many tokens the prompt has in common with the last one of another
+        // conversation with the same kind of agent: the engine has them
+        // already, if it shares the beginnings of prompts
+        std::size_t shared_tokens(std::string const& kind,
+            std::string const& key, std::vector<llama_token> const& prompt)
+        {
+            if (!llama.shares_prefixes())
+                return 0;
+            std::lock_guard<hpx::mutex> lock(last_mutex);
+            last_prompt& last = last_prompts[kind];
+            if (last.key != key)
+            {
+                auto const common =
+                    std::ranges::mismatch(last.tokens, prompt).in1;
+                last.shared = static_cast<std::size_t>(
+                    std::distance(last.tokens.begin(), common));
+                last.key = key;
+                last.tokens = prompt;
+            }
+            return last.shared;
+        }
+
         // counts, llama and store, which the engine uses, come before it, so
         // that they outlive it.
         running_counts counts;
@@ -200,6 +224,16 @@ namespace agents {
         bool stopped = false;
 
         std::atomic<std::int32_t> next_request{0};
+
+        // see shared_tokens
+        struct last_prompt
+        {
+            std::string key;    // of the conversation
+            std::vector<llama_token> tokens;
+            std::size_t shared = 0;    // with the conversation before
+        };
+        hpx::mutex last_mutex;
+        std::map<std::string, last_prompt> last_prompts;    // for each kind
     };
 
     language_model::impl::impl(language_model_options const& options)
@@ -215,10 +249,12 @@ namespace agents {
         run_options.lib.enable_responsiveness_timing = true;
         run_options.lib.step_sink = [this](step_report const& step) {
             counts.add_step(step);
+            if (store && step.prompt_tokens != 0)
+                store->add_prefill(step.prompt_tokens, step.duration_us);
         };
         if (options.kv_store)
         {
-            store.emplace(options.kv_store, options.times);
+            store.emplace(options.kv_store, options.restore, options.times);
             store->connect(run_options);
         }
 
@@ -298,9 +334,6 @@ namespace agents {
         common_chat_session session(
             m.llama.templates(), vocab, detail::chat_inputs(d, c));
 
-        if (keep && m.store)
-            m.store->restore(key, *m.decoder);
-
         std::vector<llama_token> const generation_prompt =
             detail::tokenize_with_special(vocab, session.generation_prompt());
 
@@ -313,6 +346,15 @@ namespace agents {
             request.prompt_tokens = detail::with_generation_prompts(
                 request.prompt_tokens, generation_prompt);
             request.session_id = key;
+        }
+        if (keep && m.store)
+        {
+            m.store->restore(key,
+                {.tokens = request.prompt_tokens.size(),
+                    .shared = m.shared_tokens(
+                        c.kind.name, key, request.prompt_tokens),
+                    .begun = !c.steps.empty()},
+                *m.decoder);
         }
         std::vector<llama_token> prompt;
         if (m.prefix)

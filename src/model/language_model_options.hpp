@@ -9,9 +9,19 @@
 #include <hpx/modules/naming_base.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace agents {
+
+    // How the cache of a conversation comes back that the model lacks, after an
+    // eviction or from a model before this one
+    enum class kv_restore : std::uint8_t
+    {
+        fastest,       // the way that is probably faster, see kv_costs.hpp
+        from_store,    // always from the KV store, if it has it
+        compute        // always computed again; for measurements
+    };
 
     // How the language model (language_model.hpp) is set up. An aggregate,
     // so that HPX can serialize it without further code (for at most 15
@@ -74,6 +84,9 @@ namespace agents {
         // the CPU computes them. Among tokens with equal logits, a device
         // may take another one than the host does.
         bool sample_on_device = false;
+
+        // How the conversations come back from the KV store
+        kv_restore restore = kv_restore::fastest;
 
         // Whether the model prints a line for each request, with how long it
         // has waited, read its prompt, and written its reply, and one for
