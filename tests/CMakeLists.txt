@@ -791,13 +791,18 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       --agents=4
       --max-steps=1
       --require-right=0
-      QUESTIONS
-      three.txt
+      QUESTIONS three.txt
+    )
+    set_tests_properties(
+      demo.model.guess_fillers PROPERTIES TIMEOUT 900 WORKING_DIRECTORY
+                                          "${PROJECT_BINARY_DIR}"
     )
     set_tests_properties(
       demo.model.guess_fillers
-      PROPERTIES TIMEOUT 900 WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"
-                 PASS_REGULAR_EXPRESSION "filled up steps with [1-9][0-9]* more"
+      PROPERTIES PASS_REGULAR_EXPRESSION
+                 "filled up steps with [1-9][0-9]* more"
+                 FAIL_REGULAR_EXPRESSION
+                 "names of agents left;questions weren't answered"
     )
   endif()
 
