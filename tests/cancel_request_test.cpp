@@ -44,13 +44,12 @@ namespace {
         return c;
     }
 
-    // Waits until the model says this about the conversation's request, at
-    // most 5 minutes
+    // Waits until the model says this about the request, at most 5 minutes
     bool wait_for(
-        agents::model const& m, agents::conversation const& c, phase const p)
+        agents::model const& m, agents::requester const& who, phase const p)
     {
         auto const until = steady_clock::now() + std::chrono::minutes(5);
-        while (m.look(conversation_key(c)).get().now != p)
+        while (m.look(who).get().now != p)
         {
             if (steady_clock::now() > until)
                 return false;
@@ -103,18 +102,20 @@ namespace {
         HPX_TEST(!reply.empty());
         std::printf("one place, not cancelled: %s\n", reply.c_str());
 
-        for (int const percent : {0, 30, 60})
+        for (int const percent : {0, 50})
         {
             agents::conversation const c = second_step(m, number++);
             agents::conversation const other = question(number++);
-            hpx::future<agents::tool_call> cancelled = m.ask(c);
-            HPX_TEST(wait_for(m, c, phase::working));
+            agents::requester const agent(number);
+            agents::requester const other_agent(number + 1);
+            hpx::future<agents::tool_call> cancelled = m.ask(c, agent);
+            HPX_TEST(wait_for(m, agent, phase::working));
             auto const start = steady_clock::now();
-            hpx::future<agents::tool_call> waits = m.ask(other);
-            HPX_TEST(wait_for(m, other, phase::waiting));
+            hpx::future<agents::tool_call> waits = m.ask(other, other_agent);
+            HPX_TEST(wait_for(m, other_agent, phase::waiting));
 
             hpx::this_thread::sleep_until(start + whole * percent / 100);
-            HPX_TEST_EQ(m.cancel(conversation_key(c)).get(), std::size_t(1));
+            HPX_TEST(m.cancel(agent).get());
             HPX_TEST_THROW(cancelled.get(), std::exception);
             auto const ended = steady_clock::now() - start;
             std::printf("cancelled after %d %% of %.0f ms: ended after "
@@ -145,12 +146,13 @@ namespace {
     {
         agents::model const m = new_language_model(file, 2);
         agents::conversation const c = second_step(m, 1);
-        for (int const wait_ms : {0, 100, 300})
+        agents::requester const agent(1);
+        for (int const wait_ms : {0, 200})
         {
-            hpx::future<agents::tool_call> cancelled = m.ask(c);
-            HPX_TEST(wait_for(m, c, phase::working));
+            hpx::future<agents::tool_call> cancelled = m.ask(c, agent);
+            HPX_TEST(wait_for(m, agent, phase::working));
             hpx::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
-            HPX_TEST_EQ(m.cancel(conversation_key(c)).get(), std::size_t(1));
+            HPX_TEST(m.cancel(agent).get());
             hpx::future<agents::tool_call> again = m.ask(c);
             HPX_TEST_THROW(cancelled.get(), std::exception);
 

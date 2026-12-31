@@ -299,7 +299,7 @@ namespace agents {
         llama_vocab const* const vocab = m.llama.vocab();
         definition const& d = get_definition(c.kind);
         bool const keep = m.keeps_session(c);
-        std::string const key = conversation_key(c);
+        std::string const key = detail::conversation_key(c);
 
         // the chat, with the tools, as the template of the model writes it
         common_chat_session session(
@@ -389,7 +389,7 @@ namespace agents {
         impl& m = *impl_;
         if (!m.keeps_session(c))
             return;
-        std::string const key = conversation_key(c);
+        std::string const key = detail::conversation_key(c);
 
         // The engine frees the conversation's cache at once, and returns
         // once its parts on their way are sent: a later eviction doesn't

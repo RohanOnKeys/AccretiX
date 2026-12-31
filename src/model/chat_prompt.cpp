@@ -178,4 +178,9 @@ namespace agents::detail {
         inputs.add_generation_prompt = true;
         return inputs;
     }
+
+    std::string conversation_key(conversation const& c)
+    {
+        return hpx::util::format("{}#{}#{}", c.kind.name, c.number, c.question);
+    }
 }    // namespace agents::detail

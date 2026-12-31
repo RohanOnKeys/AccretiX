@@ -33,7 +33,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <string>
 
 namespace agents {
 
@@ -70,22 +69,22 @@ namespace agents {
 
             // Chooses the next step for an agent. Waits for a free place first,
             // like a request to a real model. The waiting thread is suspended
-            // and uses no core.
-            // Throws request_cancelled if the request is cancelled, but not if
-            // it was about to end.
-            tool_call ask(conversation const& c);
+            // and uses no core. Throws request_cancelled if the request is
+            // cancelled, but not if it was about to end.
+            //
+            // \param who  the agent, for look and cancel
+            tool_call ask(conversation const& c, requester const& who);
 
-            // What it does with the request of a conversation (its key, see
-            // conversation_key): it may only wait for a place, which says
-            // nothing about the model.
-            request_state look(std::string const& conversation) const;
+            // What it does with the request of an agent: it may only wait for a
+            // place, which says nothing about the model.
+            request_state look(requester const& who) const;
 
-            // Cancels the requests that the conversation has now, as nobody
-            // waits for the answer any more. Returns how many there were. One
-            // that waits is never worked on. One that the model works on ends
-            // after the model's current step, which can be the one that reads
-            // the whole prompt, and has its place until then.
-            std::size_t cancel(std::string const& conversation);
+            // Cancels the request of an agent, as nobody waits for the answer
+            // any more. Returns whether there was one. One that waits is never
+            // worked on. One that the model works on ends after the model's
+            // current step, which can be the one that reads the whole prompt,
+            // and has its place until then.
+            bool cancel(requester const& who);
 
             // The conversation has its outcome, the hub won't ask for it
             // again: the language model forgets it (language_model::end).
@@ -148,19 +147,20 @@ namespace agents {
         {
         }
 
-        hpx::future<tool_call> ask(conversation const& c) const
+        hpx::future<tool_call> ask(
+            conversation const& c, requester const& who = {}) const
         {
-            return hpx::async<server::model::ask_action>(this->get_id(), c);
+            return hpx::async<server::model::ask_action>(
+                this->get_id(), c, who);
         }
-        hpx::future<request_state> look(std::string const& conversation) const
+        hpx::future<request_state> look(requester const& who) const
         {
-            return hpx::async<server::model::look_action>(
-                this->get_id(), conversation);
+            return hpx::async<server::model::look_action>(this->get_id(), who);
         }
-        hpx::future<std::size_t> cancel(std::string const& conversation) const
+        hpx::future<bool> cancel(requester const& who) const
         {
             return hpx::async<server::model::cancel_action>(
-                this->get_id(), conversation);
+                this->get_id(), who);
         }
         hpx::future<void> end(conversation const& c) const
         {

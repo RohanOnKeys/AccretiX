@@ -23,7 +23,6 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
-#include <string>
 
 HPX_REGISTER_COMPONENT(
     hpx::components::component<agents::server::model>, agents_model)
@@ -58,12 +57,12 @@ namespace agents::server {
 
     model::~model() = default;
 
-    tool_call model::ask(conversation const& c)
+    tool_call model::ask(conversation const& c, requester const& who)
     {
         auto const asked = std::chrono::steady_clock::now();
 
         // free again when this function ends, in any way
-        request_queue::place const place = queue_.enter(conversation_key(c));
+        request_queue::place const place = queue_.enter(who);
         hpx::stop_token const cancelled = place.get_stop_token();
 
         ++requests_;
@@ -84,14 +83,14 @@ namespace agents::server {
             throw request_cancelled();
     }
 
-    request_state model::look(std::string const& conversation) const
+    request_state model::look(requester const& who) const
     {
-        return queue_.look(conversation);
+        return queue_.look(who);
     }
 
-    std::size_t model::cancel(std::string const& conversation)
+    bool model::cancel(requester const& who)
     {
-        return queue_.cancel(conversation);
+        return queue_.cancel(who);
     }
 
     void model::end(conversation const& c)

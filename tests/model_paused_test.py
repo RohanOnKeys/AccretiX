@@ -66,11 +66,12 @@ def run(program, output):
 def main():
     with tempfile.TemporaryFile() as output:
         # A step takes a fraction of the step timeout, but for those that the
-        # pause stops
+        # pause stops: the hub gives them up after the timeout, and once more
+        # the same time in which the model doesn't say what it does
         program = subprocess.Popen(
             sys.argv[1:] + [
                 "--start-localities=0", "--model-locality",
-                "--think-us=400000", "--step-timeout=3",
+                "--think-us=400000", "--step-timeout=2",
                 f"--detect-ms={DETECT * 1000}"],
             stdout=output, stderr=subprocess.STDOUT)
         try:

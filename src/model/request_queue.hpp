@@ -6,13 +6,14 @@
 
 // The requests to a model: it works on a limited number of them at the same
 // time, the others wait in the order in which they came. Unlike a semaphore,
-// it knows each request by its conversation, so that it can say whether one
+// it knows each request by the agent that asks, so that it can say whether one
 // waits, and one that nobody needs any more can be cancelled.
 
 #pragma once
 
 #include <hpx/config.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <algorithm>
@@ -23,13 +24,25 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
-#include <string>
 #include <utility>
-#include <vector>
 
 namespace agents {
 
-    // What a model does with the request of a conversation
+    // Who asks a model: the id of an agent, which stays the same if the agent
+    // moves. A new agent that continues the work of a lost one has another id,
+    // so what is meant for the request of the old one never concerns that of
+    // the new one, in whatever order the calls arrive. An agent has at most one
+    // request at a time. Default: nobody that anyone asks about later.
+    using requester = hpx::naming::gid_type;
+
+    // The same for every reference to the agent, without the bits for credits
+    // and caching
+    inline requester to_requester(hpx::id_type const& agent)
+    {
+        return hpx::naming::detail::get_stripped_gid(agent.get_gid());
+    }
+
+    // What a model does with the request of an agent
     struct request_state
     {
         enum class phase : std::uint8_t
@@ -41,6 +54,10 @@ namespace agents {
 
         phase now = phase::unknown;
         std::int64_t working_us = 0;    // since when, if it works on it
+
+        // The time since any request has got or left a place. If requests wait
+        // and this is long, the model hangs.
+        std::int64_t unchanged_us = 0;
     };
 
     // Thrown to whoever has asked for a request that was cancelled. Callers on
@@ -58,7 +75,7 @@ namespace agents {
     {
         struct request
         {
-            std::string conversation;
+            requester who;
 
             // The end of the wait: whether it has a place, or was cancelled
             hpx::promise<bool> admitted;
@@ -66,6 +83,23 @@ namespace agents {
             std::chrono::steady_clock::time_point since;
         };
         using request_ptr = std::shared_ptr<request>;
+
+        using clock = std::chrono::steady_clock;
+
+        static std::int64_t us(clock::duration const d)
+        {
+            return std::chrono::duration_cast<std::chrono::microseconds>(d)
+                .count();
+        }
+
+        // With the lock. Nobody asks about requests of an unknown requester.
+        static auto find(auto& requests, requester const& who)
+        {
+            return who == requester() ?
+                requests.end() :
+                std::ranges::find(
+                    requests, who, [](request_ptr const& r) { return r->who; });
+        }
 
     public:
         explicit request_queue(std::size_t const places)
@@ -102,16 +136,16 @@ namespace agents {
 
         // Waits for a place, without using a core. Throws request_cancelled
         // if the request is cancelled meanwhile.
-        place enter(std::string conversation)
+        place enter(requester const& who)
         {
             auto const r = std::make_shared<request>();
-            r->conversation = std::move(conversation);
+            r->who = who;
             hpx::future<bool> admitted;
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
                 if (free_ != 0)
                 {
-                    r->since = std::chrono::steady_clock::now();
+                    r->since = changed_ = clock::now();
                     working_.push_back(r);
                     --free_;
                 }
@@ -126,63 +160,49 @@ namespace agents {
             return place(*this, r);
         }
 
-        // Of the last request of this conversation, if there are several: an
-        // agent that was given up may have left one.
-        request_state look(std::string const& conversation) const
+        request_state look(requester const& who) const
         {
-            auto const same = [&](request_ptr const& r) {
-                return r->conversation == conversation &&
-                    !r->cancelled.stop_requested();
-            };
             std::lock_guard<hpx::spinlock> lock(mutex_);
-            if (std::ranges::any_of(waiting_, same))
-                return {.now = request_state::phase::waiting};
-
-            auto const r =
-                std::find_if(working_.rbegin(), working_.rend(), same);
-            if (r == working_.rend())
-                return {};
-            return {.now = request_state::phase::working,
-                .working_us =
-                    std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - (*r)->since)
-                        .count()};
+            auto const now = clock::now();
+            request_state state{.unchanged_us = us(now - changed_)};
+            if (find(waiting_, who) != waiting_.end())
+            {
+                state.now = request_state::phase::waiting;
+            }
+            else if (auto const r = find(working_, who);
+                r != working_.end() && !(*r)->cancelled.stop_requested())
+            {
+                state.now = request_state::phase::working;
+                state.working_us = us(now - (*r)->since);
+            }
+            return state;
         }
 
-        // Cancels all requests that this conversation has now. One that waits
-        // leaves the queue at once. One that the model works on keeps its
-        // place until the model has stopped with it (see get_stop_token), and
-        // may still be answered if it was about to end. Returns how many there
-        // were.
-        std::size_t cancel(std::string const& conversation)
+        // Cancels the request of this agent. One that waits leaves the queue at
+        // once. One that the model works on keeps its place until the model has
+        // stopped with it (see get_stop_token), and may still be answered if it
+        // was about to end. Returns whether there was one.
+        bool cancel(requester const& who)
         {
-            std::vector<request_ptr> waited, worked;
+            request_ptr waited, worked;
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
-                for (request_ptr const& r : waiting_)
+                if (auto const r = find(waiting_, who); r != waiting_.end())
                 {
-                    if (r->conversation == conversation)
-                        waited.push_back(r);
+                    waited = *r;
+                    waiting_.erase(r);
                 }
-                std::erase_if(waiting_, [&](request_ptr const& r) {
-                    return r->conversation == conversation;
-                });
-                for (request_ptr const& r : working_)
+                else if (auto const w = find(working_, who);
+                    w != working_.end())
                 {
-                    if (r->conversation == conversation &&
-                        !r->cancelled.stop_requested())
-                    {
-                        worked.push_back(r);
-                    }
+                    worked = *w;
                 }
             }
 
             // Without the lock: both run code of others
-            for (request_ptr const& r : waited)
-                r->admitted.set_value(false);
-            for (request_ptr const& r : worked)
-                r->cancelled.request_stop();
-            return waited.size() + worked.size();
+            if (waited)
+                waited->admitted.set_value(false);
+            return waited || (worked && worked->cancelled.request_stop());
         }
 
         // how many wait for a place
@@ -201,6 +221,7 @@ namespace agents {
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
                 working_.remove(r);
+                changed_ = clock::now();
                 if (waiting_.empty())
                 {
                     ++free_;
@@ -208,7 +229,7 @@ namespace agents {
                 else
                 {
                     next = waiting_.front();
-                    next->since = std::chrono::steady_clock::now();
+                    next->since = changed_;
                     working_.splice(working_.end(), waiting_, waiting_.begin());
                 }
             }
@@ -218,6 +239,7 @@ namespace agents {
 
         mutable hpx::spinlock mutex_;
         std::size_t free_;
+        clock::time_point changed_ = clock::now();    // see unchanged_us
         std::list<request_ptr> waiting_;
         std::list<request_ptr> working_;
     };
