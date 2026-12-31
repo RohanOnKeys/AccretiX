@@ -308,7 +308,7 @@ Twelve workstreams, each with what is done, what is missing, where to start, and
 - **Continuing in a new AccretiX instance:** one that the MCP server starts after locality 0 is lost ([step 21d](https://github.com/TheHPXProject/AccretiX/issues/25)) should continue the open questions, from the checkpoints of both stores ([AccretiX#69](https://github.com/TheHPXProject/AccretiX/issues/69)).
 - For the KV backup:
   - the time of a single restore against a single prefill. The runs after the loss of the model's locality compare whole runs (above), and one with the store that isn't killed is missing for comparison;
-  - choosing between importing an evicted conversation and prefilling it again, whichever is faster (decided 2026-12-24); now it is always imported ([AccretiX#110](https://github.com/TheHPXProject/AccretiX/issues/110));
+  - choosing between importing a conversation, after an eviction or the loss of the model, and prefilling it again, whichever is faster (decided 2026-12-24); now it is always imported ([AccretiX#110](https://github.com/TheHPXProject/AccretiX/issues/110)). The model decides at run time, from times that it measures itself: how fast its imports and its prefills are, and how many tokens each of them would have to bring back. Instructions that it already shares between agents ([AccretiX#85](https://github.com/TheHPXProject/AccretiX/issues/85)) don't have to be prefilled again. On the host the import is much faster; on the card it depends on the link to the host (5.6);
   - with checkpoints, if the stores and the model are lost at the same time, a conversation that has ended since the last checkpoint stays in the new KV store until the program ends, some 100 MB: nobody is left who knows that it has ended;
   - runs of `heat.txt` and `mixed.txt` with the store moved during the run (the `kv_store_moved` test moves it with one session);
   - what the store costs per turn with AccretiX's workload;
@@ -449,6 +449,15 @@ On the card, one run each, every conversation with the same tokens as alone, all
   - Restoring the 1037 tokens takes 21.3 s, computing them again 4.4 s. Without a needless read ([llama.cpp#26](https://github.com/TheHPXProject/llama.cpp/pull/26), merged), and with the card's tiles kept as they are ([llama.cpp#29](https://github.com/TheHPXProject/llama.cpp/pull/29) to [#31](https://github.com/TheHPXProject/llama.cpp/pull/31), [AccretiX#75](https://github.com/TheHPXProject/AccretiX/pull/75), [AccretiX#77](https://github.com/TheHPXProject/AccretiX/pull/77), all merged), about 2.8 s are expected (calculated). Not run on the card yet.
   - So a lost conversation is computed again for now. What is left is the reading: about 14 of the 16 ms for each token that is saved.
   - **Next: wider reads of the card's memory** in [`chip_memory`](https://github.com/TheHPXProject/hpx-blackhole-modules/blob/main/libs/core/async_tensix/src/chip_memory.cpp) of hpx-blackhole-modules, with vector loads instead of single 32-bit words. Measured on the card with a test that only reads (2026-12-29): 548 MB/s instead of 8.3, with the same data. Reading an answer of 80 tokens would then take about 26 ms and a conversation of 1037 tokens 0.3 s (calculated), so sending over TCP becomes the largest part. `chip_memory` reads that way with [hpx-blackhole-modules#52](https://github.com/TheHPXProject/hpx-blackhole-modules/pull/52) (merged). Now saving and restoring have to be measured again.
+  - **Import or compute again?** Prompts have become so fast on the card (2026-12-30) that the answer depends on the link. For a conversation of 630 tokens (93 MB):
+
+    | | Time |
+    |---|---:|
+    | computing it again on the card | 0.78 s (measured) |
+    | importing it over TCP | 0.8 to 1.5 s (calculated) |
+    | importing it over the PCIe parcelport ([AccretiX#118](https://github.com/TheHPXProject/AccretiX/issues/118)) | about 0.3 s (calculated) |
+
+    So the model will choose the faster way for each conversation ([AccretiX#110](https://github.com/TheHPXProject/AccretiX/issues/110), 5.3). Computing again also keeps the Tensix cores from the other conversations, which an import mostly doesn't; what that is worth with 8 conversations isn't measured yet.
 
 **A model that takes over the card from a lost one** (in work, 2026-12-29)
 
