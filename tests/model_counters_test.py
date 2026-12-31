@@ -7,7 +7,7 @@
 """Compares the performance counters of a language model on a locality of its
 own with what the program prints for each request (--model-times).
 
-    model_counters_test.py accretix [options]
+    model_counters_test.py [--emulated-tensix] accretix [options]
 """
 
 import re
@@ -18,7 +18,14 @@ import tempfile
 NAMES = ("requests/completed", "requests/active", "tokens/generated",
          "tokens/prompt", "tokens/rate", "time/first-token",
          "time/first-token-median", "time/first-token-99", "time/waiting",
-         "time/prompt", "time/next-token", "time/steps", "time/prompt-steps")
+         "time/prompt", "time/next-token", "time/steps", "time/prompt-steps",
+         "device/waiting", "device/preparing", "device/sending",
+         "device/reading", "device/copying", "device/on-cpu",
+         "device/operations/on-cpu", "device/operations/lists",
+         "device/operations/single")
+
+# the model is on emulated Tensix cores
+TENSIX = "--emulated-tensix" in sys.argv
 
 REQUEST = re.compile(
     r"^request: .*: waited ([\d.]+) ms, prompt of (\d+) tokens ([\d.]+) ms, "
@@ -37,7 +44,7 @@ def main():
     # lines could mix with those of the program otherwise.
     with tempfile.NamedTemporaryFile("r", encoding="utf-8") as printed:
         result = subprocess.run(
-            [*sys.argv[1:], "--model-times", *counters,
+            [*sys.argv[2 if TENSIX else 1:], "--model-times", *counters,
              "--hpx:print-counter-interval=200",
              f"--hpx:print-counter-destination={printed.name}"],
             stdout=subprocess.PIPE, text=True, check=False)
@@ -95,6 +102,19 @@ def main():
         failed.append("tokens/prompt")
     if not 0 < values["time/prompt-steps"] < values["time/steps"]:
         failed.append("time/steps")
+    # Within the steps, as there is no KV store here. All zeros if the model
+    # isn't on Tensix cores; with emulated ones, the CPU computes everything.
+    device = {name: value for name, value in values.items()
+              if name.startswith("device/")}
+    print(f"time/steps: {values['time/steps']:.0f}, " + ", ".join(
+        f"{name}: {value:.0f}" for name, value in device.items()))
+    if any(value < 0 for value in device.values()) or \
+            sum(value for name, value in device.items()
+                if "operations" not in name) > values["time/steps"] * 1.0001:
+        failed.append("device")
+    if TENSIX and 0 in (values["device/on-cpu"], values["device/preparing"],
+                        values["device/operations/on-cpu"]):
+        failed.append("device/on-cpu")
     # a whole number: 0 if the program was slow to start
     if not 0 <= values["tokens/rate"] <= tokens / (values["time/steps"] / 1e9):
         failed.append("tokens/rate")

@@ -21,6 +21,21 @@
 namespace agents {
 
     // a + sign * b, member by member
+    inline device_counts add(
+        device_counts a, device_counts const& b, std::int64_t const sign = 1)
+    {
+        a.preparing_ns += sign * b.preparing_ns;
+        a.sending_ns += sign * b.sending_ns;
+        a.waiting_ns += sign * b.waiting_ns;
+        a.reading_ns += sign * b.reading_ns;
+        a.on_host_ns += sign * b.on_host_ns;
+        a.copying_ns += sign * b.copying_ns;
+        a.lists += sign * b.lists;
+        a.singles += sign * b.singles;
+        a.on_host += sign * b.on_host;
+        return a;
+    }
+
     inline model_counts add(
         model_counts a, model_counts const& b, std::int64_t const sign = 1)
     {
@@ -36,6 +51,7 @@ namespace agents {
         a.prompt_us += sign * b.prompt_us;
         a.reply_us += sign * b.reply_us;
         a.further_tokens += sign * b.further_tokens;
+        a.device = add(a.device, b.device, sign);
         return a;
     }
 

@@ -170,6 +170,20 @@ namespace {
         HPX_TEST(all_times(totals) == times({30, 10, 20, 5, 7, 8, 9, 1, 2}));
         HPX_TEST_EQ(totals.sum().requests, 9);
 
+        // the numbers of the device go on as well
+        asked = totals.ask();
+        agents::model_report with_device = answer({1, 2}, asked.known);
+        with_device.counts.device = {.waiting_ns = 5, .on_host = 1};
+        totals.add_answer(asked, with_device);
+        totals.next_model();
+        asked = totals.ask();
+        with_device = answer({}, 0);
+        with_device.counts.device = {.sending_ns = 2, .waiting_ns = 7};
+        totals.add_answer(asked, with_device);
+        HPX_TEST_EQ(totals.sum().device.sending_ns, 2);
+        HPX_TEST_EQ(totals.sum().device.waiting_ns, 12);
+        HPX_TEST_EQ(totals.sum().device.on_host, 1);
+
         // since a reset
         HPX_TEST(totals.first_token_us(6, 2) == times({9, 1}));
         HPX_TEST(totals.first_token_us(9, 0).empty());

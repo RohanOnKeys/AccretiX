@@ -94,6 +94,7 @@ if(ACCRETIX_WITH_LLAMA)
   target_sources(
     accretix_agents
     PRIVATE model/chat_prompt.cpp
+            model/device_times.cpp
             model/engine_setup.cpp
             model/kv_link.cpp
             model/kv_store.cpp

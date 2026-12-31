@@ -680,12 +680,17 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   endfunction()
 
   # The performance counters of the model, which lives on a locality of its own,
-  # against what the program prints for each request
+  # against what the program prints for each request. If llama.cpp was built
+  # with its backend for the Tensix cores, the model is on emulated ones.
+  set(emulated_tensix)
+  if(GGML_TENSIX)
+    set(emulated_tensix --emulated-tensix)
+  endif()
   add_test(
     NAME model.counters
     COMMAND
       "${Python3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/model_counters_test.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/model_counters_test.py" ${emulated_tensix}
       $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
       --questions=${PROJECT_SOURCE_DIR}/questions/three.txt --kind=rod
       --model-file=${model_file} --model-threads=1 --places=2 --agents=2
@@ -767,6 +772,8 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     PROPERTIES
       PASS_REGULAR_EXPRESSION
       "guessed [1-9][0-9]* tokens of the replies, [1-9].*parts added, 0 refused"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
   )
 
   # A cache with room for one conversation and two agents: each step of the
