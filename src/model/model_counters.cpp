@@ -241,6 +241,44 @@ namespace agents {
             "the part of time/steps in which it has read at least one prompt",
             "ns",
             [](change const& c) { return c.counts.prompt_step_us * 1000; });
+
+        // The same for all that the device tells
+        auto const install_device = [](std::string const& name,
+                                        std::string const& help,
+                                        std::string const& unit,
+                                        std::int64_t device_counts::* member) {
+            install("device/" + name, help, unit,
+                [member](change const& c) { return c.counts.device.*member; });
+        };
+        install_device("waiting",
+            "time that the model has waited for the Tensix cores", "ns",
+            &device_counts::waiting_ns);
+        install_device("preparing",
+            "time to find out what the Tensix cores have to do", "ns",
+            &device_counts::preparing_ns);
+        install_device("sending",
+            "time to write commands into the card's queue, with waiting for "
+            "space in it",
+            "ns", &device_counts::sending_ns);
+        install_device("reading",
+            "time to read positions, masks and tokens from the card's memory "
+            "while it computes a step",
+            "ns", &device_counts::reading_ns);
+        install_device("copying",
+            "time to copy tensors to and from the card's memory", "ns",
+            &device_counts::copying_ns);
+        install_device("on-cpu",
+            "time of operations that the CPU has computed for the Tensix "
+            "cores, as they have no program that fits",
+            "ns", &device_counts::on_host_ns);
+        install_device("operations/on-cpu", "the number of these operations",
+            "", &device_counts::on_host);
+        install_device("operations/lists",
+            "lists of several operations that were sent to the Tensix cores",
+            "", &device_counts::lists);
+        install_device("operations/single",
+            "operations that were sent to the Tensix cores one by one", "",
+            &device_counts::singles);
     }
 
     void count_model(model const& m)

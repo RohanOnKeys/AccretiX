@@ -320,6 +320,18 @@ HPX prints performance counters while a program runs. AccretiX adds these for th
 | `/accretix/time/steps` | the time that the model has worked |
 | `/accretix/time/prompt-steps` | the part of it in which it has read at least one prompt |
 
+With the model on the Tensix cores of a card, these say where the time goes. Each moment is in one of the times only. What is missing to `/accretix/time/steps` is llama.cpp itself, and operations that it computes on the CPU because the card declines them.
+
+| counter | meaning |
+|---|---|
+| `/accretix/device/waiting` | the model has waited for the Tensix cores |
+| `/accretix/device/preparing` | it has found out what they have to do; they may compute meanwhile |
+| `/accretix/device/sending` | it has written commands into the card's queue, or waited for space in it |
+| `/accretix/device/reading` | it has read positions, masks and tokens from the card's memory within a step |
+| `/accretix/device/copying` | it has copied other tensors, also those for the KV store between two steps |
+| `/accretix/device/on-cpu`, `/accretix/device/operations/on-cpu` | time and number of the operations that the CPU has computed for the Tensix cores, as they have no program that fits: normally 0 |
+| `/accretix/device/operations/lists`, `/accretix/device/operations/single` | how often a list of several operations was sent, and a single operation. Many single ones in the steps of a reply mean that the model is slower than it could be |
+
 Times are in nanoseconds, as in HPX's own counters. For instance, every 5 seconds, each time for these 5 seconds only:
 
     accretix --model-file=model.gguf ... \

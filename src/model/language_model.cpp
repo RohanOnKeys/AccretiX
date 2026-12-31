@@ -15,6 +15,7 @@
 #include "agents/definition.hpp"
 #include "agents/router.hpp"
 #include "model/chat_prompt.hpp"
+#include "model/device_times.hpp"
 #include "model/engine_setup.hpp"
 #include "model/kv_link.hpp"
 #include "model/language_model_options.hpp"
@@ -92,14 +93,16 @@ namespace agents {
         class running_counts
         {
         public:
-            // a step of the engine, which waits for this
-            void add_step(step_report const& step)
+            // a step of the engine, which waits for this, and what the device
+            // has done until now
+            void add_step(step_report const& step, device_counts const& device)
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
                 ++counts_.revision;
                 counts_.prompt_tokens += step.prompt_tokens;
                 counts_.generated_tokens += step.new_tokens;
                 counts_.step_us += step.duration_us;
+                counts_.device = device;
                 if (step.prompt_tokens != 0)
                     counts_.prompt_step_us += step.duration_us;
             }
@@ -214,7 +217,8 @@ namespace agents {
         // that they outlive it.
         running_counts counts;
         detail::llama_setup llama;
-        bool times;    // see language_model_options
+        detail::device_times device;    // without what loading the model took
+        bool times;                     // see language_model_options
         std::optional<detail::prefix_stats> prefix;
         std::optional<detail::kv_link> store;
 
@@ -253,7 +257,7 @@ namespace agents {
         // for the counters (model_counters.hpp), and for options.times
         run_options.lib.enable_responsiveness_timing = true;
         run_options.lib.step_sink = [this](step_report const& step) {
-            counts.add_step(step);
+            counts.add_step(step, device.get());
             if (store && step.prompt_tokens != 0)
                 store->add_prefill(step.prompt_tokens, step.duration_us);
         };
