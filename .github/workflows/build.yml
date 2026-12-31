@@ -18,6 +18,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # the plan is updated directly on main, often, and is no part of a build
+    paths-ignore: [PLAN.md]
 
 permissions:
   contents: read
