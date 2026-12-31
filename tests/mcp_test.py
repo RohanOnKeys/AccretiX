@@ -84,10 +84,7 @@ def command_line(pid):
 
 
 def children_of(pid):
-    """The programs started by any thread of the given process. A child with
-    the command line of its parent isn't one: it hasn't started its program
-    yet, or never will, as the process that HPX's Blackhole parcelport forks to
-    keep the host's memory (bh-host-keeper)."""
+    """The processes started by any thread of the given one."""
     children = []
     for thread in os.listdir(f"/proc/{pid}/task"):
         try:
@@ -96,8 +93,17 @@ def children_of(pid):
                 children += [int(child) for child in f.read().split()]
         except FileNotFoundError:
             pass    # the thread has just ended
+    return children
+
+
+def localities_of(pid):
+    """The localities started by the given one, once they run their program and
+    until they have ended. A child with the command line of its parent isn't
+    one: it hasn't started its program yet, or never will, as the process
+    through which HPX's Blackhole parcelport forks the one that keeps the host's
+    memory (bh-host-keeper)."""
     own = command_line(pid)
-    return [child for child in children
+    return [child for child in children_of(pid)
             if command_line(child) not in (b"", own)]
 
 

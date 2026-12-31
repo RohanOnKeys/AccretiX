@@ -31,6 +31,17 @@ ENDS = {"joining": ["exit code 1", f"signal {int(signal.SIGABRT)}"],
 LIMIT = 20
 
 
+# With HPX's Blackhole parcelport, this process also inherits the one that keeps
+# the memory of locality 0. That ends by itself, once no locality can write
+# there anymore, and must not be killed before.
+KEEPER = "bh-host-keeper"
+
+
+def name_of(pid):
+    with open(f"/proc/{pid}/comm", encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def next_ended():
     """The process, name and status of a child that has ended, the process is
     0 if there is none."""
@@ -38,8 +49,7 @@ def next_ended():
     if ended is None:
         return 0, "", 0
     # the name is there only until somebody has waited for the process
-    with open(f"/proc/{ended.si_pid}/comm", encoding="utf-8") as f:
-        name = f.read().strip()
+    name = name_of(ended.si_pid)
     return ended.si_pid, name, os.waitpid(ended.si_pid, 0)[1]
 
 
@@ -65,9 +75,7 @@ def main():
             pid, name, status = next_ended()
         except ChildProcessError:
             sys.exit("there was no started locality")
-        # with HPX's Blackhole parcelport, this process also inherits the one
-        # that keeps the memory of locality 0
-        if pid != 0 and name != "bh-host-keeper":
+        if pid != 0 and name != KEEPER:
             how = (f"signal {os.WTERMSIG(status)}" if os.WIFSIGNALED(status)
                    else f"exit code {os.WEXITSTATUS(status)}")
             print(f"the started locality ended after "
@@ -80,8 +88,12 @@ def main():
     # those left are children of this process now
     with open(f"/proc/self/task/{os.getpid()}/children",
               encoding="ascii") as f:
-        for pid in f.read().split():
-            os.kill(int(pid), signal.SIGKILL)
+        left = [int(pid) for pid in f.read().split()
+                if name_of(pid) != KEEPER]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    if not left:
+        sys.exit("there was no started locality")
     sys.exit(f"the started locality still runs after {LIMIT} s")
 
 
