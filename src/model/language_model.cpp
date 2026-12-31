@@ -193,16 +193,15 @@ namespace agents {
                 return 0;
             std::lock_guard<hpx::mutex> lock(last_mutex);
             last_prompt& last = last_prompts[kind];
-            if (last.key != key)
-            {
-                auto const common =
-                    std::ranges::mismatch(last.tokens, prompt).in1;
-                last.shared = static_cast<std::size_t>(
-                    std::distance(last.tokens.begin(), common));
-                last.key = key;
-                last.tokens = prompt;
-            }
-            return last.shared;
+            auto const common =
+                static_cast<std::size_t>(std::distance(last.tokens.begin(),
+                    std::ranges::mismatch(last.tokens, prompt).in1));
+
+            // the prompt can also be shorter than the conversation's last one
+            if (last.key == key)
+                return (std::min) (common, last.shared);
+            last = {key, prompt, common};
+            return common;
         }
 
         // counts, llama and store, which the engine uses, come before it, so

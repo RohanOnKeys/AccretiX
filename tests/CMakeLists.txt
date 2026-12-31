@@ -754,12 +754,16 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     PROPERTIES
       PASS_REGULAR_EXPRESSION
       "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
   )
   set_tests_properties(
     demo.model.kv_restore_compute
     PROPERTIES
       PASS_REGULAR_EXPRESSION
       " 0 conversations imported.*[1-9][0-9]* conversations evicted to it, [1-9]"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
   )
 
   # With more compute threads than that, the program says so instead of waiting
