@@ -92,9 +92,16 @@ namespace agents {
         std::vector<std::string> arguments;
 
         // Lists the processes of the localities, for whoever has to end them
-        // if this program fails (see end_listed() in process_end.hpp). Empty:
-        // no list
+        // if this program fails (see end_listed() in process_end.hpp), once
+        // they have connected. Empty: no list
         std::string processes_file;
+
+        // The localities on this machine list themselves before HPX starts (see
+        // main()): one that is still connecting when this program fails is
+        // known then as well. Whoever ends them has to rename the file first.
+        // Not with a card: a locality may be opening it, and shouldn't be
+        // killed.
+        bool list_early = false;
 
         // HPX worker threads of each locality, but for the hub's and the
         // model's
@@ -115,6 +122,11 @@ namespace agents {
             // Always on the first of the hosts, not on the next one in turn. If
             // a lost locality may still run there, a new one can't be started.
             bool on_first_host = false;
+
+            // Whether a model will be created there. Only such a locality gets
+            // locality 0's hpx.tracing.enabled: the model turns the recording
+            // on (see trace_from_creation in model/model.hpp).
+            bool gets_model = false;
         };
         own_locality hub;
         own_locality model;

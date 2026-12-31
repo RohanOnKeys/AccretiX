@@ -269,6 +269,10 @@ namespace agents {
         // locality_options::leave_timeout of locality 0, in seconds
         constexpr char const* leave_timeout_entry = "accretix.leave_timeout";
 
+        // Whether HPX records from the start, see trace_from_creation in
+        // model/model.hpp
+        constexpr char const* tracing_entry = "hpx.tracing.enabled";
+
         // The configuration entry that locality 0 has given to this locality
         std::chrono::seconds get_seconds(
             char const* const entry, std::chrono::seconds const otherwise)
@@ -879,14 +883,34 @@ namespace agents {
             }
         }
 
-        // Adds the process to the file for --end-processes. The locality works
-        // without that, so an error is only reported.
-        hpx::mutex list_mtx;
-        void add_to_list(detail::listed_process const& process)
+        // Creates the file for --end-processes if it isn't there (any more).
+        // The localities work without it, so an error is only reported.
+        bool create_list() const
         {
-            std::lock_guard<hpx::mutex> l(list_mtx);
             try
             {
+                detail::create_list(options.processes_file);
+                return true;
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr,
+                    "no list of the started processes, some may be left "
+                    "behind if this one fails: %s\n",
+                    e.what());
+                return false;
+            }
+        }
+
+        // Adds the process of a locality that hasn't listed itself
+        void add_to_list(detail::listed_process const& process) const
+        {
+            if (!create_list())
+                return;
+            try
+            {
+                // (whether the list is still in use doesn't matter here: it is
+                // as long as this program runs)
                 detail::add_to_list(options.processes_file, process);
             }
             catch (std::exception const& e)
@@ -1230,6 +1254,14 @@ namespace agents {
         std::vector<std::string> arguments = options.arguments;
         arguments.push_back(hpx::util::format("--hpx:threads={}", how.threads));
         arguments.emplace_back("--hpx:connect");
+
+        // It ends if there is no list, so that has to be there. Created each
+        // time, as something may clean up /tmp while this program runs.
+        bool const lists_itself = options.list_early && host.empty() &&
+            !options.processes_file.empty() && d->create_list();
+        if (lists_itself)
+            arguments.push_back("--processes-file=" + options.processes_file);
+
         // The new locality ends itself if it hasn't started by then: nobody
         // waits for it any longer, or this one is gone. (!=: an HPX that
         // doesn't know this setting ignores it.) Some of the time has passed.
@@ -1240,6 +1272,13 @@ namespace agents {
             "--hpx:ini={}!={}", startup_timeout_entry, time_left.count()));
         arguments.push_back(hpx::util::format("--hpx:ini={}!={}",
             leave_timeout_entry, options.leave_timeout.count()));
+
+        // Where no model will turn the recording on, it is on from the start,
+        // also if this process has HPX_TRACING_ENABLED=0 in its environment,
+        // which a new one on this machine inherits
+        arguments.push_back(hpx::util::format("--hpx:ini={}!={}", tracing_entry,
+            how.gets_model ? hpx::get_config_entry(tracing_entry, "1") :
+                             std::string("1")));
 
         std::vector<hpx::id_type> const known = hpx::find_all_localities();
 
@@ -1343,7 +1382,7 @@ namespace agents {
         }
 
         // It can be ended from now on, also if this one fails
-        if (!options.processes_file.empty())
+        if (!options.processes_file.empty() && !lists_itself)
         {
             process.identity.then(hpx::annotated_function(
                 [d, host](hpx::shared_future<detail::process_identity> f) {

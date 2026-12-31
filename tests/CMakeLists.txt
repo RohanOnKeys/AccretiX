@@ -184,6 +184,14 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# Recording starts with the model, here and on the other locality. Only an HPX
+# with Tracy can leave out what comes before.
+add_unit_test(
+  trace_from_creation trace_from_creation MOVED
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # What all agents have in common, with an agent and the scripted model, and with
 # agents that move to the other locality
 add_unit_test(
@@ -198,6 +206,16 @@ add_unit_test(
   LIBRARIES accretix_agents
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
+
+# A started locality that finds no list of processes ends at once: whoever ends
+# those in the list has begun already (--list-early)
+add_test(
+  NAME list_gone
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/list_gone_test.py"
+    $<TARGET_FILE:accretix>
+)
+set_tests_properties(list_gone PROPERTIES TIMEOUT 60)
 
 # The client of the program that keeps the card open, with a stand-in for that
 add_unit_test(
@@ -558,6 +576,12 @@ add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
 add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
+add_refused_test(list_early --list-early "needs --processes-file")
+add_refused_test(
+  list_early_card
+  "--list-early;--processes-file=list;--model-locality=here;--hold-card=none"
+  "--list-early doesn't work with a card"
+)
 
 # A locality that can't be started: the program says so and ends in order. There
 # is no host of this name, .invalid is reserved for that.
