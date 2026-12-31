@@ -71,6 +71,8 @@ namespace {
         options.places = places;
         options.threads = 1;
         options.kv_store = agents::create_kv_store_id(hpx::find_here());
+        // not computed again, even if that is faster: the test looks for it
+        options.restore = agents::kv_restore::from_store;
         return hpx::new_<agents::model>(hpx::find_here(), options);
     }
 

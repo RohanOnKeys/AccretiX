@@ -282,6 +282,9 @@ if(ACCRETIX_WITH_LLAMA)
                                                       llama-hpx-engine
   )
 
+  # Whether importing a conversation or computing it again is faster
+  add_unit_test(kv_costs kv_costs LIBRARIES accretix_agents)
+
   # and the component around it (model/kv_store.hpp), on one locality and moving
   # between two
   add_unit_test(
@@ -662,15 +665,19 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   )
 
   function(add_model_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 model "" "AGENTS" "")
+    if(NOT model_AGENTS)
+      set(model_AGENTS 1)
+    endif()
     add_demo_test(
       model.${name}
       1
       --model-file=${model_file}
       --places=1
-      --agents=1
+      --agents=${model_AGENTS}
       --max-steps=6
       --require-right=0
-      QUESTIONS three.txt ${ARGN}
+      QUESTIONS three.txt ${model_UNPARSED_ARGUMENTS}
     )
     set_tests_properties(
       demo.model.${name}
@@ -765,6 +772,53 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       "KV store: saved tokens 0 to [0-9]+ of .*[1-9][0-9]* parts added, 0 refused"
       FAIL_REGULAR_EXPRESSION
       "names of agents left;questions weren't answered"
+  )
+
+  # Guessed tokens, with a part of the cache sent to the KV store after each
+  # step: wrong guesses are taken from the cache again
+  add_model_test(
+    guess_tokens --hub-locality=off --model-locality=off --model-threads=1
+    --model-guess-tokens=7 --model-kv-store=1
+  )
+  set_tests_properties(
+    demo.model.guess_tokens
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "guessed [1-9][0-9]* tokens of the replies, [1-9].*parts added, 0 refused"
+  )
+
+  # A cache with room for one conversation and two agents: each step of the
+  # other one evicts it, and it comes back from the KV store or is computed
+  # again
+  foreach(how import compute)
+    add_model_test(
+      kv_restore_${how}
+      AGENTS
+      2
+      --hub-locality=off
+      --model-locality=off
+      --model-threads=1
+      --model-kv-store=1
+      --model-kv-unified=1
+      --model-kv-cells=1024
+      --model-kv-restore=${how}
+    )
+  endforeach()
+  set_tests_properties(
+    demo.model.kv_restore_import
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
+  )
+  set_tests_properties(
+    demo.model.kv_restore_compute
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      " 0 conversations imported.*[1-9][0-9]* conversations evicted to it, [1-9]"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
   )
 
   # With more compute threads than that, the program says so instead of waiting

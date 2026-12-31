@@ -10,7 +10,9 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#include "model/kv_costs.hpp"
 #include "model/kv_store.hpp"
+#include "model/language_model_options.hpp"
 
 // the HPX engine of llama.cpp
 #include "engine.h"
@@ -24,6 +26,20 @@
 
 namespace agents::detail {
 
+    // The prompt of a request
+    struct prompt_size
+    {
+        std::size_t tokens = 0;
+
+        // how many of them the engine doesn't compute again, as it has them
+        // from other conversations
+        std::size_t shared = 0;
+
+        // Whether the conversation had requests before, so that the store
+        // probably has a part of it
+        bool begun = false;
+    };
+
     // What links the language model (language_model.hpp) to the KV store
     // (kv_store.hpp): the model's owner epoch there, and the conversations
     // the model's engine has seen (asked or imported) and still holds, each
@@ -32,11 +48,13 @@ namespace agents::detail {
     {
     public:
         // Claims the store, so that only this model writes there from now on.
-        // times: whether to print how long each part and each import takes
-        explicit kv_link(hpx::id_type const& store, bool times = false);
+        // how: see restore. times: whether to print how long each part and each
+        // import takes
+        explicit kv_link(hpx::id_type const& store,
+            kv_restore how = kv_restore::fastest, bool times = false);
 
-        // prints how many conversations it imported, and how many the engine
-        // evicted to the store
+        // prints how many conversations it imported, how many the engine
+        // evicted to the store, and how many it left to the engine
         ~kv_link();
 
         kv_link(kv_link const&) = delete;
@@ -52,14 +70,20 @@ namespace agents::detail {
         // calls, before the engine goes, so this has to outlive it.
         void connect(engine_options& options);
 
+        // A step of the engine computed so many tokens of prompts, see
+        // kv_costs. The engine waits for this.
+        void add_prefill(std::int32_t tokens, std::int64_t us);
+
         // Imports a conversation from the store before this model's first
         // request of it, if the store has parts of it: a model before this
         // one had the conversation. One that fails to import is prefilled,
-        // as without the store.
-        void restore(std::string const& key, engine& decoder);
+        // as without the store. With kv_restore::fastest, so is one for which
+        // that is probably faster, see kv_costs.
+        void restore(
+            std::string const& key, prompt_size const& prompt, engine& decoder);
 
         // The engine doesn't have the conversation's cache any more: its next
-        // request imports it from the store.
+        // request restores it.
         void drop(std::string const& key);
 
         // The conversation has ended: the store forgets it, and takes none
@@ -86,6 +110,11 @@ namespace agents::detail {
         // The store can be replaced at any time: every call takes a copy
         claimed_store current() const;
 
+        // whether the engine computes the conversation again, see restore
+        bool compute_again(prompt_size const& prompt);
+
+        kv_costs costs() const;
+
         hpx::mutex known_mutex_;
         std::map<std::string, hpx::shared_future<void>> known_;
         std::set<std::string> ended_;    // guarded by known_mutex_
@@ -95,6 +124,13 @@ namespace agents::detail {
         std::atomic<std::size_t> imported_tokens_{0};
         std::atomic<std::size_t> import_failed_{0};
         std::atomic<std::size_t> evicted_{0};
+        std::atomic<std::size_t> computed_again_{0};
+
+        // The imports wait for the first one, until its time is known
+        hpx::binary_semaphore first_import_{1};
+        mutable hpx::spinlock costs_mutex_;
+        kv_costs costs_;    // guarded by costs_mutex_
+        kv_restore const how_;
         bool const times_;
     };
 }    // namespace agents::detail

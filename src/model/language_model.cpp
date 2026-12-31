@@ -38,6 +38,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -188,6 +190,27 @@ namespace agents {
             return c.kind.name != router_name;
         }
 
+        // How many tokens the prompt has in common with the last one of another
+        // conversation with the same kind of agent: the engine has them
+        // already, if it shares the beginnings of prompts
+        std::size_t shared_tokens(std::string const& kind,
+            std::string const& key, std::vector<llama_token> const& prompt)
+        {
+            if (!llama.shares_prefixes())
+                return 0;
+            std::lock_guard<hpx::mutex> lock(last_mutex);
+            last_prompt& last = last_prompts[kind];
+            auto const common =
+                static_cast<std::size_t>(std::distance(last.tokens.begin(),
+                    std::ranges::mismatch(last.tokens, prompt).in1));
+
+            // the prompt can also be shorter than the conversation's last one
+            if (last.key == key)
+                return (std::min) (common, last.shared);
+            last = {key, prompt, common};
+            return common;
+        }
+
         // counts, llama and store, which the engine uses, come before it, so
         // that they outlive it.
         running_counts counts;
@@ -207,6 +230,16 @@ namespace agents {
         bool stopped = false;
 
         std::atomic<std::int32_t> next_request{0};
+
+        // see shared_tokens
+        struct last_prompt
+        {
+            std::string key;    // of the conversation
+            std::vector<llama_token> tokens;
+            std::size_t shared = 0;    // with the conversation before
+        };
+        hpx::mutex last_mutex;
+        std::map<std::string, last_prompt> last_prompts;    // for each kind
     };
 
     language_model::impl::impl(language_model_options const& options)
@@ -222,10 +255,12 @@ namespace agents {
         run_options.lib.enable_responsiveness_timing = true;
         run_options.lib.step_sink = [this](step_report const& step) {
             counts.add_step(step);
+            if (store && step.prompt_tokens != 0)
+                store->add_prefill(step.prompt_tokens, step.duration_us);
         };
         if (options.kv_store)
         {
-            store.emplace(options.kv_store, options.times);
+            store.emplace(options.kv_store, options.restore, options.times);
             store->connect(run_options);
         }
 
@@ -247,6 +282,13 @@ namespace agents {
         std::printf("the model took %d steps, in passes of at most %u tokens; "
                     "picked on the device: %s\n",
             result.decode_calls, llama.tokens_per_pass(), picked.c_str());
+        if (llama.guesses_tokens())
+        {
+            std::printf("guessed %lld tokens of the replies, %lld of them "
+                        "right\n",
+                static_cast<long long>(result.guessed_tokens),
+                static_cast<long long>(result.guessed_right_tokens));
+        }
         if (llama.shares_prefixes())
         {
             std::printf("shared beginnings of prompts: %d stored, %d requests "
@@ -305,13 +347,6 @@ namespace agents {
         common_chat_session session(
             m.llama.templates(), vocab, detail::chat_inputs(d, c));
 
-        // Not for a request that was cancelled just now: nobody may be left
-        // who ends the conversation again
-        if (cancelled.stop_requested())
-            throw request_cancelled();
-        if (keep && m.store)
-            m.store->restore(key, *m.decoder);
-
         std::vector<llama_token> const generation_prompt =
             detail::tokenize_with_special(vocab, session.generation_prompt());
 
@@ -324,6 +359,20 @@ namespace agents {
             request.prompt_tokens = detail::with_generation_prompts(
                 request.prompt_tokens, generation_prompt);
             request.session_id = key;
+        }
+
+        // Not for a request that was cancelled just now: nobody may be left
+        // who ends the conversation again
+        if (cancelled.stop_requested())
+            throw request_cancelled();
+        if (keep && m.store)
+        {
+            m.store->restore(key,
+                {.tokens = request.prompt_tokens.size(),
+                    .shared = m.shared_tokens(
+                        c.kind.name, key, request.prompt_tokens),
+                    .begun = !c.steps.empty()},
+                *m.decoder);
         }
         std::vector<llama_token> prompt;
         if (m.prefix)
@@ -353,7 +402,7 @@ namespace agents {
         }();
         if (result.status == request_status::cancelled)
         {
-            // so the next request of the conversation has to import it
+            // so the next request of the conversation restores it
             if (keep && m.store)
                 m.store->drop(key);
             throw request_cancelled();
