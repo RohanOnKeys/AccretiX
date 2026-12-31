@@ -100,7 +100,6 @@ if(ACCRETIX_WITH_LLAMA)
             model/kv_store.cpp
             model/language_model.cpp
             model/load_weights.cpp
-            model/prefix_stats.cpp
             model/prompt_tokens.cpp
             model/reply_parsing.cpp
             model/session_parts_store.cpp

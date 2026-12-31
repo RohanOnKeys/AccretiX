@@ -578,6 +578,10 @@ add_refused_test(
   "--list-early;--processes-file=list;--model-locality=here;--hold-card=none"
   "--list-early doesn't work with a card"
 )
+add_refused_test(
+  kv_unified_card "--model-kv-unified=1;--places=2;--hold-card=none"
+  "--model-kv-unified works only for a single conversation"
+)
 
 # A locality that can't be started: the program says so and ends in order. There
 # is no host of this name, .invalid is reserved for that.
@@ -806,9 +810,9 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     )
   endif()
 
-  # A cache with room for one conversation and two agents: each step of the
-  # other one evicts it, and it comes back from the KV store or is computed
-  # again
+  # A cache for one conversation (one place, none kept) and two agents: each
+  # step of the other one evicts it, and it comes back from the KV store or is
+  # computed again
   foreach(how import compute)
     add_model_test(
       kv_restore_${how}
@@ -818,8 +822,8 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       --model-locality=off
       --model-threads=1
       --model-kv-store=1
-      --model-kv-unified=1
-      --model-kv-cells=1024
+      --model-kept=0
+      --model-kv-cells=2048
       --model-kv-restore=${how}
     )
   endforeach()
@@ -839,6 +843,39 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       FAIL_REGULAR_EXPRESSION
       ", 0 parts added;names of agents left;questions weren't answered"
   )
+
+  # One cache for all conversations, with room for one: the same evictions. On
+  # Tensix cores, here emulated ones, the model refuses such a cache.
+  add_model_test(
+    kv_unified
+    AGENTS
+    2
+    --hub-locality=off
+    --model-locality=off
+    --model-threads=1
+    --model-kv-store=1
+    --model-kv-unified=1
+    --model-kv-cells=1024
+    --model-kv-restore=import
+  )
+  if(GGML_TENSIX)
+    set_tests_properties(
+      demo.model.kv_unified
+      PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "one cache for several conversations on Tensix cores.*error code of 1 "
+        FAIL_REGULAR_EXPRESSION "terminate called| right, "
+    )
+  else()
+    set_tests_properties(
+      demo.model.kv_unified
+      PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+        FAIL_REGULAR_EXPRESSION
+        ", 0 parts added;names of agents left;questions weren't answered"
+    )
+  endif()
 
   # With more compute threads than that, the program says so instead of waiting
   # forever

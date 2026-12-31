@@ -36,11 +36,6 @@ namespace agents {
         // instead of reading the file; invalid: none
         hpx::id_type weights;
 
-        // A file for a measurement of the prefill that sessions save, one
-        // line for each request; empty: none. A model that is created again
-        // appends to it.
-        std::string prefix_stats;
-
         // The KV store (kv_store.hpp) that gets a part of each conversation's
         // cache after each step, and that restores the conversations this
         // model doesn't know; invalid: none. The store knows a
@@ -84,7 +79,8 @@ namespace agents {
         // sequences cells for each sequence. A request whose prompt and reply
         // don't fit next to the others makes the engine evict conversations
         // that don't decode, least recently used first; with the KV store
-        // each goes there first and its next request imports it.
+        // each goes there first and its next request imports it. Refused on
+        // Tensix cores if there can be more than one conversation.
         bool kv_unified = false;
 
         // Whether a device that computes the logits also picks the tokens,
