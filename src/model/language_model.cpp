@@ -291,6 +291,12 @@ namespace agents {
                         "right\n",
                 static_cast<long long>(result.guessed_tokens),
                 static_cast<long long>(result.guessed_right_tokens));
+            if (result.guess_fillers != 0)
+            {
+                std::printf("filled up steps with %lld more tokens, so that "
+                            "conversations could share a pass\n",
+                    static_cast<long long>(result.guess_fillers));
+            }
         }
         if (llama.shares_prefixes())
         {
