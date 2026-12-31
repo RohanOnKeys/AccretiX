@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-from mcp_test import children_of
+from mcp_test import localities_of
 
 DETECT = 4    # seconds, supervision suspects a locality after half of it
 PAUSE = 5     # it is taken for lost after about twice the detection time
@@ -42,7 +42,7 @@ def wait_for_model(program, output):
             sys.exit(f"FAILED: the model didn't start\n{text_of(output)}")
         time.sleep(0.1)
     # the only locality the program starts, what else it started has ended
-    [model] = children_of(program.pid)
+    [model] = localities_of(program.pid)
     return model
 
 
