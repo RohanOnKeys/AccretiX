@@ -71,6 +71,14 @@ namespace agents {
         // the number of llama.cpp's compute threads
         int threads = 0;
 
+        // How many tokens of a reply the engine may guess in each step, by
+        // looking up what followed the last tokens before: in the conversation
+        // and in recent replies to others. 0: none. The model checks the
+        // guesses in the same step, and each right one saves a step. The
+        // replies can differ from those without guesses only as llama.cpp
+        // computes slightly different logits in steps of another size.
+        int guessed_tokens = 0;
+
         // Whether all conversations share one cache, in which each can grow
         // as long as there are free cells, instead of a stream of kv_cells /
         // sequences cells for each sequence. A request whose prompt and reply

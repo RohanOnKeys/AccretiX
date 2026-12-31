@@ -276,6 +276,13 @@ namespace agents {
         std::printf("the model took %d steps, in passes of at most %u tokens; "
                     "picked on the device: %s\n",
             result.decode_calls, llama.tokens_per_pass(), picked.c_str());
+        if (llama.guesses_tokens())
+        {
+            std::printf("guessed %lld tokens of the replies, %lld of them "
+                        "right\n",
+                static_cast<long long>(result.guessed_tokens),
+                static_cast<long long>(result.guessed_right_tokens));
+        }
         if (llama.shares_prefixes())
         {
             std::printf("shared beginnings of prompts: %d stored, %d requests "
