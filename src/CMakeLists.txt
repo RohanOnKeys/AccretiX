@@ -66,6 +66,7 @@ add_library(
   model/model.cpp
   model/model_counters.cpp
   model/plate_script.cpp
+  model/power_reader.cpp
   model/rod_script.cpp
   model/scripts.cpp
   tools/tools.cpp

@@ -17,6 +17,10 @@
 #   version     speaks another version
 #   slow        answers the first promise only after 3 s
 #   dies        ends at the first promise
+#
+# HOLD_CARD_SENSOR: the file with the card's power. Nobody may read it while the
+# card is opened or closed, or its queue handed over: it has the value of a dead
+# card then, for longer than the time between two values.
 
 import os
 import sys
@@ -25,8 +29,19 @@ import time
 folder = sys.argv[1]
 how = os.environ.get("HOLD_CARD_STAND_IN", "")
 used = os.path.join(folder, "used")
+GOOD, DEAD = 35000000, 4294967295
 session, lease, state = 0, 0, "handed over"
 slow = how == "slow"
+
+
+def show_power(microwatts):
+    sensor = os.environ.get("HOLD_CARD_SENSOR")
+    if sensor:
+        with open(sensor + ".new", "w") as file:
+            file.write(f"{microwatts}\n")
+        os.rename(sensor + ".new", sensor)
+        if microwatts == DEAD:
+            time.sleep(1.5)
 
 
 def say(line):
@@ -101,10 +116,16 @@ if "PMIX_RANK" in os.environ or os.listdir(folder) or how == "failed":
 if how == "silent":
     sys.exit(3)
 hand_over()
+show_power(DEAD)
+show_power(GOOD)
 say(f"0 ready {2 if how == 'version' else 1} s{session}")
 for line in sys.stdin:
     number, *words = line.rstrip("\n").split(" ", 3)
-    say(f"{number} {answer(words)}")
+    show_power(DEAD)
+    reply = answer(words)
+    if state != "closed":
+        show_power(GOOD)
+    say(f"{number} {reply}")
     if state == "closed":
         with open(folder + ".closed", "w"):
             sys.exit(0)

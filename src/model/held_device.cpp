@@ -199,8 +199,17 @@ namespace agents {
         held_device_options options, started_localities const& started)
       : options_(check_directory(std::move(options)))
       , started_(started)
+      , power_(options_.power_of.empty() ? power_reader() :
+                                           power_reader(options_.power_of))
       , holder_(options_.holder)
     {
+        power_.start();
+    }
+
+    // The holder may close the device once nobody asks it any more
+    held_device::~held_device()
+    {
+        power_.stop();
     }
 
     // What the engine wrote when it gave the queue back. Nothing if it didn't,
@@ -271,6 +280,7 @@ namespace agents {
     device_queue held_device::next_queue(hpx::id_type const& where)
     {
         std::lock_guard<hpx::mutex> l(mtx_);
+        power_.stop();
         take_back();
 
         device_lease lease = holder_.lease();
@@ -283,6 +293,7 @@ namespace agents {
         std::fflush(stdout);
         used_by_ = user{
             .where = where, .lease = std::move(lease), .file = result.file};
+        power_.start();
         return result;
     }
 
@@ -325,6 +336,7 @@ namespace agents {
         try
         {
             std::lock_guard<hpx::mutex> l(mtx_);
+            power_.stop();
 
             // The engine gives the queue back when its process exits
             if (used_by_)

@@ -16,6 +16,13 @@ given-back: the model gives the queue back. lost: the model's process is
 stopped, so supervision takes it for lost, and the next model takes the queue
 over. no-device: the holder can't open the device. no-directory: the directory
 for the queue isn't there on the model's host, so the device isn't opened.
+power: as given-back, and the device's power is read while it is open, from a
+folder that stands in for /sys/class/hwmon. bad-power: a later value is one that
+a dead card shows, so that is the last one read. lost-power: as lost, with
+the power, which isn't read while the queue goes to the next model. In all of
+these, the stand-in shows the value of a dead card while it opens and closes the
+device and hands its queue over: a value read then ends the reading. no-limit,
+no-sensor: the power can't be read, so the device isn't opened.
 hosts: the models run on another host, for which this machine stands in.
 """
 
@@ -28,7 +35,18 @@ import tempfile
 import time
 from pathlib import Path
 
-LIMIT = 100    # seconds for the program, less than the test may take
+# The cases with the device's power, and those they are like in all else
+POWER = {"power": "given-back", "bad-power": "given-back",
+         "lost-power": "lost",
+         "no-limit": "no-device", "no-sensor": "no-device"}
+GOOD, BAD = "35000000", "4294967295"    # microwatts
+
+# HPX takes a value that comes later than 0.1 s for a missing one, which ends
+# the reading. A busy machine can be that slow, so this gets another try.
+TOO_SLOW = "a value of the power didn't come within 0.1 s"
+TRIES = 3
+
+LIMIT = 100    # seconds for the program, less than a try may take
 WRITES_ARRIVE = 5    # seconds between a lost model and the next one's queue
 
 # Runs the command here. Only the first host answers.
@@ -124,6 +142,56 @@ def lose_model(program, directory, model):
     return waited
 
 
+def set_power(directory, value):
+    """The device's power from now on. Whoever reads it sees all of it."""
+    sensor = directory / "hwmon" / "hwmon0"
+    sensor.mkdir(parents=True, exist_ok=True)
+    (sensor / "name").write_text("card\n", encoding="utf-8")
+    (sensor / "new").write_text(value + "\n", encoding="utf-8")
+    (sensor / "new").rename(sensor / "power1_input")
+
+
+def fail_sensor(program, directory):
+    """Shows an impossible value until the program says that it has seen it,
+    then a good one, which it must not read any more"""
+    set_power(directory, BAD)
+    end = time.monotonic() + LIMIT / 2
+    while (b"isn't read any more" not in (directory / "output").read_bytes()
+           and program.poll() is None and time.monotonic() < end):
+        time.sleep(0.01)
+    set_power(directory, GOOD)
+
+
+def check_power(case, text, expect):
+    """The values are printed only while the device is open"""
+    lines = text.splitlines()
+    values = [i for i, line in enumerate(lines)
+              if line.startswith("/sensors{locality#0/total}/power@card,")]
+    expect("a value of the power is wrong",
+           all(lines[i].endswith(f",{GOOD},[uW]") for i in values))
+    ended = [i for i, line in enumerate(lines) if "isn't read any more" in line]
+    if any("didn't come within" in lines[i] for i in ended):
+        expect(TOO_SLOW, False)    # the rest can't be told then
+        return
+    expect("no power was printed", values)
+    if not values:
+        return
+    # of the last model
+    handed_over = max(
+        (i for i, line in enumerate(lines)
+         if line.startswith("the model gets the device's queue")),
+        default=len(lines))
+    if case == "bad-power":
+        expect("it doesn't say once that the power isn't read any more",
+               len(ended) == 1)
+        expect("the power was read again after an impossible value",
+               ended and values[-1] < ended[0])
+    else:
+        expect("an impossible value was read", not ended)
+        expect("the power wasn't read while the model used the device",
+               values[-1] > handed_over)
+
+
 def run(case, directory, command, environment):
     """Returns the exit code, whether a model got the queue, and how long the
     one after a lost one has waited for it."""
@@ -133,8 +201,11 @@ def run(case, directory, command, environment):
     end = time.monotonic() + LIMIT
     waited = None
     try:
-        model = take_queue(program, directory, case == "given-back")
-        if case == "lost" and model:
+        model = take_queue(
+            program, directory, POWER.get(case, case) == "given-back")
+        if case == "bad-power" and model:
+            fail_sensor(program, directory)
+        if POWER.get(case, case) == "lost" and model:
             waited = lose_model(program, directory, model)
         return program.wait(end - time.monotonic()), model is not None, waited
     finally:
@@ -144,8 +215,8 @@ def run(case, directory, command, environment):
         program.wait()
 
 
-def main():
-    case, place = sys.argv[1:3]
+def try_case(case, place):
+    """Returns what is wrong"""
     problems = []
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name)
@@ -154,6 +225,7 @@ def main():
         ssh.chmod(0o755)
         environment = {**os.environ,
                        "PATH": f"{directory}:{os.environ['PATH']}"}
+        like = POWER.get(case, case)
         if case == "no-device":
             environment["HOLD_CARD_STAND_IN"] = "failed"
         command = sys.argv[3:] + [
@@ -163,6 +235,17 @@ def main():
             command.append("--hosts=127.0.0.1,other.invalid")
         command.append("--hold-card-dir=" + (
             "/no/such/directory" if case == "no-directory" else name))
+
+        if case in POWER:
+            set_power(directory, BAD)
+            environment["HOLD_CARD_SENSOR"] = str(
+                directory / "hwmon" / "hwmon0" / "power1_input")
+            command += [
+                "--hold-card-power=" + (
+                    "other" if case == "no-sensor" else "card"),
+                f"--hpx:ini=hpx.sensors.path!={directory / 'hwmon'}"]
+        if case == "no-limit":
+            command.append("--hpx:ini=hpx.sensors.max_power!=0")
 
         code, used, waited = run(case, directory, command, environment)
         text = (directory / "output").read_text(encoding="utf-8")
@@ -175,21 +258,25 @@ def main():
         time.sleep(1)    # the holder ends once nobody asks any more
         closed = list(directory.glob("holder-*.closed"))
         left_open = list(directory.glob("holder-*.left-open"))
-        if case in ("no-device", "no-directory"):
+        if like in ("no-device", "no-directory"):
             why = {"no-device": "can't open the device",
-                   "no-directory": "/no/such/directory"}[case]
+                   "no-directory": "/no/such/directory",
+                   "no-limit": "only with a limit",
+                   "no-sensor": "no device named 'other'"}[case]
             expect("the program doesn't fail", code == 1)
             expect("it doesn't say why", why in text)
             expect("a model got a queue", not used)
+            if case in POWER:
+                expect("the device was opened", not closed and not left_open)
         else:
             # 3: the device wasn't closed
             expect(f"the exit code is {code}",
-                   code == (3 if case == "lost" else 0))
+                   code == (3 if like == "lost" else 0))
             expect("no model got the queue", used)
-        if case == "given-back":
+        if like == "given-back":
             expect("the device isn't closed", closed and not left_open
                    and "the device is closed" in text)
-        if case == "lost":
+        if like == "lost":
             expect("the device isn't left open", left_open and not closed
                    and "the device wasn't closed" in text)
             expect("the next model didn't get the queue", waited is not None)
@@ -198,12 +285,23 @@ def main():
                 print(f"the next model got the queue after {seconds:.3f} s, "
                       f"or up to {late:.3f} s more")
                 expect("that was too early", seconds >= WRITES_ARRIVE)
-        expect("no model takes the queue over" if case == "lost" else
+        if like in ("given-back", "lost") and case in POWER:
+            check_power(case, text, expect)
+        expect("no model takes the queue over" if like == "lost" else
                "a model takes the queue over from one that wasn't lost",
-               ("takes over from a lost one" in text) == (case == "lost"))
+               ("takes over from a lost one" in text) == (like == "lost"))
         expect("the holder was told of the end of a model that still ran",
                not list(directory.glob("holder-*.too-early")))
 
+    return problems
+
+
+def main():
+    case, place = sys.argv[1:3]
+    for _ in range(TRIES):
+        problems = try_case(case, place)
+        if problems != [TOO_SLOW]:
+            break
     for problem in problems:
         print(f"FAILED: {problem}")
     return 1 if problems else 0

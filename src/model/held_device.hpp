@@ -17,6 +17,7 @@
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
 #include "model/device_holder.hpp"
+#include "model/power_reader.hpp"
 
 #include <optional>
 #include <string>
@@ -68,6 +69,10 @@ namespace agents {
         // needs the files of the one before.
         std::string host = {};
         std::vector<std::string> ssh_options = {};
+
+        // The device's name in /sys/class/hwmon, on this machine: its power is
+        // read while it is open (see power_reader). Empty: not at all.
+        std::string power_of = {};
     };
 
     // Lives on locality 0, next to the kept_model whose models use the device.
@@ -76,9 +81,12 @@ namespace agents {
     {
     public:
         // Starts the holder, and waits until the device is open. Throws before
-        // that if the directory isn't there on the model's host.
+        // that if the directory isn't there on the model's host, or if the
+        // power is wanted of a device that isn't there, or without a limit.
         held_device(
             held_device_options options, started_localities const& started);
+
+        ~held_device();
 
         held_device(held_device const&) = delete;
         held_device& operator=(held_device const&) = delete;
@@ -109,6 +117,11 @@ namespace agents {
 
         held_device_options const options_;
         started_localities const started_;
+
+        // Never reads while the holder opens or closes the device, or hands
+        // its queue over. Has to be made before the holder: if it can't be, the
+        // device isn't opened.
+        power_reader power_;
         device_holder holder_;
 
         hpx::mutex mtx_;    // for used_by_

@@ -421,6 +421,9 @@ namespace {
                 kills.model != 0, model_is_apart},
             need{"--hold-card needs --model-locality",
                 !vm["hold-card"].as<std::string>().empty(), model_is_apart},
+            need{"--hold-card-power needs --hold-card",
+                !vm["hold-card-power"].as<std::string>().empty(),
+                !vm["hold-card"].as<std::string>().empty()},
             need{"--hold-card and --tensix=card would both use the card's "
                  "Tensix cores",
                 !vm["hold-card"].as<std::string>().empty(),
@@ -695,7 +698,8 @@ namespace {
         agents::locality_options const localities = locality_options_from(vm);
         agents::held_device_options options{
             .holder = {.program = program,
-                .directory = vm["hold-card-dir"].as<std::string>()}};
+                .directory = vm["hold-card-dir"].as<std::string>()},
+            .power_of = vm["hold-card-power"].as<std::string>()};
         if (localities.model.on_hosts)
         {
             options.host = localities.hosts.front();
@@ -1529,6 +1533,11 @@ namespace {
             ("hold-card-dir", value<std::string>()->default_value("/tmp"),
              "an existing directory, here and on the model's host, for the "
              "files of --hold-card")
+            ("hold-card-power", value<std::string>()->default_value(""),
+             "print the card's power once a second while --hold-card keeps it "
+             "open: the card's name in /sys/class/hwmon, for instance "
+             "blackhole. Ends for good at the first value that is missing or "
+             "above hpx.sensors.max_power, 600 W by default")
             ("state-locality", flag(false),
              "the stores live on a locality of their own on this machine, "
              "the state locality, which locality 0 starts, and replaces with "
