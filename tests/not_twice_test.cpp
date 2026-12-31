@@ -128,11 +128,12 @@ namespace {
         options.conversations.store =
             agents::create_conversation_store(hpx::find_here());
         agents::hub const hub = agents::create_hub(new_model(), options);
+        hub.get_id();    // waits until the hub is there, and has the store
         std::uint64_t const other =
             agents::conversation_store(options.conversations.store)
                 .claim()
                 .get();
-        HPX_TEST_LT(std::uint64_t(0), other);
+        HPX_TEST_EQ(other, std::uint64_t(2));
 
         agents::outcome const o = hub.ask(question(4), kind(), {}, 1).get();
         HPX_TEST(!o.history.is_done());
