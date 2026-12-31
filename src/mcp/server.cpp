@@ -16,6 +16,12 @@
 //
 //     accretix_mcp --http=<port> [--http-url-file=<file>] [options of accretix]
 //
+// With a certificate and its key, it talks HTTPS instead. Then it can also
+// listen on an address other than 127.0.0.1, for programs on other machines:
+//
+//     accretix_mcp --http=<port> --http-certificate=<file> --http-key=<file>
+//         [--http-address=<address>] [options of accretix]
+//
 // It starts AccretiX (the program accretix next to it) with the options that
 // aren't its own, and offers the tools of AccretiX's endpoint (endpoint.hpp)
 // to its clients. It is a program of its own without HPX, so that it is still
@@ -35,6 +41,7 @@
 #include <mcp/mcp.hpp>
 #include <mcp/transport/http_session_manager.hpp>
 #include <mcp/transport/stdio.hpp>
+#include <mcp/transport/tls.hpp>
 #include <openssl/crypto.h>
 
 #include <algorithm>
@@ -74,6 +81,20 @@ namespace {
         unsigned short port = 0;    // 0: one that the system chooses
         std::string url_file;       // gets the URL once the server listens
         std::string token;          // that each request has to carry
+        std::string address = "127.0.0.1";    // another one only with HTTPS
+        // PEM files: with them, the server talks HTTPS
+        std::string certificate;    // followed by those it was issued by
+        std::string key;            // the certificate's, without passphrase
+    };
+
+    // The options for HTTP, as they were given
+    struct http_arguments
+    {
+        std::optional<std::string> port;
+        std::optional<std::string> url_file;
+        std::optional<std::string> address;
+        std::optional<std::string> certificate;
+        std::optional<std::string> key;
     };
 
     // The options of this program
@@ -157,9 +178,7 @@ namespace {
 #endif
     }
 
-    std::optional<http_options> to_http_options(
-        std::optional<std::string> const& port,
-        std::optional<std::string> const& url_file);
+    std::optional<http_options> to_http_options(http_arguments const& given);
 
     // Takes the options of this program out of the arguments; the rest are
     // AccretiX's.
@@ -167,16 +186,24 @@ namespace {
     {
         constexpr std::string_view port_option = "--http=";
         constexpr std::string_view url_file_option = "--http-url-file=";
+        constexpr std::string_view address_option = "--http-address=";
+        constexpr std::string_view certificate_option = "--http-certificate=";
+        constexpr std::string_view key_option = "--http-key=";
         constexpr std::string_view restarts_option = "--restarts=";
         constexpr std::string_view list_early_option = "--list-early";
-        std::optional<std::string> port;
-        std::optional<std::string> url_file;
+        http_arguments http;
         std::optional<std::string> restarts;
         std::erase_if(arguments, [&](std::string const& argument) {
             if (argument.starts_with(port_option))
-                port = argument.substr(port_option.size());
+                http.port = argument.substr(port_option.size());
             else if (argument.starts_with(url_file_option))
-                url_file = argument.substr(url_file_option.size());
+                http.url_file = argument.substr(url_file_option.size());
+            else if (argument.starts_with(address_option))
+                http.address = argument.substr(address_option.size());
+            else if (argument.starts_with(certificate_option))
+                http.certificate = argument.substr(certificate_option.size());
+            else if (argument.starts_with(key_option))
+                http.key = argument.substr(key_option.size());
             else if (argument.starts_with(restarts_option))
                 restarts = argument.substr(restarts_option.size());
             else if (!argument.starts_with(list_early_option))
@@ -207,19 +234,59 @@ namespace {
         // shouldn't be killed. It ends itself later.
         if (own.restarts != 0)
             arguments.insert(arguments.begin(), std::string(list_early_option));
-        own.http = to_http_options(port, url_file);
+        own.http = to_http_options(http);
         return own;
     }
 
-    std::optional<http_options> to_http_options(
-        std::optional<std::string> const& port,
-        std::optional<std::string> const& url_file)
+    std::optional<http_options> to_http_options(http_arguments const& given)
     {
-        if (!port)
+        if (!given.port)
         {
-            if (url_file)
-                throw std::invalid_argument("--http-url-file needs --http");
+            if (given.url_file || given.address || given.certificate ||
+                given.key)
+            {
+                throw std::invalid_argument(
+                    "the options that begin with --http- need --http");
+            }
             return std::nullopt;
+        }
+        if (given.certificate.has_value() != given.key.has_value())
+        {
+            throw std::invalid_argument(
+                "--http-certificate and --http-key go together");
+        }
+        // Empty names, as from variables that aren't set, would let the
+        // server go on without HTTPS
+        if (given.certificate &&
+            (given.certificate->empty() || given.key->empty()))
+        {
+            throw std::invalid_argument(
+                "--http-certificate and --http-key need a file each");
+        }
+
+        http_options http;
+        http.port = static_cast<unsigned short>(
+            to_number("--http", *given.port, 65535));
+        http.url_file = given.url_file.value_or("");
+        http.address = given.address.value_or(http.address);
+        http.certificate = given.certificate.value_or("");
+        http.key = given.key.value_or("");
+
+        boost::system::error_code error;
+        asio::ip::address const address =
+            asio::ip::make_address(http.address, error);
+        if (error)
+        {
+            throw std::invalid_argument(
+                "--http-address needs an IP address, not '" + http.address +
+                "'");
+        }
+        // Over plain HTTP, the token would cross the network as it is
+        if (!address.is_loopback() && http.certificate.empty())
+        {
+            throw std::invalid_argument("--http-address=" + http.address +
+                " needs --http-certificate and --http-key: an address that "
+                "isn't a loopback one takes HTTPS");
         }
 
         char const* const token = std::getenv(client_token_variable);
@@ -229,9 +296,7 @@ namespace {
                 std::string("--http needs the token of the clients in ") +
                 client_token_variable);
         }
-        http_options http{
-            static_cast<unsigned short>(to_number("--http", *port, 65535)),
-            url_file.value_or(""), token};
+        http.token = token;
         // AccretiX and the localities that it starts have no use for it
         ::unsetenv(client_token_variable);
         return http;
@@ -559,9 +624,10 @@ namespace {
         }
 
         // Over HTTP: removes the URL file of an earlier run, and takes the
-        // port on this machine before AccretiX starts, so that a port in use
-        // is noticed at once, and not after a model has been loaded. Clients
-        // that connect before AccretiX is ready wait.
+        // port before AccretiX starts, so that a port in use is noticed at
+        // once, and not after a model has been loaded; the same for the
+        // certificate of HTTPS. Clients that connect before AccretiX is ready
+        // wait.
         std::unique_ptr<mcp::StreamableHttpSessionManager> take_port()
         {
             if (!http_)
@@ -571,7 +637,33 @@ namespace {
                 fs::remove(http_->url_file);
 
             auto endpoint = std::make_unique<mcp::StreamableHttpSessionManager>(
-                context_.get_executor(), "127.0.0.1", http_->port, server_);
+                context_.get_executor(), http_->address, http_->port, server_);
+            if (!http_->certificate.empty())
+            {
+                mcp::TlsServerOptions tls;
+                tls.certificate_chain_file = http_->certificate;
+                tls.private_key_file = http_->key;
+                // A key with a passphrase is refused: without a callback,
+                // OpenSSL would ask for it on the terminal. The library takes
+                // the exception as no passphrase, and says only that it can't
+                // load the key, so this says why.
+                bool asked = false;
+                tls.key_password = [&asked]() -> std::string {
+                    asked = true;
+                    throw std::invalid_argument("no passphrase");
+                };
+                try
+                {
+                    endpoint->set_tls(tls);
+                }
+                catch (std::exception const&)
+                {
+                    if (!asked)
+                        throw;
+                    throw std::invalid_argument("--http-key=" + http_->key +
+                        " has a passphrase; give a key without one");
+                }
+            }
             endpoint->set_bearer_token_validator(
                 [&token = http_->token](std::string_view given) {
                     return given.size() == token.size() &&
@@ -581,18 +673,33 @@ namespace {
             return endpoint;
         }
 
+        // The host in the URL. The URL file is read on this machine, so a
+        // server on all addresses is named by the loopback one: a request
+        // that comes that way has to name a loopback host as well.
+        std::string url_host() const
+        {
+            asio::ip::address const address =
+                asio::ip::make_address(http_->address);
+            if (address.is_unspecified())
+                return address.is_v6() ? "[::1]" : "127.0.0.1";
+            return address.is_v6() ? "[" + http_->address + "]" :
+                                     http_->address;
+        }
+
         // Takes calls until the endpoint is closed. The clients share the
         // connection to AccretiX; those of protocol 2025-11-25 get a session
         // each.
         mcp::Task<void> serve_http()
         {
             std::string const url =
-                "http://127.0.0.1:" + std::to_string(endpoint_->port()) +
-                "/mcp";
+                (http_->certificate.empty() ? "http://" : "https://") +
+                url_host() + ":" + std::to_string(endpoint_->port()) + "/mcp";
             if (!http_->url_file.empty())
                 write_file(http_->url_file, url);
-            std::fprintf(
-                stderr, "accretix_mcp: listening on %s\n", url.c_str());
+            bool const everywhere =
+                asio::ip::make_address(http_->address).is_unspecified();
+            std::fprintf(stderr, "accretix_mcp: listening on %s%s\n",
+                url.c_str(), everywhere ? ", and on all other addresses" : "");
 
             listening_ = true;
             std::exception_ptr error;

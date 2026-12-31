@@ -128,12 +128,14 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
-    # for MCP, the image doesn't have them
-    - name: Install the development files of OpenSSL
+    # for MCP: the image doesn't have the development files of OpenSSL. The
+    # tests over HTTPS make their certificates with the openssl command, which
+    # comes with ca-certificates; it is named here so that it stays.
+    - name: Install OpenSSL
       shell: bash
       run: |
         apt-get update
-        apt-get install -y --no-install-recommends libssl-dev
+        apt-get install -y --no-install-recommends libssl-dev openssl
 
     - name: Get Python for the tools written in it
       uses: ./.github/actions/get-python
@@ -154,7 +156,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 124
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 125
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 40
-        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 12
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 13
         ctest --test-dir build --output-on-failure
