@@ -13,9 +13,11 @@ own with what the program prints for each request (--model-times).
 import re
 import subprocess
 import sys
+import tempfile
 
 NAMES = ("requests/completed", "requests/active", "tokens/generated",
-         "tokens/prompt", "tokens/rate", "time/first-token", "time/waiting",
+         "tokens/prompt", "tokens/rate", "time/first-token",
+         "time/first-token-median", "time/first-token-99", "time/waiting",
          "time/prompt", "time/next-token", "time/steps", "time/prompt-steps")
 
 REQUEST = re.compile(
@@ -30,20 +32,29 @@ COUNTER = re.compile(
 
 def main():
     counters = [f"--hpx:print-counter=/accretix/{name}" for name in NAMES]
-    # HPX prints them once, at the end of the program
-    result = subprocess.run(
-        [*sys.argv[1:], "--model-times", *counters], stdout=subprocess.PIPE,
-        text=True, check=False)
+    # HPX prints them several times, as each time the model answers only with
+    # what is new, and once more at the end of the program. Into a file, as the
+    # lines could mix with those of the program otherwise.
+    with tempfile.NamedTemporaryFile("r", encoding="utf-8") as printed:
+        result = subprocess.run(
+            [*sys.argv[1:], "--model-times", *counters,
+             "--hpx:print-counter-interval=200",
+             f"--hpx:print-counter-destination={printed.name}"],
+            stdout=subprocess.PIPE, text=True, check=False)
+        lines = COUNTER.findall(printed.read())
     print(result.stdout)
     if result.returncode != 0:
         sys.exit(f"FAILED: exit code {result.returncode}")
 
     requests = [[float(number) for number in request]
                 for request in REQUEST.findall(result.stdout)]
-    values = {name: float(value)
-              for name, value in COUNTER.findall(result.stdout)}
+    values = {name: float(value) for name, value in lines}    # the last ones
     if not requests or set(values) != set(NAMES):
         sys.exit("FAILED: no requests, or not all counters")
+    seen = {value for name, value in lines if name == "requests/completed"}
+    print(f"{len(lines) // len(NAMES)} times, requests: {len(seen)} values")
+    if len(seen) < 3:
+        sys.exit("FAILED: the counters weren't read between the requests")
 
     waited, prompt_sizes, prompt, tokens, reply = map(sum, zip(*requests))
     n = len(requests)
@@ -71,6 +82,11 @@ def main():
     check("time/waiting", waited / n * 1e6, rounding)
     check("time/prompt", prompt / n * 1e6, rounding)
     check("time/first-token", (waited + prompt) / n * 1e6, 2 * rounding)
+    first = sorted(request[0] + request[2] for request in requests)
+    for name, percent in (("median", 50), ("99", 99)):
+        # rounded up
+        check(f"time/first-token-{name}",
+              first[(n * percent + 99) // 100 - 1] * 1e6, 2 * rounding)
     # The first token isn't in this time, the step for the end of a reply is
     check("time/next-token", reply / (tokens - n + ends) * 1e6, rounding)
 

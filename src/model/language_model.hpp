@@ -80,8 +80,9 @@ namespace agents {
         // current one is ignored. Throws for a model without a KV store.
         void use_store(hpx::id_type const& kv_store, std::uint64_t generation);
 
-        // What it has done so far, from any thread
-        model_counts get_counts() const;
+        // What it has done so far, from any thread, without the times of the
+        // first known requests
+        model_report get_counts(std::int64_t known) const;
 
         // Ends the engine's task once the requests that are left are done.
         // next_call throws after that.

@@ -56,7 +56,7 @@ namespace agents {
         no_llama();
     }
 
-    model_counts language_model::get_counts() const
+    model_report language_model::get_counts(std::int64_t) const
     {
         no_llama();
     }

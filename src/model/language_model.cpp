@@ -130,6 +130,7 @@ namespace agents {
                     return;
                 }
                 ++counts_.first_tokens;
+                first_token_us_.push_back(r.t_first_publish_us - asked);
                 counts_.waited_us += r.t_admitted_us - asked;
                 counts_.prompt_us += r.t_first_publish_us - r.t_admitted_us;
                 counts_.reply_us += r.t_complete_us - r.t_first_publish_us;
@@ -141,15 +142,20 @@ namespace agents {
                     tokens < max_reply_tokens ? tokens : tokens - 1;
             }
 
-            model_counts get() const
+            // without the times of the first known requests
+            model_report get(std::int64_t const known) const
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
-                return counts_;
+                auto const first = first_token_us_.begin() +
+                    std::clamp(known, std::int64_t(0), counts_.first_tokens);
+                return {counts_, {first, first_token_us_.end()}};
             }
 
         private:
             mutable hpx::spinlock mutex_;
             model_counts counts_;
+            // of all counts_.first_tokens requests, 8 bytes each
+            std::vector<std::int64_t> first_token_us_;
         };
 
         // An answer that run_tool accepts ends the agent: one number
@@ -381,9 +387,9 @@ namespace agents {
         impl_->store->replace(kv_store, generation);
     }
 
-    model_counts language_model::get_counts() const
+    model_report language_model::get_counts(std::int64_t const known) const
     {
-        return impl_->counts.get();
+        return impl_->counts.get(known);
     }
 
     void language_model::stop()
