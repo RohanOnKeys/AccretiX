@@ -407,6 +407,9 @@ namespace {
                 true, is_restore(vm["model-kv-restore"].as<std::string>())},
             need{"--model-kv-restore needs --model-kv-store",
                 !vm["model-kv-restore"].defaulted(), on("model-kv-store")},
+            need{"--model-guess-tokens is from 0 to 64",
+                true, vm["model-guess-tokens"].as<int>() >= 0 &&
+                    vm["model-guess-tokens"].as<int>() <= 64},
             need{"--model-send-weights needs --model-file",
                 on("model-send-weights"), model_file},
             need{"--model-converted-weights needs --model-send-weights",
@@ -666,6 +669,7 @@ namespace {
                     .shared_prefixes =
                         vm["model-shared-prefixes"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
+                    .guessed_tokens = vm["model-guess-tokens"].as<int>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>(),
                     .sample_on_device = vm["model-sample-on-device"].as<bool>(),
                     .restore = kv_restore_from(vm),
@@ -1479,6 +1483,11 @@ namespace {
              "conversations, like the instructions and tools of each kind of "
              "agent, so that it doesn't compute them again for each question; "
              "0: none")
+            ("model-guess-tokens", value<int>()->default_value(0),
+             "how many tokens of a reply the language model may guess in each "
+             "step, at most 64, by looking up what followed the last tokens "
+             "before, in the conversation and in recent replies to others: "
+             "each right guess saves a step; 0: none")
             ("model-prefix-stats", value<std::string>()->default_value(""),
              "a file for a measurement of the prefill that sessions save: "
              "one line for each request, with what it shares with the "

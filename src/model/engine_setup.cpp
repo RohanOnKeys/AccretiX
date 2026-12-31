@@ -87,6 +87,14 @@ namespace agents::detail {
                 options.shared_prefixes));
         }
 
+        if (options.guessed_tokens < 0)
+        {
+            throw std::invalid_argument(
+                hpx::util::format("the language model can't guess {} tokens",
+                    options.guessed_tokens));
+        }
+        guessed_tokens_ = options.guessed_tokens;
+
         init_llama();
         if (options.times)
             print_backend_times();
@@ -147,11 +155,12 @@ namespace agents::detail {
         params.n_threads_batch = options.threads;
 
         // The engine needs one output for each sequence, that of its last
-        // token: the logits, or the next token with sample_on_device, which
-        // works only with this limit. llama.cpp also reserves less memory
-        // with it.
-        params.n_outputs_max = params.n_seq_max;
-        params.n_outputs_max_per_seq = 1;
+        // token, and one for each guess: the logits, or the next token with
+        // sample_on_device, which works only with this limit. llama.cpp also
+        // reserves less memory with it.
+        params.n_outputs_max_per_seq =
+            static_cast<std::uint32_t>(1 + guessed_tokens_);
+        params.n_outputs_max = params.n_seq_max * params.n_outputs_max_per_seq;
 
         // The programs for the Tensix cores take at most 32 tokens; llama.cpp
         // would compute larger steps on the CPU. They are fastest for 32 tokens
@@ -187,6 +196,7 @@ namespace agents::detail {
         options.lib.keep_alive = true;
         options.lib.sample_on_device = sample_on_device_;
         options.lib.max_shared_prefixes = shared_prefixes_;
+        options.lib.max_guessed_tokens = guessed_tokens_;
         return options;
     }
 }    // namespace agents::detail

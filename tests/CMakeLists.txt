@@ -756,6 +756,19 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       "names of agents left;questions weren't answered"
   )
 
+  # Guessed tokens, with a part of the cache sent to the KV store after each
+  # step: wrong guesses are taken from the cache again
+  add_model_test(
+    guess_tokens --hub-locality=off --model-locality=off --model-threads=1
+    --model-guess-tokens=7 --model-kv-store=1
+  )
+  set_tests_properties(
+    demo.model.guess_tokens
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "guessed [1-9][0-9]* tokens of the replies, [1-9].*parts added, 0 refused"
+  )
+
   # A cache with room for one conversation and two agents: each step of the
   # other one evicts it, and it comes back from the KV store or is computed
   # again
