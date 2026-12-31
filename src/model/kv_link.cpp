@@ -17,6 +17,8 @@
 #include "engine.h"
 #include "session_parts.h"
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -28,7 +30,33 @@
 
 namespace agents::detail {
 
-    kv_link::kv_link(hpx::id_type const& store)
+    namespace {
+
+        using clock = std::chrono::steady_clock;
+
+        double ms_since(clock::time_point const start)
+        {
+            return std::chrono::duration<double, std::milli>(
+                clock::now() - start)
+                .count();
+        }
+
+        // engine_us: how long the engine did nothing else meanwhile
+        void print_added(session_part_header const& part,
+            std::size_t const bytes, std::int64_t const engine_us,
+            clock::time_point const start)
+        {
+            std::printf("KV store: saved tokens %u to %u of a conversation, "
+                        "%.1f MiB, %.1f ms in the engine, %.1f ms to the "
+                        "store\n",
+                part.from, part.to, static_cast<double>(bytes) / (1 << 20),
+                static_cast<double>(engine_us) / 1000, ms_since(start));
+            std::fflush(stdout);
+        }
+    }    // namespace
+
+    kv_link::kv_link(hpx::id_type const& store, bool const times)
+      : times_(times)
     {
         current_.store = kv_store(store);
         current_.owner = current_.store.claim().get();
@@ -47,9 +75,22 @@ namespace agents::detail {
     {
         options.lib.part_sink = [this](session_part part) {
             claimed_store const to = current();
+            if (!times_)
+            {
+                return to.store.add_part(std::move(part), to.owner)
+                    .then([](hpx::future<session_parts_store::added>&& f) {
+                        f.get();
+                    });
+            }
+            auto print = [header = part.header, bytes = part.payload.size(),
+                             engine_us = part.engine_us, start = clock::now()] {
+                print_added(header, bytes, engine_us, start);
+            };
             return to.store.add_part(std::move(part), to.owner)
-                .then([](hpx::future<session_parts_store::added>&& f) {
+                .then([print = std::move(print)](
+                          hpx::future<session_parts_store::added>&& f) {
                     f.get();
+                    print();
                 });
         };
         options.lib.evict_sink = [this](std::string key, bool const stored) {
@@ -82,12 +123,22 @@ namespace agents::detail {
         {
             // in the layout of this engine's cache, which may differ from that
             // of the model that sent them (rows or a device's tiles)
+            auto const asked = clock::now();
             std::vector<session_part> parts =
                 current().store.parts(key, decoder.kv_layout()).get();
             if (parts.empty())
                 return;
+            double const from_store = ms_since(asked);
             std::uint32_t const tokens = parts.back().header.to;
+            auto const start = clock::now();
             decoder.import_parts(key, std::move(parts)).get();
+            if (times_)
+            {
+                std::printf("KV store: restored %u tokens of a conversation, "
+                            "%.1f ms from the store, %.1f ms into the cache\n",
+                    tokens, from_store, ms_since(start));
+                std::fflush(stdout);
+            }
             ++imported_;
             imported_tokens_ += tokens;
         }

@@ -31,8 +31,9 @@ namespace agents::detail {
     class kv_link
     {
     public:
-        // Claims the store, so that only this model writes there from now on
-        explicit kv_link(hpx::id_type const& store);
+        // Claims the store, so that only this model writes there from now on.
+        // times: whether to print how long each part and each import takes
+        explicit kv_link(hpx::id_type const& store, bool times = false);
 
         // prints how many conversations it imported, and how many the engine
         // evicted to the store
@@ -93,5 +94,6 @@ namespace agents::detail {
         std::atomic<std::size_t> imported_tokens_{0};
         std::atomic<std::size_t> import_failed_{0};
         std::atomic<std::size_t> evicted_{0};
+        bool const times_;
     };
 }    // namespace agents::detail
