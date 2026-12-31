@@ -11,6 +11,7 @@
 
 #include "agents/export_definitions.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -65,7 +66,9 @@ namespace agents {
         // after the limit was set: --hpx:print-counter creates it earlier.
         std::int64_t limit_ = 0;
 
-        // written by thread_, read by others only after they have joined it
+        // Written by thread_, read by others only after they have joined it.
+        // The next read isn't earlier than next_read_, also after a restart.
+        std::chrono::steady_clock::time_point next_read_;
         bool ended_ = false;
         hpx::jthread thread_;
     };

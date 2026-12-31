@@ -152,13 +152,19 @@ def set_power(directory, value):
 
 
 def fail_sensor(program, directory):
-    """Shows an impossible value until the program says that it has seen it,
-    then a good one, which it must not read any more"""
-    set_power(directory, BAD)
+    """Once a good value was read, shows an impossible one until the program
+    says that it has seen it, then a good one, which it must not read any
+    more"""
     end = time.monotonic() + LIMIT / 2
-    while (b"isn't read any more" not in (directory / "output").read_bytes()
-           and program.poll() is None and time.monotonic() < end):
-        time.sleep(0.01)
+
+    def wait_for(text):
+        while (text not in (directory / "output").read_bytes()
+               and program.poll() is None and time.monotonic() < end):
+            time.sleep(0.01)
+
+    wait_for(b",[uW]")
+    set_power(directory, BAD)
+    wait_for(b"isn't read any more")
     set_power(directory, GOOD)
 
 

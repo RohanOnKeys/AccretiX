@@ -126,16 +126,23 @@ namespace agents {
     {
         hpx::mutex mtx;
         hpx::condition_variable_any wakeup;
-        while (!stopped.stop_requested())
+        while (true)
         {
+            {
+                // only a stop ends the wait early
+                std::unique_lock<hpx::mutex> l(mtx);
+                wakeup.wait_until(l, stopped, next_read_, [] { return false; });
+            }
+            if (stopped.stop_requested())
+                return;
+
             if (!print_value())
             {
                 ended_ = true;
                 return;
             }
-            // only a stop ends the wait early
-            std::unique_lock<hpx::mutex> l(mtx);
-            wakeup.wait_for(l, stopped, interval, [] { return false; });
+            // From the end of the read: HPX reads up to 0.1 s after it is asked
+            next_read_ = std::chrono::steady_clock::now() + interval;
         }
     }
 
