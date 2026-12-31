@@ -10,6 +10,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/threading.hpp>
+#include <hpx/modules/tracing.hpp>
 
 #include "agents/conversation.hpp"
 #include "model/language_model.hpp"
@@ -42,12 +43,15 @@ namespace agents::server {
       : places_(static_cast<std::ptrdiff_t>(places))
       , think_time_(think_us)
     {
+        // see trace_from_creation
+        hpx::tracing::enable_tracing(true);
     }
 
     model::model(language_model_options const& options)
       : places_(static_cast<std::ptrdiff_t>(options.places))
       , language_model_(std::make_shared<language_model>(options))
     {
+        hpx::tracing::enable_tracing(true);    // now that it is loaded
     }
 
     model::~model() = default;
@@ -105,3 +109,15 @@ namespace agents::server {
             language_model_->stop();
     }
 }    // namespace agents::server
+
+namespace agents {
+
+    void trace_from_creation(model const& m)
+    {
+        m.share().then(hpx::launch::sync,
+            [](hpx::shared_future<hpx::id_type> const& created) {
+                if (!created.has_exception())
+                    hpx::tracing::enable_tracing(true);
+            });
+    }
+}    // namespace agents

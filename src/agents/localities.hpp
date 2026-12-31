@@ -115,6 +115,11 @@ namespace agents {
             // Always on the first of the hosts, not on the next one in turn. If
             // a lost locality may still run there, a new one can't be started.
             bool on_first_host = false;
+
+            // Whether a model will be created there. Only such a locality gets
+            // locality 0's hpx.tracing.enabled: the model turns the recording
+            // on (see trace_from_creation in model/model.hpp).
+            bool gets_model = false;
         };
         own_locality hub;
         own_locality model;

@@ -325,6 +325,10 @@ Times are in nanoseconds, as in HPX's own counters. For instance, every 5 second
 
 Without the last two options, HPX prints them once, at the end, for the whole run. The counters are on locality 0, wherever the model lives, and go on if it is replaced; what a lost model has done since they were last read is missing. A request counts in the averages once it is complete. If the model doesn't answer within 0.2 s, for instance because it is lost, the counters show its last known numbers. The scripted model only has `/accretix/requests/completed`, where a request counts as soon as the model starts with it.
 
+### Recording with Tracy
+
+If HPX was built with `HPX_WITH_TRACY=ON`, [Tracy](https://github.com/wolfpld/tracy) shows what each locality does over time ([HPX's manual](https://hpx-docs.stellar-group.org/latest/html/manual/profiling_and_tracing.html)). With `--hpx:ini=hpx.tracing.enabled=0`, locality 0 and the locality that the model lives on record only once the model is loaded, also if the recorder is connected before. The other localities that the program starts record from the start; those that `hpxrun.py` starts get the setting too, and don't record with it.
+
 ### Keeping the card open
 
 Opening the card resets all of its Tensix cores, and a model that is lost can't close it. With `--hold-card`, a program of its own opens the card once and keeps it open while models come and go: `hold_card`, a tool of TheHPXProject's [fork of tt-metal](https://github.com/TheHPXProject/tt-metal) ([tt-metal#1](https://github.com/TheHPXProject/tt-metal/pull/1)). Locality 0 starts it and asks it for the card's command queue for each new model.
@@ -523,7 +527,7 @@ What is needed besides this repository, with the versions this branch is built a
 
 | what | version | for |
 |---|---|---|
-| HPX | master at [`3159bce5e3`](https://github.com/TheHPXProject/hpx/commit/3159bce5e3) or later ([hpx#8896](https://github.com/TheHPXProject/hpx/pull/8896), `hpx::get_plugin_factory`; [hpx#8904](https://github.com/TheHPXProject/hpx/pull/8904), `hpx::util::default_init_allocator` for `agents::buffer`; [hpx#8982](https://github.com/TheHPXProject/hpx/pull/8982), supervision suspects a silent locality after half the detection time; [hpx#9136](https://github.com/TheHPXProject/hpx/pull/9136), `hpx.startup_timeout`, and started programs don't inherit the sockets of the TCP parcelport; [hpx#9148](https://github.com/TheHPXProject/hpx/pull/9148), `hpx::force_disconnect` with a limit for its wait) | everything |
+| HPX | master at [`085ccb11d0`](https://github.com/TheHPXProject/hpx/commit/085ccb11d0) or later ([hpx#8896](https://github.com/TheHPXProject/hpx/pull/8896), `hpx::get_plugin_factory`; [hpx#8904](https://github.com/TheHPXProject/hpx/pull/8904), `hpx::util::default_init_allocator` for `agents::buffer`; [hpx#8982](https://github.com/TheHPXProject/hpx/pull/8982), supervision suspects a silent locality after half the detection time; [hpx#9136](https://github.com/TheHPXProject/hpx/pull/9136), `hpx.startup_timeout`, and started programs don't inherit the sockets of the TCP parcelport; [hpx#9148](https://github.com/TheHPXProject/hpx/pull/9148), `hpx::force_disconnect` with a limit for its wait; [hpx#9184](https://github.com/TheHPXProject/hpx/pull/9184), `hpx::tracing::enable_tracing`) | everything |
 | HPX options | `HPX_WITH_DISTRIBUTED_RUNTIME`, `HPX_WITH_NETWORKING`, `HPX_WITH_PARCELPORT_TCP`, `HPX_WITH_SUPERVISION`, `HPX_WITH_FAULT_TOLERANCE`, `HPX_WITH_FORCE_DISCONNECT` on (the last two are on by default with `HPX_WITH_SUPERVISION`; the run-time option `hpx.enable_fault_tolerance` is a different thing and must stay off, see [Localities that come and go](#localities-that-come-and-go)); `HPX_WITH_VERIFY_LOCKS_BACKTRACE` off (it makes connecting localities very slow) | localities that come and go |
 | GCC | 14.2, on the host and for the nodes (the compiler of the card's Debian 13) | |
 | Boost, hwloc | 1.87.0, 2.12.0 | HPX |
