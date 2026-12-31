@@ -36,7 +36,7 @@ namespace {
     {
         agents::conversation c;
         c.question = "a question";
-        c.steps.push_back({.call = call, .result = 12.5});
+        c.steps.push_back({.call = call, .result = 12.5, .error = {}});
 
         // the instructions, the question, the reply and the tool's result, or
         // the reminder after a reply without a call
