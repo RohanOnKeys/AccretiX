@@ -76,7 +76,8 @@ namespace agents {
         bool sample_on_device = false;
 
         // Whether the model prints a line for each request, with how long it
-        // has waited, read its prompt, and written its reply. With
+        // has waited, read its prompt, and written its reply, and one for
+        // each part of a cache that it saves or restores (kv_store). With
         // GGML_TENSIX_TIMES=1 in the environment, also what the backend for
         // the Tensix cores tells about its times.
         bool times = false;

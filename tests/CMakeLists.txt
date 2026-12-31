@@ -713,7 +713,16 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   # as many worker threads as the model has compute threads.
   add_model_test(
     kv_store --hub-locality=off --model-locality=off --model-threads=1
-    --model-kv-store=1
+    --model-kv-store=1 --model-times
+  )
+  # The regular expressions replace the check of the exit code
+  set_tests_properties(
+    demo.model.kv_store
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "KV store: saved tokens 0 to [0-9]+ of .*[1-9][0-9]* parts added, 0 refused"
+      FAIL_REGULAR_EXPRESSION
+      "names of agents left;questions weren't answered"
   )
 
   # With more compute threads than that, the program says so instead of waiting

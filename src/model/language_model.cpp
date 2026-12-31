@@ -218,7 +218,7 @@ namespace agents {
         };
         if (options.kv_store)
         {
-            store.emplace(options.kv_store);
+            store.emplace(options.kv_store, options.times);
             store->connect(run_options);
         }
 

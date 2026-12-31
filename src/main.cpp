@@ -1437,9 +1437,10 @@ namespace {
              "admitted it")
             ("model-times", flag(false),
              "the language model prints how long each request has waited, read "
-             "its prompt and written its reply; with GGML_TENSIX_TIMES=1 in "
-             "the environment of the model also the times of its backend for "
-             "the Tensix cores");
+             "its prompt and written its reply, and how long saving and "
+             "restoring its caches takes (--model-kv-store); with "
+             "GGML_TENSIX_TIMES=1 in the environment of the model also the "
+             "times of its backend for the Tensix cores");
 
         options_description localities("Localities");
         localities.add_options()
