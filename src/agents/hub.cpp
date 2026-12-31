@@ -269,6 +269,20 @@ namespace agents {
             return !options.started.leaving(where);
         }
 
+        // Cancels the request of an agent that is given up, if there is one.
+        // Doesn't wait for that, and doesn't mind if the model is lost.
+        void cancel_request(model const& m, requester const& who)
+        {
+            try
+            {
+                [[maybe_unused]] auto const cancelled = m.cancel(who);
+            }
+            catch (hpx::exception const&)
+            {
+                // the request is gone with the model
+            }
+        }
+
         // Waits for the step of an agent.
         //
         // The timeout is for a model or a tool that hangs, not for a model that
@@ -992,6 +1006,7 @@ namespace agents {
             // no agent
             hpx::id_type where;
             bool in_step = false;
+            requester who;    // the agent, once it is known
             try
             {
                 // Creating can fail: the chosen locality may have ended just
@@ -1014,6 +1029,7 @@ namespace agents {
                 }
 
                 in_step = true;
+                who = to_requester(p.a.get_id());
                 c = do_step(p, used.m, asks_others, options);
                 in_step = false;
                 failures = 0;
@@ -1053,15 +1069,13 @@ namespace agents {
                 }
             }
 
+            p = {};
+
             // Nobody waits for the agent's request any more. The hub doesn't
             // wait for the call either: the model may be lost, and it can't
             // concern the request of the next agent.
             if (in_step)
-            {
-                [[maybe_unused]] auto const cancelled =
-                    used.m.cancel(to_requester(p.a.get_id()));
-            }
-            p = {};
+                cancel_request(used.m, who);
 
             // Only after an error. Not in the catch block, as this waits (see
             // ask_model).
@@ -1675,7 +1689,7 @@ namespace agents {
         // The hub takes no question once it finishes, so wait for the answers
         // before. Don't look for errors yet: the options have to exist until
         // the hub has finished.
-        hpx::wait_all(answers);
+        hpx::wait_all_nothrow(answers);
 
         answered_questions result;
         result.requests = finish_hub(s, nullptr);
