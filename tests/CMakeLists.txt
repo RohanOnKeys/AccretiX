@@ -1128,7 +1128,8 @@ if(ACCRETIX_WITH_MCP)
                                FAIL_REGULAR_EXPRESSION "FAILED"
   )
 
-  # AccretiX as a whole is lost: the client gets an error instead of no answer
+  # AccretiX as a whole is lost, and isn't started again: the client gets an
+  # error instead of no answer. mcp.end and mcp.http_end test the restart.
   add_mcp_test(
     instance_lost
     TOOL
@@ -1137,6 +1138,8 @@ if(ACCRETIX_WITH_MCP)
     heat.txt
     CHECKS
     --kill
+    OPTIONS
+    --restarts=0
   )
 
   # An agent from a Python file is offered like the others, with the description
@@ -1203,7 +1206,7 @@ if(ACCRETIX_WITH_MCP)
       "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/mcp_end_test.py"
       $<TARGET_FILE:accretix_mcp> --hpx:threads=${ACCRETIX_TEST_THREADS}
   )
-  set_tests_properties(mcp.end PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+  set_tests_properties(mcp.end PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 
   # The same over HTTP, where the first SIGTERM lets the open calls end
   add_test(

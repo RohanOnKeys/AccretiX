@@ -169,7 +169,9 @@ if(ACCRETIX_WITH_MCP)
   target_compile_definitions(accretix PRIVATE ACCRETIX_HAVE_MCP)
   target_link_libraries(accretix PRIVATE mcp::sdk)
 
-  add_executable(accretix_mcp mcp/child_process.cpp mcp/server.cpp)
+  add_executable(
+    accretix_mcp mcp/child_process.cpp mcp/instance.cpp mcp/server.cpp
+  )
   target_include_directories(accretix_mcp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(accretix_mcp PRIVATE accretix_options mcp::sdk)
   add_dependencies(accretix_mcp accretix)
