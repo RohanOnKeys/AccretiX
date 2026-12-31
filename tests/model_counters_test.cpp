@@ -6,7 +6,8 @@
 
 // The performance counters of the model (model/model_counters.hpp), with
 // scripted models, which only count their requests: the numbers of a model that
-// is replaced stay, and those of the last one are there after its end.
+// is replaced stay, and those of the last one are there after its end. What
+// they do with the times of single requests, with made-up answers.
 // model_counters_test.py has the counters of a language model.
 
 #include <hpx/hpx.hpp>
@@ -17,11 +18,14 @@
 #include "agents/conversation.hpp"
 #include "model/model.hpp"
 #include "model/model_counters.hpp"
+#include "model/model_counts.hpp"
+#include "model/model_totals.hpp"
 #include "test_helpers.hpp"
 
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -88,19 +92,116 @@ namespace {
         agents::finish_model_counts();
     }
 
-    // Without a first token or any time, the averages are 0
+    // Without a first token or any time, the averages and percentiles are 0
     void test_averages()
     {
         for (std::string const name : {"tokens/rate", "time/first-token",
+                 "time/first-token-median", "time/first-token-99",
                  "time/waiting", "time/prompt", "time/next-token"})
         {
             HPX_TEST_EQ(read(performance_counter("/accretix/" + name)), 0);
         }
     }
+
+    // What a model answers that has had requests with these times to the first
+    // token, without the first known ones
+    agents::model_report answer(
+        std::vector<std::int64_t> const& times, std::int64_t const known)
+    {
+        auto const n = static_cast<std::int64_t>(times.size());
+        return {.counts = {.revision = n,
+                    .requests = n,
+                    .active = 1,
+                    .first_tokens = n},
+            .first_token_us = {times.begin() + known, times.end()}};
+    }
+
+    std::vector<std::int64_t> all_times(agents::model_totals const& totals)
+    {
+        return totals.first_token_us(0, totals.sum().first_tokens);
+    }
+
+    // The times of single requests: each is there once, in whatever order the
+    // answers of the models arrive
+    void test_totals()
+    {
+        using times = std::vector<std::int64_t>;
+
+        agents::model_totals totals;
+        HPX_TEST(all_times(totals).empty());
+
+        auto asked = totals.ask();
+        HPX_TEST_EQ(asked.known, 0);
+        totals.add_answer(asked, answer({30, 10}, asked.known));
+        HPX_TEST(all_times(totals) == times({30, 10}));
+
+        // only what is new
+        asked = totals.ask();
+        HPX_TEST_EQ(asked.known, 2);
+        totals.add_answer(asked, answer({30, 10, 20}, asked.known));
+        HPX_TEST(all_times(totals) == times({30, 10, 20}));
+
+        // two answers to the same question: the later one is the second ...
+        asked = totals.ask();
+        totals.add_answer(asked, answer({30, 10, 20, 5}, asked.known));
+        totals.add_answer(asked, answer({30, 10, 20, 5, 7}, asked.known));
+        HPX_TEST(all_times(totals) == times({30, 10, 20, 5, 7}));
+
+        // ... or the first, or both are the same
+        asked = totals.ask();
+        totals.add_answer(asked, answer({30, 10, 20, 5, 7, 8, 9}, asked.known));
+        totals.add_answer(asked, answer({30, 10, 20, 5, 7, 8}, asked.known));
+        totals.add_answer(asked, answer({30, 10, 20, 5, 7, 8, 9}, asked.known));
+        HPX_TEST(all_times(totals) == times({30, 10, 20, 5, 7, 8, 9}));
+        HPX_TEST_EQ(totals.sum().active, 1);
+
+        // The next model starts from the beginning, and an answer of the one
+        // before comes too late
+        asked = totals.ask();
+        totals.next_model();
+        totals.add_answer(
+            asked, answer({30, 10, 20, 5, 7, 8, 9, 4}, asked.known));
+        HPX_TEST_EQ(totals.sum().first_tokens, 7);
+        HPX_TEST_EQ(totals.sum().active, 0);
+
+        asked = totals.ask();
+        HPX_TEST_EQ(asked.known, 0);
+        totals.add_answer(asked, answer({1, 2}, asked.known));
+        HPX_TEST(all_times(totals) == times({30, 10, 20, 5, 7, 8, 9, 1, 2}));
+        HPX_TEST_EQ(totals.sum().requests, 9);
+
+        // since a reset
+        HPX_TEST(totals.first_token_us(6, 2) == times({9, 1}));
+        HPX_TEST(totals.first_token_us(9, 0).empty());
+    }
+
+    void test_percentile()
+    {
+        using agents::percentile;
+
+        HPX_TEST_EQ(percentile({}, 50), 0);
+        HPX_TEST_EQ(percentile({7}, 50), 7);
+        HPX_TEST_EQ(percentile({7}, 99), 7);
+        HPX_TEST_EQ(percentile({9, 7}, 50), 7);
+        HPX_TEST_EQ(percentile({9, 7}, 99), 9);
+        HPX_TEST_EQ(percentile({9, 7, 8}, 50), 8);
+
+        // from the largest to the smallest one
+        std::vector<std::int64_t> values;
+        for (std::int64_t i = 200; i != 0; --i)
+            values.push_back(i);
+        HPX_TEST_EQ(percentile(values, 50), 100);
+        HPX_TEST_EQ(percentile(values, 99), 198);
+        values.push_back(201);
+        HPX_TEST_EQ(percentile(values, 50), 101);
+        HPX_TEST_EQ(percentile(values, 99), 199);
+    }
 }    // namespace
 
 int hpx_main()
 {
+    test_totals();
+    test_percentile();
     test_requests();
     test_no_model();
     test_averages();

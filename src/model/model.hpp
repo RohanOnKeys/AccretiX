@@ -79,8 +79,9 @@ namespace agents {
             // how many requests it has answered so far
             std::size_t get_requests() const;
 
-            // what it has done so far, for model_counters.hpp
-            model_counts get_counts() const;
+            // What it has done so far, for model_counters.hpp, without the
+            // times of the first known requests
+            model_report get_counts(std::int64_t known) const;
 
             // The next KV store, once the state locality is lost, with its
             // generation, see language_model::use_store and state_locality
@@ -141,9 +142,10 @@ namespace agents {
                 this->get_id())
                 .get();
         }
-        hpx::future<model_counts> get_counts() const
+        hpx::future<model_report> get_counts(std::int64_t const known) const
         {
-            return hpx::async<server::model::get_counts_action>(this->get_id());
+            return hpx::async<server::model::get_counts_action>(
+                this->get_id(), known);
         }
         hpx::future<void> use_kv_store(
             hpx::id_type const& kv_store, std::uint64_t generation) const

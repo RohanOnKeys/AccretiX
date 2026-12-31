@@ -305,8 +305,9 @@ HPX prints performance counters while a program runs. AccretiX adds these for th
 
 | counter | meaning |
 |---|---|
-| `/accretix/time/first-token` | average time from an agent's request to the first token of the reply; the sum of the next two |
-| `/accretix/time/waiting` | the part of it until the model starts with the request |
+| `/accretix/time/first-token` | average time from an agent's request to the first token of the reply; the sum of `time/waiting` and `time/prompt` |
+| `/accretix/time/first-token-median`, `/accretix/time/first-token-99` | the time to the first token that 50 % and 99 % of the requests don't exceed |
+| `/accretix/time/waiting` | the part of that average until the model starts with the request |
 | `/accretix/time/prompt` | the rest: the model reads the prompt |
 | `/accretix/time/next-token` | average time between two tokens of a reply |
 | `/accretix/tokens/rate` | tokens of replies in a second, of all conversations together, also counting the time without requests |
@@ -324,7 +325,7 @@ Times are in nanoseconds, as in HPX's own counters. For instance, every 5 second
         --hpx:print-counter=/accretix/tokens/rate \
         --hpx:print-counter-interval=5000 --hpx:reset-counters
 
-Without the last two options, HPX prints them once, at the end, for the whole run. The counters are on locality 0, wherever the model lives, and go on if it is replaced; what a lost model has done since they were last read is missing. A request counts in the averages once it is complete. If the model doesn't answer within 0.2 s, for instance because it is lost, the counters show its last known numbers. The scripted model only has `/accretix/requests/completed`, where a request counts as soon as the model starts with it.
+Without the last two options, HPX prints them once, at the end, for the whole run. The counters are on locality 0, wherever the model lives, and go on if it is replaced; what a lost model has done since they were last read is missing. A request counts in the averages and percentiles once it is complete. If the model doesn't answer within 0.2 s, for instance because it is lost, the counters show its last known numbers. The scripted model only has `/accretix/requests/completed`, where a request counts as soon as the model starts with it.
 
 ### Recording with Tracy
 

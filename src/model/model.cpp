@@ -84,12 +84,12 @@ namespace agents::server {
         return requests_;
     }
 
-    model_counts model::get_counts() const
+    model_report model::get_counts(std::int64_t const known) const
     {
         if (language_model_)
-            return language_model_->get_counts();
+            return language_model_->get_counts(known);
         auto const requests = static_cast<std::int64_t>(get_requests());
-        return {.revision = requests, .requests = requests};
+        return {.counts = {.revision = requests, .requests = requests}};
     }
 
     void model::use_kv_store(

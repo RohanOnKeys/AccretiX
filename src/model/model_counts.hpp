@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace agents {
 
@@ -41,5 +42,17 @@ namespace agents {
         // the tokens of these requests after their first ones, with the ends of
         // the replies, which take a step as well
         std::int64_t further_tokens = 0;
+    };
+
+    // What a model answers: its numbers, and the times of single requests that
+    // whoever asks doesn't have yet
+    struct model_report
+    {
+        model_counts counts;
+
+        // From the agent's request to the first token of the reply, in
+        // microseconds, of the requests that counts.first_tokens counts:
+        // without as many of the first ones as the caller has
+        std::vector<std::int64_t> first_token_us{};
     };
 }    // namespace agents
