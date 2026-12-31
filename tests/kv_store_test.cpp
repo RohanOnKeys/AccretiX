@@ -70,7 +70,7 @@ namespace {
     void test_here()
     {
         agents::kv_store const store = agents::create_kv_store();
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         HPX_TEST_EQ(owner, std::uint64_t(1));
         std::vector<llama_token> t;
         fill(store, "a", t, owner);
@@ -102,7 +102,7 @@ namespace {
         hpx::id_type const& where, std::filesystem::path const& directory)
     {
         agents::kv_store const store = agents::create_kv_store(where);
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         session_kv_layout const rows = synthetic::wide_layout();
         session_kv_layout const tiles = session_layout_with_tiles(rows);
         std::vector<llama_token> const t = make_tokens(70, 100);
@@ -168,13 +168,13 @@ namespace {
         HPX_TEST_THROW(
             store.add_part(make_part(t, 0, 10, "a"), 1).get(), std::exception);
 
-        std::uint64_t const first = store.claim().get();
+        std::uint64_t const first = store.claim().get().owner;
         HPX_TEST(store.add_part(make_part(t, 0, 5, "a"), first).get() ==
             added::appended);
 
         // a new owner: the first one can't add or erase any more, and the
         // session stays as it was
-        std::uint64_t const second = store.claim().get();
+        std::uint64_t const second = store.claim().get().owner;
         HPX_TEST(second > first);
         HPX_TEST_THROW(store.add_part(make_part(t, 5, 10, "a"), first).get(),
             std::exception);
@@ -194,7 +194,7 @@ namespace {
             added::appended);
 
         // the next owner may start the session again
-        std::uint64_t const third = store.claim().get();
+        std::uint64_t const third = store.claim().get().owner;
         HPX_TEST(store.add_part(make_part(t, 0, 10, "a"), third).get() ==
             added::appended);
 
@@ -210,7 +210,7 @@ namespace {
     void test_moved(hpx::id_type const& there)
     {
         agents::kv_store const store = agents::create_kv_store(there);
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         std::vector<llama_token> t;
         fill(store, "b", t, owner);
         HPX_TEST_THROW(
@@ -292,7 +292,7 @@ namespace {
     {
         std::filesystem::path const path = directory / "kv-store";
         agents::kv_store const store = agents::create_kv_store(where, parts);
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         std::vector<llama_token> t;
         fill(store, "a", t, owner);
         std::vector<llama_token> const big = make_tokens(2000, 1000);
@@ -337,7 +337,7 @@ namespace {
         HPX_TEST_THROW(
             loaded.add_part(make_part(big, 0, 5, "gone"), owner).get(),
             std::exception);
-        std::uint64_t const next = loaded.claim().get();
+        std::uint64_t const next = loaded.claim().get().owner;
         HPX_TEST(next > owner);
         HPX_TEST_THROW(
             loaded.add_part(make_part(later, 20, 25, "a"), owner).get(),
@@ -366,7 +366,7 @@ namespace {
         std::filesystem::path const path = directory / "kv-store";
         agents::kv_store const store =
             agents::create_kv_store(where, parts.string());
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         std::vector<llama_token> const t = make_tokens(30, 100);
         store.add_part(make_part(t, 0, 10, "a"), owner).get();
         store.add_part(make_part(t, 0, 10, "b"), owner).get();
@@ -408,7 +408,7 @@ namespace {
         // the parts can't be written where a file is
         agents::kv_store const nowhere =
             agents::create_kv_store(where, path.string());
-        std::uint64_t const other = nowhere.claim().get();
+        std::uint64_t const other = nowhere.claim().get().owner;
         nowhere.add_part(make_part(t, 0, 10, "a"), other).get();
         HPX_TEST_THROW(save(nowhere, directory / "other"), std::exception);
         HPX_TEST(hold(nowhere.parts("a").get(), make_tokens(10, 100), "a"));
@@ -422,7 +422,7 @@ namespace {
         std::filesystem::path const path = directory / "kv-store";
         agents::kv_store const store =
             agents::create_kv_store(where, (directory / "concurrent").string());
-        std::uint64_t const owner = store.claim().get();
+        std::uint64_t const owner = store.claim().get().owner;
         std::vector<llama_token> const all = make_tokens(4000, 1);
         store.add_part(make_part(all, 0, 4), owner).get();
 
@@ -454,6 +454,35 @@ namespace {
             std::vector<llama_token>(all.begin(), all.begin() + end)));
     }
 
+    // The next model gets the times that the one before it measured, also from
+    // a checkpoint; those of a refused part don't count
+    void test_costs(std::filesystem::path const& directory)
+    {
+        agents::kv_store const store = agents::create_kv_store();
+        agents::kv_claim const first = store.claim().get();
+        HPX_TEST(!first.costs.importing.known());
+        HPX_TEST(!first.costs.computing.known());
+
+        agents::kv_costs costs;
+        costs.importing.add(10, 20);
+        costs.computing.add(5, 30);
+        std::vector<llama_token> const t = make_tokens(20, 100);
+        store.add_part(make_part(t, 0, 10, "a"), first.owner, costs).get();
+        HPX_TEST_THROW(
+            store.add_part(make_part(t, 10, 20, "a"), first.owner + 1).get(),
+            std::exception);
+
+        std::filesystem::path const path = directory / "costs";
+        save(store, path);
+        for (agents::kv_store const& s : {store, load(hpx::find_here(), path)})
+        {
+            agents::kv_claim const next = s.claim().get();
+            HPX_TEST_EQ(next.owner, first.owner + 1);
+            HPX_TEST_EQ(next.costs.importing.expected_us(100), 200.);
+            HPX_TEST_EQ(next.costs.computing.expected_us(100), 600.);
+        }
+    }
+
     // The model's link to the store: the next store may come from a
     // checkpoint, and forgets the conversations that have ended since
     void test_next_store()
@@ -463,7 +492,7 @@ namespace {
         link.end("a");
 
         agents::kv_store const next = agents::create_kv_store();
-        std::uint64_t const owner = next.claim().get();
+        std::uint64_t const owner = next.claim().get().owner;
         std::vector<llama_token> const t = make_tokens(10, 100);
         for (std::string const id : {"a", "b"})
             next.add_part(make_part(t, 0, 10, id), owner).get();
@@ -489,6 +518,7 @@ int main()
     {
         std::filesystem::create_directories(directory);
         test_layouts(where, directory);
+        test_costs(directory);
         test_checkpoints(where, directory, "");
         test_checkpoints(where, directory, (directory / "parts").string());
         test_damaged_parts(where, directory);

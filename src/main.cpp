@@ -348,6 +348,12 @@ namespace {
                 places.end();
         };
 
+        auto const is_restore = [](std::string const& how) {
+            std::array<std::string_view, 3> const ways = {
+                "fastest", "import", "compute"};
+            return std::ranges::find(ways, how) != ways.end();
+        };
+
         // what an option needs, and the error if it is missing
         struct need
         {
@@ -397,6 +403,10 @@ namespace {
                     kills.state == 0},
             need{"--model-kv-store needs --model-file",
                 on("model-kv-store"), model_file},
+            need{"--model-kv-restore is fastest, import or compute",
+                true, is_restore(vm["model-kv-restore"].as<std::string>())},
+            need{"--model-kv-restore needs --model-kv-store",
+                !vm["model-kv-restore"].defaulted(), on("model-kv-store")},
             need{"--model-send-weights needs --model-file",
                 on("model-send-weights"), model_file},
             need{"--model-converted-weights needs --model-send-weights",
@@ -616,6 +626,16 @@ namespace {
         return agents_count > places ? agents_count - places : 0;
     }
 
+    // Checked before (check_options)
+    agents::kv_restore kv_restore_from(
+        hpx::program_options::variables_map const& vm)
+    {
+        std::string const& how = vm["model-kv-restore"].as<std::string>();
+        return how == "import" ? agents::kv_restore::from_store :
+            how == "compute"   ? agents::kv_restore::compute :
+                                 agents::kv_restore::fastest;
+    }
+
     // Creates the model on a locality, with its id managed on locality 0
     // (see server::model): a language model if a model file is given,
     // otherwise the scripted replacement. kv_store: see docs/kv-store.md,
@@ -648,6 +668,7 @@ namespace {
                     .threads = vm["model-threads"].as<int>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>(),
                     .sample_on_device = vm["model-sample-on-device"].as<bool>(),
+                    .restore = kv_restore_from(vm),
                     .times = vm["model-times"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
@@ -1436,6 +1457,12 @@ namespace {
              "whether the language model sends a part of each conversation's "
              "cache to the KV store after each step, and a model created "
              "again restores the conversations from it")
+            ("model-kv-restore",
+             value<std::string>()->default_value("fastest"),
+             "how the cache of a conversation comes back that the language "
+             "model doesn't have any more: import, from the KV store; compute, "
+             "by computing it again; or fastest, the one that is probably "
+             "faster, from the times of this run; needs --model-kv-store")
             ("model-kv-unified", flag(false),
              "whether all conversations of the language model share one "
              "cache, in which each grows as long as there are free cells, "
