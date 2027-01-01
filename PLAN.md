@@ -474,7 +474,17 @@ On the card, one run each, every conversation with the same tokens as alone, all
     | computing them again (14 times) | 41.0 s |
 
     An import takes 1.72 s from the store and 0.56 s into the cache. Mostly the engine is busy with it for a few ms only, but in 3 of 11 imports it stood still for 0.8 to 1.8 s.
-  - **Done, not measured on the card yet: the engine no longer waits while it saves and evicts** ([llama.cpp#59](https://github.com/TheHPXProject/llama.cpp/pull/59), merged 2027-01-01). Those 3 imports had to evict a conversation whose last part was still on its way to the store, and the engine waited for that. It also copied each part out of the cache itself, 0.42 s for a whole conversation. Now other HPX tasks do both, and only the conversation itself waits. In the simulator a saved conversation takes 0.1 ms of the engine's time instead of 11 to 13 ms (a model cut to three layers), with the same tokens. The card is next.
+  - **Done: the engine no longer waits while it saves and evicts** ([llama.cpp#59](https://github.com/TheHPXProject/llama.cpp/pull/59), merged 2027-01-01). Those 3 imports had to evict a conversation whose last part was still on its way to the store, and the engine waited for that. It also copied each part out of the cache itself, 0.42 s for a whole conversation. Now other HPX tasks do both, and only the conversation itself waits. Measured on the card the same day, three runs each (median and range; the runs before were single ones), all with the same tokens as before:
+
+    | | before | with #59 |
+    |---|---:|---:|
+    | room for all four conversations, no store | 20.0 s | 19.2 s (19.2 to 19.8) |
+    | importing evicted conversations | 34.3 s | 30.7 s (30.1 to 32.2) |
+    | computing them again | 41.0 s | 35.8 s (35.4 to 36.1) |
+    | longest time an import held up the engine (runs recorded with Tracy included) | 1.8 s | 3.4 ms |
+    | the engine's time for saving a whole conversation | 419 ms | 0.1 ms |
+
+    What is left is the network: a conversation of about 700 tokens (95 MiB) takes 1 to 4 s from the store, writing it into the cache 0.5 to 0.7 s beside the other conversations' steps.
   - **Done, in the same change as the import: save only what the store doesn't have** after computing a conversation again. The engine compares the tokens with those that it has sent, and sends from the first one that differs. In a run on the CPU with a model cut to three layers, 0.4 MiB were saved after that instead of a whole conversation of about 7.8 MiB. In the simulator it was 0.8 MiB, and the tokens were the same.
   - **Ideas for a shorter import** ([AccretiX#110](https://github.com/TheHPXProject/AccretiX/issues/110)), not built. The network is now the longest part of an import, 1.72 of 2.3 s, and both ideas are about it:
     - **Write each part as it arrives,** instead of waiting for all of them. Then the network and the writing overlap, which saves at most about 0.5 s of each import (calculated).
