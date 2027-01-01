@@ -457,7 +457,8 @@ On the card, one run each, every conversation with the same tokens as alone, all
   | saving what a step adds | 0.27 s |
 
   - AccretiX chose well between the two ways: one import, then computing 15 times. But it doesn't count that a conversation computed again is saved again as a whole. So always importing took 94.7 s for all questions, the choice 99.5 s, always computing 100.5 s. Without a store it would be about 48 s (calculated).
-  - Writing into the cache takes as long as computing, so a faster link alone isn't enough.
+  - Writing into the cache takes as long as computing, and the model stands still meanwhile, as the engine does it between two steps. So a faster link alone isn't enough.
+  - **Planned: write into the cache while the model answers other questions.** The tiles go straight into the card's memory, into a section that no step uses. Then an import should cost the Tensix cores next to nothing, while computing a conversation again stops all others for 0.73 s. These runs had room for one conversation only, so they can't show it.
   - **Proposed** ([AccretiX#110](https://github.com/TheHPXProject/AccretiX/issues/110)): save only what the store doesn't have, and count the saving in the choice. Until then the store is better left off for a model on the card, as it is by default. Not run on the card: a model that is killed.
   - `--model-kv-unified` is no way out: with a cache shared by all conversations the node's CPU computes the attention, and a step takes 7.1 s.
 
