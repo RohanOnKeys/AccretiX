@@ -1537,7 +1537,7 @@ namespace {
              "print the card's power once a second while --hold-card keeps it "
              "open: the card's name in /sys/class/hwmon, for instance "
              "blackhole. Ends for good at the first value that is missing or "
-             "above hpx.sensors.max_power, 600 W by default")
+             "above hpx.sensors.max_power.<name>, 600 W by default")
             ("state-locality", flag(false),
              "the stores live on a locality of their own on this machine, "
              "the state locality, which locality 0 starts, and replaces with "

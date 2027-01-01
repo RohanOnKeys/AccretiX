@@ -27,7 +27,8 @@ namespace agents {
     //
     // At the first value that is missing or impossible the reading ends for
     // good, as the card may have failed. HPX's counter does that if there is a
-    // limit, hpx.sensors.max_power: 600 W unless it is set to something else.
+    // limit, hpx.sensors.max_power.<device>: 600 W unless it is set to
+    // something else.
     class ACCRETIX_EXPORT power_reader
     {
     public:

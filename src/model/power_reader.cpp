@@ -32,12 +32,14 @@ namespace agents {
         // A value that takes longer is a missing one for HPX's counter
         constexpr std::chrono::milliseconds longest_read{100};
 
-        // The counter ends for good at a value above this one, in watts.
-        // Without a limit, it goes on reading a card that has failed, which
-        // shows 4294 W. Returns the limit, 0 if somebody has turned it off.
-        std::int64_t set_limit()
+        // The counter ends for good at a value of the device above this one, in
+        // watts. Without a limit, it goes on reading a card that has failed,
+        // which shows 4294 W. HPX has a limit of its own for some devices only,
+        // and the reader has to know it. Returns the limit, 0 if somebody has
+        // turned it off.
+        std::int64_t set_limit(std::string const& device)
         {
-            constexpr char const* key = "hpx.sensors.max_power";
+            std::string const key = "hpx.sensors.max_power." + device;
             constexpr std::int64_t default_limit = 600;
             std::string const watts = hpx::get_config_entry(key, "");
             if (watts.empty())
@@ -60,15 +62,15 @@ namespace agents {
 
     power_reader::power_reader(std::string const& device)
       : name_(counter_name(device))
-      , limit_(set_limit())
+      , limit_(set_limit(device))
     {
         if (limit_ <= 0)
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "agents::power_reader::power_reader",
                 "the power of {} is read only with a limit, "
-                "hpx.sensors.max_power",
-                device);
+                "hpx.sensors.max_power.{}",
+                device, device);
         }
 
         counter_ = hpx::performance_counters::performance_counter(name_);
@@ -154,7 +156,8 @@ namespace agents {
         hpx::performance_counters::counter_value const value =
             counter_.get_counter_value(hpx::launch::sync, ec);
         double const power = ec ? 0. : value.get_value<double>(ec);
-        if (ec || power > static_cast<double>(limit_) * 1e6)
+        // HPX checks both as well, but an older one doesn't know this limit
+        if (ec || power < 0. || power > static_cast<double>(limit_) * 1e6)
         {
             // The counter doesn't say why it has no value
             bool const late =

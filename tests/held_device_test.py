@@ -17,7 +17,7 @@ stopped, so supervision takes it for lost, and the next model takes the queue
 over. no-device: the holder can't open the device. no-directory: the directory
 for the queue isn't there on the model's host, so the device isn't opened.
 power: as given-back, and the device's power is read while it is open, from a
-folder that stands in for /sys/class/hwmon. bad-power: a later value is one that
+folder that stands in for /sys. bad-power: a later value is one that
 a dead card shows, so that is the last one read. lost-power: as lost, with
 the power, which isn't read while the queue goes to the next model. In all of
 these, the stand-in shows the value of a dead card while it opens and closes the
@@ -39,6 +39,7 @@ from pathlib import Path
 POWER = {"power": "given-back", "bad-power": "given-back",
          "lost-power": "lost",
          "no-limit": "no-device", "no-sensor": "no-device"}
+SENSOR = Path("sys/class/hwmon/hwmon0")    # in the folder of the case
 GOOD, BAD = "35000000", "4294967295"    # microwatts
 
 # HPX takes a value that comes later than 0.1 s for a missing one, which ends
@@ -144,7 +145,7 @@ def lose_model(program, directory, model):
 
 def set_power(directory, value):
     """The device's power from now on. Whoever reads it sees all of it."""
-    sensor = directory / "hwmon" / "hwmon0"
+    sensor = directory / SENSOR
     sensor.mkdir(parents=True, exist_ok=True)
     (sensor / "name").write_text("card\n", encoding="utf-8")
     (sensor / "new").write_text(value + "\n", encoding="utf-8")
@@ -245,13 +246,13 @@ def try_case(case, place):
         if case in POWER:
             set_power(directory, BAD)
             environment["HOLD_CARD_SENSOR"] = str(
-                directory / "hwmon" / "hwmon0" / "power1_input")
+                directory / SENSOR / "power1_input")
             command += [
                 "--hold-card-power=" + (
                     "other" if case == "no-sensor" else "card"),
-                f"--hpx:ini=hpx.sensors.path!={directory / 'hwmon'}"]
+                f"--hpx:ini=hpx.sensors.path!={directory / 'sys'}"]
         if case == "no-limit":
-            command.append("--hpx:ini=hpx.sensors.max_power!=0")
+            command.append("--hpx:ini=hpx.sensors.max_power.card!=0")
 
         code, used, waited = run(case, directory, command, environment)
         text = (directory / "output").read_text(encoding="utf-8")
