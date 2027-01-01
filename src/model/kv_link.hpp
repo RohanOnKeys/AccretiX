@@ -82,6 +82,10 @@ namespace agents::detail {
         void restore(
             std::string const& key, prompt_size const& prompt, engine& decoder);
 
+        // The engine doesn't have the conversation's cache any more: its next
+        // request restores it.
+        void drop(std::string const& key);
+
         // The conversation has ended: the store forgets it, and takes none
         // of its parts until the next claim. Throws if the store refuses.
         void end(std::string const& key);
@@ -110,9 +114,6 @@ namespace agents::detail {
         bool compute_again(prompt_size const& prompt);
 
         kv_costs costs() const;
-
-        // the engine evicted the conversation, see connect
-        void forget(std::string const& key);
 
         hpx::mutex known_mutex_;
         std::map<std::string, hpx::shared_future<void>> known_;
