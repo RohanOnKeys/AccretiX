@@ -455,7 +455,7 @@ On the card, one run each, every conversation with the same tokens as alone, all
   | importing 659 to 721 tokens | 4.0 s | 1.2 s | 5.8 s |
   | computing 629 tokens, to compare | | | 0.7 s |
 
-  The larger part of an import is writing it into the cache, so a faster link alone may not be enough. The next runs show how much of it is the load on the node.
+  With a shared cache the engine also copies the conversations value by value, not as the card's tiles. With a section for each conversation it copies tiles, which passed in the simulator, so the next runs should be faster.
 
   Before the wider reads below (2026-12-28, llama.cpp's test program):
 
