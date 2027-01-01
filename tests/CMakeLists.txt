@@ -776,6 +776,36 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       ", 0 parts added;names of agents left;questions weren't answered"
   )
 
+  # Several conversations with different numbers of guesses: on Tensix cores,
+  # here emulated ones, the engine fills up the shorter ones
+  if(GGML_TENSIX)
+    add_demo_test(
+      model.guess_fillers
+      1
+      --hub-locality=off
+      --model-locality=off
+      --model-file=${model_file}
+      --model-threads=1
+      --model-guess-tokens=3
+      --places=4
+      --agents=4
+      --max-steps=1
+      --require-right=0
+      QUESTIONS three.txt
+    )
+    set_tests_properties(
+      demo.model.guess_fillers PROPERTIES TIMEOUT 900 WORKING_DIRECTORY
+                                          "${PROJECT_BINARY_DIR}"
+    )
+    set_tests_properties(
+      demo.model.guess_fillers
+      PROPERTIES PASS_REGULAR_EXPRESSION
+                 "filled up steps with [1-9][0-9]* more"
+                 FAIL_REGULAR_EXPRESSION
+                 "names of agents left;questions weren't answered"
+    )
+  endif()
+
   # A cache with room for one conversation and two agents: each step of the
   # other one evicts it, and it comes back from the KV store or is computed
   # again

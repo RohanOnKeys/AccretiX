@@ -89,5 +89,9 @@ namespace agents::detail {
 
         // the most tokens the engine guesses for a reply in each step
         std::int32_t guessed_tokens_ = 0;
+
+        // whether llama.cpp has its backend for the Tensix cores of a
+        // Tenstorrent card, or for their emulation
+        bool on_tensix_cores_ = false;
     };
 }    // namespace agents::detail
