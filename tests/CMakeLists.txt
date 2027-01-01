@@ -1391,6 +1391,19 @@ if(ACCRETIX_WITH_MCP)
     --lose-every=5
   )
 
+  # As mcp.http, over HTTPS with a certificate from a throwaway authority; plain
+  # HTTP and a client that doesn't trust the authority get no answer
+  add_mcp_test(
+    https
+    HTTP
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --tls
+  )
+
   # The server and AccretiX end while a call is open or during the start
   add_test(
     NAME mcp.end
@@ -1400,7 +1413,8 @@ if(ACCRETIX_WITH_MCP)
   )
   set_tests_properties(mcp.end PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 
-  # The same over HTTP, where the first SIGTERM lets the open calls end
+  # The same over HTTP, where the first SIGTERM lets the open calls end, and the
+  # start and a restart over HTTPS
   add_test(
     NAME mcp.http_end
     COMMAND
