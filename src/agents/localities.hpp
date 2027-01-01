@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -90,6 +90,12 @@ namespace agents {
 
         // further arguments of each locality, for instance --detect-ms=2000
         std::vector<std::string> arguments;
+
+        // The options of HPX that locality 0 passes on (options_to_pass_on()
+        // in passed_options.hpp). The arguments above, and those with which a
+        // locality is started, come after them and replace them. The model's
+        // locality doesn't get those of the scheduler.
+        std::vector<std::string> hpx_options;
 
         // Lists the processes of the localities, for whoever has to end them
         // if this program fails (see end_listed() in process_end.hpp), once
