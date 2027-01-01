@@ -1193,6 +1193,16 @@ endforeach()
 # The card stays open while models come and go, with a stand-in for the program
 # that holds it: the model gives the card's queue back, or the next one takes it
 # over
+#
+# The cases with the card's power need HPX's counter for it, which HPX has on
+# Linux only
+set(power_cases)
+if(TARGET HPX::sensors_component)
+  set(power_cases "power here" "bad-power here" "lost-power here"
+                  "no-limit here" "no-sensor here"
+  )
+endif()
+
 foreach(
   held_case
   "given-back here"
@@ -1202,6 +1212,7 @@ foreach(
   "no-device here"
   "no-directory hosts"
   "given-back here --hub-locality=here"
+  ${power_cases}
 )
   separate_arguments(held_options UNIX_COMMAND "${held_case}")
   list(POP_FRONT held_options what where)
@@ -1222,6 +1233,17 @@ foreach(
   set_tests_properties(
     demo.held_device.${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
   )
+  # HPX looks for the counter where it is installed. In its build folder, it has
+  # to be told. These cases may take up to three tries.
+  if("${held_case}" IN_LIST power_cases)
+    set_tests_properties(demo.held_device.${name} PROPERTIES TIMEOUT 360)
+
+    set_property(
+      TEST demo.held_device.${name}
+      PROPERTY ENVIRONMENT
+               "HPX_COMPONENT_PATHS=$<TARGET_FILE_DIR:HPX::sensors_component>"
+    )
+  endif()
 endforeach()
 
 # The agents over MCP: a client that shares no code with the server asks all
