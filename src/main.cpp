@@ -291,6 +291,17 @@ namespace {
         return hpx::util::format("{}", hpx::util::format_join(unknown, " "));
     }
 
+    // Every agent's conversation keeps its cache: as many sequences beyond the
+    // places as agents beyond them, unless given.
+    std::size_t model_kept(hpx::program_options::variables_map const& vm)
+    {
+        if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
+            return static_cast<std::size_t>(kept);
+        std::size_t const places = vm["places"].as<std::size_t>();
+        std::size_t const agents_count = vm["agents"].as<std::size_t>();
+        return agents_count > places ? agents_count - places : 0;
+    }
+
     // What is wrong with the options or doesn't work together, before anything
     // is started. Returns why, or nothing.
     std::string check_options(hpx::program_options::variables_map const& vm)
@@ -407,6 +418,14 @@ namespace {
                 true, is_restore(vm["model-kv-restore"].as<std::string>())},
             need{"--model-kv-restore needs --model-kv-store",
                 !vm["model-kv-restore"].defaulted(), on("model-kv-store")},
+            // the model checks this again, for Tensix cores without a holder
+            need{"with --hold-card, --model-kv-unified works only for a "
+                 "single conversation (--places=1 --model-kept=0): the Tensix "
+                 "cores can't compute the attention for several in one cache. "
+                 "Without it, lower --places and --model-kept to keep fewer",
+                on("model-kv-unified") &&
+                    !vm["hold-card"].as<std::string>().empty(),
+                count("places") + model_kept(vm) <= 1},
             need{"--model-guess-tokens is from 0 to 64",
                 true, vm["model-guess-tokens"].as<int>() >= 0 &&
                     vm["model-guess-tokens"].as<int>() <= 64},
@@ -618,17 +637,6 @@ namespace {
         return stop(hpx::util::format("{}: {}", what, why));
     }
 
-    // Every agent's conversation keeps its cache: as many sequences beyond the
-    // places as agents beyond them, unless given.
-    std::size_t model_kept(hpx::program_options::variables_map const& vm)
-    {
-        if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
-            return static_cast<std::size_t>(kept);
-        std::size_t const places = vm["places"].as<std::size_t>();
-        std::size_t const agents_count = vm["agents"].as<std::size_t>();
-        return agents_count > places ? agents_count - places : 0;
-    }
-
     // Checked before (check_options)
     agents::kv_restore kv_restore_from(
         hpx::program_options::variables_map const& vm)
@@ -661,7 +669,6 @@ namespace {
         }
         return [options = agents::language_model_options{.path = file,
                     .weights = weights,
-                    .prefix_stats = model_path(vm, "model-prefix-stats"),
                     .kv_store = kv_store,
                     .places = places,
                     .kept = model_kept(vm),
@@ -1473,7 +1480,7 @@ namespace {
              "instead of a stream of the same size for each; a request that "
              "doesn't fit evicts conversations that don't decode, which with "
              "--model-kv-store are imported from the store on their next "
-             "request")
+             "request; not on Tensix cores, except for a single conversation")
             ("model-kv-cells", value<std::size_t>()->default_value(0),
              "the cells of the language model's cache in all, for all "
              "conversations together; 0: 4096 for each place and each kept "
@@ -1488,11 +1495,6 @@ namespace {
              "step, at most 64, by looking up what followed the last tokens "
              "before, in the conversation and in recent replies to others: "
              "each right guess saves a step; 0: none")
-            ("model-prefix-stats", value<std::string>()->default_value(""),
-             "a file for a measurement of the prefill that sessions save: "
-             "one line for each request, with what it shares with the "
-             "previous request of its conversation and how the engine "
-             "admitted it")
             ("model-times", flag(false),
              "the language model prints how long each request has waited, read "
              "its prompt and written its reply, and how long saving and "

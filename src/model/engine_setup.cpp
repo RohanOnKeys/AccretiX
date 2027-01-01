@@ -99,6 +99,20 @@ namespace agents::detail {
         if (options.times)
             print_backend_times();
 
+        // The backend for the Tensix cores can't compute the attention for the
+        // cells of several conversations in one stream. llama.cpp would do that
+        // on the CPU, more than 200 times slower on a node of the card. Say so
+        // before the weights are loaded.
+        on_tensix_cores_ = ggml_backend_dev_by_name("Tensix") != nullptr;
+        if (on_tensix_cores_ && options.kv_unified &&
+            options.places + options.kept > 1)
+        {
+            throw std::invalid_argument(
+                "the language model can't have one cache for several "
+                "conversations on Tensix cores (--model-kv-unified). "
+                "Without it, lower --places and --model-kept to keep fewer");
+        }
+
         if (options.weights)
         {
             hpx::chrono::high_resolution_timer const timer;
@@ -165,7 +179,6 @@ namespace agents::detail {
         // The programs for the Tensix cores take at most 32 tokens; llama.cpp
         // would compute larger steps on the CPU. They are fastest for 32 tokens
         // of one conversation that start at a multiple of 32.
-        on_tensix_cores_ = ggml_backend_dev_by_name("Tensix") != nullptr;
         if (on_tensix_cores_)
         {
             params.n_ubatch = 32;

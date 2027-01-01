@@ -20,7 +20,6 @@
 #include "model/kv_link.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model_counts.hpp"
-#include "model/prefix_stats.hpp"
 #include "model/prompt_tokens.hpp"
 #include "model/reply_parsing.hpp"
 #include "model/request_queue.hpp"
@@ -220,7 +219,6 @@ namespace agents {
         detail::llama_setup llama;
         detail::device_times device;    // without what loading the model took
         bool times;                     // see language_model_options
-        std::optional<detail::prefix_stats> prefix;
         std::optional<detail::kv_link> store;
 
         // the engine, and the HPX task that runs it
@@ -250,9 +248,6 @@ namespace agents {
       : llama(options)
       , times(options.times)
     {
-        if (!options.prefix_stats.empty())
-            prefix.emplace(options.prefix_stats, llama.vocab());
-
         engine_options run_options = llama.make_engine_options();
 
         // for the counters (model_counters.hpp), and for options.times
@@ -384,9 +379,6 @@ namespace agents {
                     .begun = !c.steps.empty()},
                 *m.decoder);
         }
-        std::vector<llama_token> prompt;
-        if (m.prefix)
-            prompt = request.prompt_tokens;
         request.decode_budget = max_reply_tokens;
 
         std::size_t const prompt_size = request.prompt_tokens.size();
@@ -420,8 +412,6 @@ namespace agents {
         m.counts.add_request(engine_time(asked), result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
-        if (m.prefix)
-            m.prefix->record(key, c.steps.size(), prompt, result);
 
         // the reply, up to its end
         common_chat_input reply;
