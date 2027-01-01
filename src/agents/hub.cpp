@@ -249,6 +249,115 @@ namespace agents {
                 place, options);
         }
 
+        // Whether supervision suspects the agent's locality of being lost. Then
+        // its call may never end.
+        bool is_suspected(placed_agent const& p, hub_options const& options)
+        {
+            hpx::id_type const& where = p.place.target;
+            if (!options.started || where == hpx::find_here() ||
+                std::ranges::any_of(options.started.alive(),
+                    [&](hpx::supervision::joined_peer const& peer) {
+                        return peer.target == where;
+                    }))
+            {
+                return false;
+            }
+
+            // alive() also leaves out a locality that is about to leave, but
+            // that one waits for its agents. Asked last, as it may begin to
+            // leave at any time.
+            return !options.started.leaving(where);
+        }
+
+        // Cancels the request of an agent that is given up, if there is one.
+        // Doesn't wait for that, and doesn't mind if the model is lost.
+        void cancel_request(model const& m, requester const& who)
+        {
+            try
+            {
+                [[maybe_unused]] auto const cancelled = m.cancel(who);
+            }
+            catch (hpx::exception const&)
+            {
+                // the request is gone with the model
+            }
+        }
+
+        // Waits for the step of an agent.
+        //
+        // The timeout is for a model or a tool that hangs, not for a model that
+        // has too much to do: with many questions, most of a step is waiting
+        // for a place there. An agent that is given up for that asks again, and
+        // the model gets even more to do. So once the time is over, the model
+        // tells what it does with the request:
+        // - It waits: the step gets the timeout once more, as often as needed,
+        //   unless no request at all gets or leaves a place. As each may take
+        //   the timeout, the model hangs if nothing changes for twice as long.
+        // - The model works on it: that may take the timeout.
+        // - It doesn't know it. The agent waits for others that it has asked
+        //   (asks_others), which have time limits of their own. Or its tool has
+        //   started just now, after a long wait, or hangs: the step gets the
+        //   timeout once more, but only once.
+        // A model that doesn't tell in time hangs itself.
+        conversation wait_for_step(hpx::future<conversation> step,
+            placed_agent const& p, model const& m,
+            hpx::function<bool()> const& asks_others,
+            hub_options const& options)
+        {
+            using phase = request_state::phase;
+            using std::chrono::microseconds;
+
+            microseconds const timeout = options.step_timeout;
+            auto const give_up = [](char const* why) {
+                HPX_THROW_EXCEPTION(hpx::error::future_wait_timed_out,
+                    "agents::wait_for_step", "{}", why);
+            };
+
+            microseconds next = timeout;
+            bool last = false;
+            while (step.wait_for(next) == hpx::future_status::timeout)
+            {
+                if (is_suspected(p, options))
+                    give_up("the agent's locality doesn't answer");
+
+                hpx::future<request_state> asked =
+                    m.look(to_requester(p.a.get_id()));
+                if (asked.wait_for((std::min) (timeout,
+                        microseconds(std::chrono::seconds(10)))) ==
+                    hpx::future_status::timeout)
+                {
+                    give_up("the model doesn't answer");
+                }
+                request_state const state = asked.get();
+                microseconds const worked(state.working_us);
+
+                next = timeout;
+                if (state.now == phase::waiting)
+                {
+                    if (microseconds(state.unchanged_us) > 2 * timeout)
+                        give_up("the model hangs, no request gets a place");
+                }
+                else if (state.now == phase::working)
+                {
+                    if (worked >= timeout)
+                        give_up("the model takes longer than --step-timeout");
+                    next = timeout - worked;
+                }
+                else if (!asks_others())
+                {
+                    if (last)
+                    {
+                        give_up("the agent or its tool takes longer than "
+                                "--step-timeout");
+                    }
+                    last = true;
+                    continue;
+                }
+                last = false;
+            }
+            return step.get();
+        }
+
         // One step of the agent. If its locality is lost before the step has
         // ended, this throws: HPX completes the calls to a component that can
         // migrate once the locality it lives on is lost.
@@ -264,17 +373,18 @@ namespace agents {
         // can't be resolved any more, and this throws another error.
         //
         // If the agent's locality is lost, the call may not end before HPX
-        // notices it, or at all. So the hub waits at most for
-        // options.step_timeout (see hub_options), and then gives the agent up
-        // as well: this throws hpx::error::future_wait_timed_out then.
-        conversation do_step(placed_agent const& p, hub_options const& options)
+        // notices it, or at all. So the hub gives the agent up as well if the
+        // step takes too long (see wait_for_step): this throws
+        // hpx::error::future_wait_timed_out then.
+        conversation do_step(placed_agent const& p, model const& m,
+            hpx::function<bool()> const& asks_others,
+            hub_options const& options)
         {
             hpx::future<conversation> step =
                 p.place.join_epoch == hpx::supervision::unjoined_epoch ?
                 p.a.do_step() :
                 p.a.do_step(p.place.join_epoch);
-            return hpx::wait_or_handle_timeout(
-                std::move(step), "agents::do_step", options.step_timeout);
+            return wait_for_step(std::move(step), p, m, asks_others, options);
         }
 
         // The outcome stands, the hub won't ask for this conversation again:
@@ -876,6 +986,14 @@ namespace agents {
         std::size_t failures = 0;
         constexpr std::size_t max_failures = 3;
 
+        // A coordinator waits for the answers to its questions
+        auto const asks_others = [&] {
+            std::lock_guard<hpx::mutex> l(state_.mtx);
+            return std::ranges::any_of(state_.keyed, [&](auto const& e) {
+                return e.first.first == number && !e.second.is_ready();
+            });
+        };
+
         // The limit is for real models, which can go round in circles.
         while (!c.is_done() && c.steps.size() < options.max_steps)
         {
@@ -888,6 +1006,7 @@ namespace agents {
             // no agent
             hpx::id_type where;
             bool in_step = false;
+            requester who;    // the agent, once it is known
             try
             {
                 // Creating can fail: the chosen locality may have ended just
@@ -910,7 +1029,8 @@ namespace agents {
                 }
 
                 in_step = true;
-                c = do_step(p, options);
+                who = to_requester(p.a.get_id());
+                c = do_step(p, used.m, asks_others, options);
                 in_step = false;
                 failures = 0;
                 stored.write(c);
@@ -948,7 +1068,14 @@ namespace agents {
                         where = p.place.target;
                 }
             }
+
             p = {};
+
+            // Nobody waits for the agent's request any more. The hub doesn't
+            // wait for the call either: the model may be lost, and it can't
+            // concern the request of the next agent.
+            if (in_step)
+                cancel_request(used.m, who);
 
             // Only after an error. Not in the catch block, as this waits (see
             // ask_model).
@@ -1562,7 +1689,7 @@ namespace agents {
         // The hub takes no question once it finishes, so wait for the answers
         // before. Don't look for errors yet: the options have to exist until
         // the hub has finished.
-        hpx::wait_all(answers);
+        hpx::wait_all_nothrow(answers);
 
         answered_questions result;
         result.requests = finish_hub(s, nullptr);

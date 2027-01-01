@@ -61,11 +61,12 @@ namespace agents {
         // and the KV store know a conversation by its number.
         std::uint64_t numbered = 0;
 
-        // How long the hub waits for one step of an agent. A step includes
-        // the model's answer, which takes long with a real model. If the
-        // agent's locality is lost, the call may not end before supervision
-        // notices it, or at all: the hub then gives the agent up, and a new
-        // one continues (see do_step in hub.cpp).
+        // How long the model may work on the answer for one step of an agent,
+        // and how long the agent's tool may take. The time that the step waits
+        // for a place at the model doesn't count. If the agent's locality is
+        // lost, the call may not end before supervision notices it, or at all:
+        // the hub then gives the agent up, and a new one continues (see
+        // wait_for_step in hub.cpp).
         std::chrono::seconds step_timeout{600};
 
         // The localities that locality 0 has started, see

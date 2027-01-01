@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include "agents/conversation.hpp"
 #include "model/language_model_options.hpp"
@@ -62,9 +63,11 @@ namespace agents {
         // Asks the model for the next call of a tool. A reply that isn't a
         // call gives a call without a name, which run_tool reports as an
         // error. The agent has asked at the time `asked`, which may have been
-        // before there was a place for it (option --model-times).
-        tool_call next_call(
-            conversation const& c, std::chrono::steady_clock::time_point asked);
+        // before there was a place for it (option --model-times). Throws
+        // request_cancelled once the request is cancelled.
+        tool_call next_call(conversation const& c,
+            std::chrono::steady_clock::time_point asked,
+            hpx::stop_token const& cancelled);
 
         // The conversation has its outcome: the engine frees its cache, and
         // the KV store forgets it and takes none of its parts that are still

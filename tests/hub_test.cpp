@@ -359,14 +359,17 @@ namespace {
         hub.finish().get();
     }
 
-    // Every step takes longer than the hub waits for it, as if a tool hung,
-    // although all localities are there. The hub doesn't try it forever: the
-    // question ends without an answer, but with the reason.
+    // The model works longer on every request than the hub allows, as if it
+    // hung, although all localities are there. The hub doesn't try it forever:
+    // the question ends without an answer, but with the reason. The model has
+    // one place, which the next agent gets only as the hub has cancelled the
+    // request before.
     void test_hanging_step()
     {
         agents::hub_options options;
         options.step_timeout = std::chrono::seconds(1);
-        agents::model const m = new_model(2000000);    // 2 s for each request
+        agents::model const m = hpx::new_<agents::model>(
+            hpx::find_here(), std::size_t(1), std::int64_t(60000000));
         agents::hub const hub = agents::create_hub(m, options);
 
         agents::outcome const o =
@@ -375,8 +378,93 @@ namespace {
         HPX_TEST(o.history.steps.empty());
         HPX_TEST(o.failure.find("failed 3 times") != std::string::npos);
         HPX_TEST_EQ(o.reasons.size(), std::size_t(3));
+        for (std::string const& reason : o.reasons)
+            HPX_TEST(
+                reason.find("the model takes longer") != std::string::npos);
         HPX_TEST_EQ(o.restored, std::size_t(2));
         HPX_TEST_EQ(m.get_requests(), std::size_t(3));
+        hub.finish().get();
+    }
+
+    // A request that never ends has the only place of the model. The others
+    // don't wait for it forever.
+    void test_hanging_model()
+    {
+        agents::hub_options options;
+        options.step_timeout = std::chrono::seconds(1);
+        agents::model const m = hpx::new_<agents::model>(
+            hpx::find_here(), std::size_t(1), std::int64_t(600000000));
+        agents::hub const hub = agents::create_hub(m, options);
+        agents::requester const other(1);
+        hpx::future<agents::tool_call> const hangs =
+            m.ask({agents::rod_definition().kind(), point_question, {}}, other);
+        while (m.look(other).get().now == agents::request_state::phase::unknown)
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+        agents::outcome const o =
+            hub.ask(point_question, agents::rod_definition().kind()).get();
+        HPX_TEST(o.failure.find("the model hangs") != std::string::npos);
+        hub.finish().get();
+        HPX_TEST(m.cancel(other).get());
+        hangs.wait();
+    }
+
+    // Many more questions than the model has places: each step waits about 4 s,
+    // which is longer than the hub allows for a step. As nothing hangs, no
+    // agent is given up, and the model gets each request once.
+    void test_overload()
+    {
+        agents::hub_options options;
+        options.step_timeout = std::chrono::seconds(1);
+        agents::model const m = hpx::new_<agents::model>(
+            hpx::find_here(), std::size_t(2), std::int64_t(500000));
+        agents::hub const hub = agents::create_hub(m, options);
+
+        std::vector<hpx::future<agents::outcome>> answers;
+        for (int i = 0; i != 16; ++i)
+        {
+            answers.push_back(
+                hub.ask(point_question, agents::rod_definition().kind()));
+        }
+        for (hpx::future<agents::outcome>& f : answers)
+        {
+            agents::outcome const o = f.get();
+            HPX_TEST(is_right(o));
+            HPX_TEST_EQ(o.restored, std::size_t(0));
+        }
+        HPX_TEST_EQ(m.get_requests(), std::size_t(48));
+        hub.finish().get();
+    }
+
+    // The tool of a coordinator waits for other agents, which takes three
+    // requests of theirs. That is longer than any other tool may take, which is
+    // at most twice the timeout. No agent is given up, as each request ends in
+    // time.
+    void test_coordinator()
+    {
+        agents::hub_options options;
+        options.step_timeout = std::chrono::seconds(2);
+        agents::model const m = hpx::new_<agents::model>(
+            hpx::find_here(), std::size_t(2), std::int64_t(1500000));
+        agents::hub const hub = agents::create_hub(m, options);
+
+        // The first question of questions/both.txt
+        agents::outcome const o =
+            hub.ask(
+                   "A rod has points 0 to 20. The left end has 80 degrees, the "
+                   "right end 50, and the rest starts at 0. A plate has 16 x "
+                   "16 "
+                   "points, in rows and columns from 0 to 15. The upper edge "
+                   "has"
+                   " 0 degrees, the lower edge 40, the left edge 100 and the "
+                   "right edge 30, and the rest starts at 0. After 180 steps, "
+                   "how many degrees warmer is point 18 of the rod than row 5, "
+                   "column 6 of the plate?",
+                   agents::find_definition("coordinator")->kind())
+                .get();
+        HPX_TEST(o.history.is_done());
+        HPX_TEST_LTE(std::abs(o.history.answer() - 5.17231), 0.01);
+        HPX_TEST_EQ(o.restored, std::size_t(0));
         hub.finish().get();
     }
 }    // namespace
@@ -394,6 +482,9 @@ int main()
     test_remote();
     test_no_next_model();
     test_hanging_step();
+    test_hanging_model();
+    test_overload();
+    test_coordinator();
 
     // Every hub releases its agents: no name of one is left
     HPX_TEST_EQ(agents::count_agent_names(), std::size_t(0));
