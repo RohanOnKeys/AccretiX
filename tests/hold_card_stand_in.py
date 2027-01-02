@@ -81,8 +81,8 @@ def check_weights(name):
         lines = file.read().split("\n")
     if lines[0] != f"weights 1 s{session}" or lines[-2:] != ["end", ""]:
         return "no the list of the weights isn't complete"
-    first, end = map(int, lines[1].removeprefix("free ").split(" "))
-    tiles = lines[2].removeprefix("file ")
+    first, end = map(int, lines[1].split(" ")[1:])    # "free FIRST END"
+    tiles = lines[2].split(" ", 1)[1]    # "file PATH"
     if not os.path.isfile(tiles):
         return f"no {tiles} is no regular file"
     size = os.path.getsize(tiles)
