@@ -263,6 +263,21 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The options of HPX that the started localities get, and those that they don't
+# get (see passed_options_test.cpp)
+add_unit_test(
+  passed_options passed_options
+  TIMEOUT 120
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+            --hpx:queuing=local-priority-tuned-fifo
+            "--hpx:ini=accretix.test.first!=a value with spaces"
+            --hpx:ini=hpx.max_idle_backoff_time!=500
+            "--hpx:ini=hpx.force_min_os_threads != 1"
+            --hpx:ini=hpx.logging.application.destination!=cerr
+            --hpx:ini=accretix.test.first!=replaced
+)
+
 # A started locality ends by itself if locality 0 is lost while no supervision
 # runs that would notice it
 add_executable(lost_root lost_root.cpp)
