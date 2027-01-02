@@ -843,13 +843,14 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       --model-kept=0
       --model-kv-cells=2048
       --model-kv-restore=${how}
+      --model-times
     )
   endforeach()
   set_tests_properties(
     demo.model.kv_restore_import
     PROPERTIES
       PASS_REGULAR_EXPRESSION
-      "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      "into the cache [(].* until taken over[)].*[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
       FAIL_REGULAR_EXPRESSION
       ", 0 parts added;names of agents left;questions weren't answered"
   )
