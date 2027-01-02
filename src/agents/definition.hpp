@@ -84,6 +84,15 @@ namespace agents {
         // also counts the time until a worker thread starts the tool: on a busy
         // locality it can be too late before it has begun, and still runs then.
         std::chrono::milliseconds time_limit{0};
+
+        // Whether the tool may run again for the same call, if its agent is
+        // lost before the hub has the result. Not if it changes something that
+        // a second run would spoil. Then the hub hears of the call before the
+        // tool runs, which takes one more message to the agent, and after a
+        // loss the model reads that nobody knows whether the tool has run. It
+        // can decide to call it again, AccretiX doesn't. Not used for an agent
+        // that asks others (definition::coordinates).
+        bool may_run_twice = true;
     };
 
     // A kind of agent
@@ -161,6 +170,9 @@ namespace agents {
     // what it uses of available, for instance a Tensix core, until it ends, and
     // available is a new one then.
     //
+    // For a tool that must not run twice, the caller makes sure of that, see
+    // must_announce.
+    //
     // \param d          the definition of the agent, which has the tool
     // \param c          the conversation so far
     // \param available  what the tool can use
@@ -180,4 +192,9 @@ namespace agents {
     ACCRETIX_EXPORT std::vector<step> run_tools(definition const& d,
         conversation const& c, std::vector<tool_call> calls,
         services& available);
+
+    // Whether the hub has to know of this call before the tool runs, as the
+    // tool must not run twice
+    ACCRETIX_EXPORT bool must_announce(
+        definition const& d, tool_call const& call);
 }    // namespace agents
