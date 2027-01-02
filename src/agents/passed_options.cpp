@@ -6,9 +6,12 @@
 
 #include "agents/passed_options.hpp"
 
+#include <hpx/modules/format.hpp>
 #include <hpx/modules/program_options.hpp>
+#include <hpx/modules/runtime_local.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,19 +97,32 @@ namespace agents {
             for (std::string const& setting :
                 vm["hpx:ini"].as<std::vector<std::string>>())
             {
-                if (belongs_to_one_process(setting))
-                    continue;
-                options.push_back(std::string(ini_option) + setting);
-
-                // The scheduler tuner's recording: a file for each process.
-                // HPX puts in the number of the process. Without a name there
-                // is no recording.
-                if (name_of(setting) == "hpx.scheduler_tuner.record" &&
-                    setting.find_last_not_of(" \t=") > setting.find('='))
-                {
-                    options.back() += "-$[system.pid]";
-                }
+                if (!belongs_to_one_process(setting))
+                    options.push_back(std::string(ini_option) + setting);
             }
+        }
+
+        // If the scheduler tuner records here, each of the localities gets a
+        // file of its own: HPX puts in the number of the process. This comes
+        // after a name from the command line, and replaces it. They run in the
+        // directory of the program, so a directory in the name is made
+        // absolute. A plain name isn't: on another host, this directory may not
+        // exist.
+        std::string record =
+            hpx::get_config_entry("hpx.scheduler_tuner.record", "");
+        if (record.empty() &&
+            hpx::get_config_entry("hpx.scheduler_tuner", "").find("record") !=
+                std::string::npos)
+        {
+            record = "scheduler-tuning";    // as HPX calls it without a name
+        }
+        if (!record.empty())
+        {
+            if (std::filesystem::path(record).has_parent_path())
+                record = std::filesystem::absolute(record).string();
+            options.push_back(hpx::util::format(
+                "{}hpx.scheduler_tuner.record!={}-$[system.pid]", ini_option,
+                record));
         }
         return options;
     }
@@ -124,7 +140,7 @@ namespace agents {
         constexpr std::string_view beginnings[] = {"hpx.scheduler",
             "hpx.default_scheduler_mode", "hpx.fast_idle_", "hpx.idle_",
             "hpx.min_idle_", "hpx.max_idle_", "hpx.max_busy_", "hpx.polling_",
-            "hpx.thread_queue.", "hpx.max_background_threads"};
+            "hpx.thread_queue.", "hpx.max_background_threads", "hpx.sentinel_"};
         return std::ranges::any_of(
             beginnings, [&](std::string_view const beginning) {
                 return name.starts_with(beginning);

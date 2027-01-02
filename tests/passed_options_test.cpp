@@ -18,6 +18,7 @@
 #include "agents/passed_options.hpp"
 
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,8 @@ namespace {
         HPX_TEST(is_scheduler_option("--hpx:ini=hpx.max_background_threads=1"));
         HPX_TEST(is_scheduler_option(
             "--hpx:ini=hpx.thread_queue.max_terminated_threads=10"));
+        HPX_TEST(is_scheduler_option(
+            "--hpx:ini=hpx.sentinel_idle_backoff_time=100"));
         HPX_TEST(!is_scheduler_option("--hpx:ini=hpx.tracing.enabled=0"));
         HPX_TEST(!is_scheduler_option("--detect-ms=2000"));
     }
@@ -88,14 +91,37 @@ namespace {
             settings{"--hpx:ini=hpx.agas.local_cache_size=128"});
         HPX_TEST(passed({"hpx.parcel.tcp.zero_copy_optimization=0"}) ==
             settings{"--hpx:ini=hpx.parcel.tcp.zero_copy_optimization=0"});
+    }
 
-        // each process has a recording of its own, or none without a name
-        HPX_TEST(passed({"hpx.scheduler_tuner.record!=a"}) ==
-            settings{"--hpx:ini=hpx.scheduler_tuner.record!=a-$[system.pid]"});
+    // Each process has a recording of its own, if this one records. Setting the
+    // entries now doesn't start a recording here any more.
+    void test_recording()
+    {
+        using settings = std::vector<std::string>;
         HPX_TEST(passed({"hpx.scheduler_tuner.record="}) ==
             settings{"--hpx:ini=hpx.scheduler_tuner.record="});
-        HPX_TEST(passed({"hpx.scheduler_tuner.record!= "}) ==
-            settings{"--hpx:ini=hpx.scheduler_tuner.record!= "});
+
+        hpx::set_config_entry("hpx.scheduler_tuner.record", "a");
+        settings const named = {"--hpx:ini=hpx.scheduler_tuner.record=a",
+            "--hpx:ini=hpx.scheduler_tuner.record!=a-$[system.pid]"};
+        HPX_TEST(passed({"hpx.scheduler_tuner.record=a"}) == named);
+
+        // the started processes run in another directory
+        hpx::set_config_entry("hpx.scheduler_tuner.record", "out/a");
+        HPX_TEST(passed({}) ==
+            settings{"--hpx:ini=hpx.scheduler_tuner.record!=" +
+                std::filesystem::absolute("out/a").string() +
+                "-$[system.pid]"});
+        hpx::set_config_entry("hpx.scheduler_tuner.record", "");
+
+        // without a name
+        std::string const tuner =
+            hpx::get_config_entry("hpx.scheduler_tuner", "");
+        hpx::set_config_entry("hpx.scheduler_tuner", "adaptive-spin,record");
+        HPX_TEST(passed({}) ==
+            settings{"--hpx:ini=hpx.scheduler_tuner.record!="
+                     "scheduler-tuning-$[system.pid]"});
+        hpx::set_config_entry("hpx.scheduler_tuner", tuner);
     }
 
     // what belongs to one process isn't passed on, the rest is, in its order
@@ -117,6 +143,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     test_scheduler_options();
     test_single_settings();
+    test_recording();
     test_what_is_passed(vm);
     {
         agents::locality_options how;

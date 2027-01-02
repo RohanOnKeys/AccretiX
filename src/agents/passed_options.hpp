@@ -19,8 +19,9 @@ namespace agents {
     // settings of --hpx:ini, and --hpx:queuing. Not those that belong to one
     // process: its threads and the cores they run on, its place among the
     // localities, its parcelports, addresses and access to a card, the
-    // performance counters it prints, and its log files. The file name of the
-    // scheduler tuner's recording gets the number of the process added.
+    // performance counters it prints, and its log files. If HPX's scheduler
+    // tuner records here, they get a file name with the number of their
+    // process. To be called on an HPX thread.
     std::vector<std::string> options_to_pass_on(
         hpx::program_options::variables_map const& vm);
 
