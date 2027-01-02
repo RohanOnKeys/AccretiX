@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from mcp_test import children_of
+from mcp_test import localities_of
 
 ORDER = ["agents", "stores", "model", "hub"]
 START = 30    # seconds until the localities have started, at most
@@ -36,7 +36,7 @@ def wait_for_localities(program, count):
     while len(seen) < count:
         if program.poll() is not None or time.monotonic() > end:
             sys.exit(f"FAILED: only {len(seen)} localities were started")
-        seen += [p for p in children_of(program.pid) if p not in seen]
+        seen += [p for p in localities_of(program.pid) if p not in seen]
         time.sleep(0.002)
     return seen
 

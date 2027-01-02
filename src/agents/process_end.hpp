@@ -95,10 +95,21 @@ namespace agents::detail {
         std::vector<std::string> ssh_options{};
     };
 
-    // Adds a process to the file, which is created if needed, for this user
-    // only: its ssh options can run commands. One caller at a time. Throws
-    // std::runtime_error if it can't.
-    ACCRETIX_EXPORT void add_to_list(
+    // Creates the file if needed, for this user only: its ssh options can run
+    // commands. Throws std::runtime_error if it can't.
+    ACCRETIX_EXPORT void create_list(std::string const& file);
+
+    // Whether the open file is still the one with this name: not after it was
+    // renamed or removed, also if there is a new one
+    ACCRETIX_EXPORT bool is_file(int open_file, std::string const& name);
+
+    // Adds a process to the file. Several processes may do that at the same
+    // time. Throws std::runtime_error if it can't.
+    //
+    // Whoever ends the processes in the list renames or removes the file
+    // first. If that has happened, this returns false: the process may have
+    // been added too late, and has to end itself.
+    ACCRETIX_EXPORT bool add_to_list(
         std::string const& file, listed_process const& process);
 
     // Ends all processes in the file, at the same time, as end_process() does.

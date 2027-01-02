@@ -9,9 +9,19 @@
 #include <hpx/modules/naming_base.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace agents {
+
+    // How the cache of a conversation comes back that the model lacks, after an
+    // eviction or from a model before this one
+    enum class kv_restore : std::uint8_t
+    {
+        fastest,       // the way that is probably faster, see kv_costs.hpp
+        from_store,    // always from the KV store, if it has it
+        compute        // always computed again; for measurements
+    };
 
     // How the language model (language_model.hpp) is set up. An aggregate,
     // so that HPX can serialize it without further code (for at most 15
@@ -25,11 +35,6 @@ namespace agents {
         // The source (weights_source.hpp) that the model gets its weights from,
         // instead of reading the file; invalid: none
         hpx::id_type weights;
-
-        // A file for a measurement of the prefill that sessions save, one
-        // line for each request; empty: none. A model that is created again
-        // appends to it.
-        std::string prefix_stats;
 
         // The KV store (kv_store.hpp) that gets a part of each conversation's
         // cache after each step, and that restores the conversations this
@@ -61,12 +66,21 @@ namespace agents {
         // the number of llama.cpp's compute threads
         int threads = 0;
 
+        // How many tokens of a reply the engine may guess in each step, by
+        // looking up what followed the last tokens before: in the conversation
+        // and in recent replies to others. 0: none. The model checks the
+        // guesses in the same step, and each right one saves a step. The
+        // replies can differ from those without guesses only as llama.cpp
+        // computes slightly different logits in steps of another size.
+        int guessed_tokens = 0;
+
         // Whether all conversations share one cache, in which each can grow
         // as long as there are free cells, instead of a stream of kv_cells /
         // sequences cells for each sequence. A request whose prompt and reply
         // don't fit next to the others makes the engine evict conversations
         // that don't decode, least recently used first; with the KV store
-        // each goes there first and its next request imports it.
+        // each goes there first and its next request imports it. Refused on
+        // Tensix cores if there can be more than one conversation.
         bool kv_unified = false;
 
         // Whether a device that computes the logits also picks the tokens,
@@ -74,6 +88,9 @@ namespace agents {
         // the CPU computes them. Among tokens with equal logits, a device
         // may take another one than the host does.
         bool sample_on_device = false;
+
+        // How the conversations come back from the KV store
+        kv_restore restore = kv_restore::fastest;
 
         // Whether the model prints a line for each request, with how long it
         // has waited, read its prompt, and written its reply, and one for

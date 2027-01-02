@@ -89,7 +89,10 @@ namespace agents {
                     // Think. The model can be on another locality, and takes
                     // its time. This thread is suspended meanwhile and uses no
                     // core, so many agents can wait at the same time.
-                    call = agents::model(model_).ask(conversation_).get();
+                    call = agents::model(model_)
+                               .ask(conversation_,
+                                   to_requester(get_unmanaged_id()))
+                               .get();
 
                     // The hub has to know of the call first
                     if (must_announce(d, call))

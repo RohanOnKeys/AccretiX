@@ -10,8 +10,26 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace agents {
+
+    // What the backend for the Tensix cores has done: see
+    // ggml_backend_tensix_times in llama.cpp's ggml-tensix.h. All zeros if the
+    // model doesn't run there. The times are in nanoseconds, and each moment is
+    // in one of them only.
+    struct device_counts
+    {
+        std::int64_t preparing_ns = 0;
+        std::int64_t sending_ns = 0;
+        std::int64_t waiting_ns = 0;
+        std::int64_t reading_ns = 0;
+        std::int64_t on_host_ns = 0;
+        std::int64_t copying_ns = 0;
+        std::int64_t lists = 0;
+        std::int64_t singles = 0;
+        std::int64_t on_host = 0;
+    };
 
     // All but active only grow. The scripted model has only requests. An
     // aggregate, so that HPX can serialize it without further code.
@@ -41,5 +59,19 @@ namespace agents {
         // the tokens of these requests after their first ones, with the ends of
         // the replies, which take a step as well
         std::int64_t further_tokens = 0;
+
+        device_counts device{};    // when the last step ended
+    };
+
+    // What a model answers: its numbers, and the times of single requests that
+    // whoever asks doesn't have yet
+    struct model_report
+    {
+        model_counts counts;
+
+        // From the agent's request to the first token of the reply, in
+        // microseconds, of the requests that counts.first_tokens counts:
+        // without as many of the first ones as the caller has
+        std::vector<std::int64_t> first_token_us{};
     };
 }    // namespace agents

@@ -55,6 +55,12 @@ namespace agents::detail {
             return shared_prefixes_ != 0;
         }
 
+        // whether the engine guesses tokens of the replies
+        bool guesses_tokens() const noexcept
+        {
+            return guessed_tokens_ != 0;
+        }
+
         // the most tokens that llama.cpp computes at once
         std::uint32_t tokens_per_pass() const noexcept
         {
@@ -80,5 +86,12 @@ namespace agents::detail {
         // how many beginnings of prompts the engine keeps for all
         // conversations, see shares_prefixes
         std::int32_t shared_prefixes_ = 0;
+
+        // the most tokens the engine guesses for a reply in each step
+        std::int32_t guessed_tokens_ = 0;
+
+        // whether llama.cpp has its backend for the Tensix cores of a
+        // Tenstorrent card, or for their emulation
+        bool on_tensix_cores_ = false;
     };
 }    // namespace agents::detail

@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -292,11 +293,36 @@ namespace {
         p.end();
     }
 
+    // What tells a process that adds itself to a list too late
+    void test_is_file()
+    {
+        using agents::detail::is_file;
+
+        std::string const name = waiting_process::file() + ".named";
+        std::string const renamed = name + ".renamed";
+        agents::detail::create_list(name);
+        int const file = ::open(name.c_str(), O_RDONLY | O_CLOEXEC);
+        HPX_TEST(file != -1);
+        HPX_TEST(is_file(file, name));
+
+        std::filesystem::rename(name, renamed);
+        HPX_TEST(!is_file(file, name));
+        HPX_TEST(is_file(file, renamed));
+
+        agents::detail::create_list(name);    // another one with this name
+        HPX_TEST(!is_file(file, name));
+
+        ::close(file);
+        std::filesystem::remove(name);
+        std::filesystem::remove(renamed);
+    }
+
     // The list of processes: all of them are ended, those that have ended
     // already do no harm, and a last line that isn't complete is told
     void test_list()
     {
         using agents::detail::add_to_list;
+        using agents::detail::create_list;
         using agents::detail::end_listed;
 
         std::string const list = waiting_process::file() + ".list";
@@ -304,13 +330,20 @@ namespace {
         HPX_TEST_THROW(end_listed(list, 10s), std::runtime_error);    // no file
 
         waiting_process const first, second, other;
-        add_to_list(list, {.identity = first.identity});
-        add_to_list(list, {.identity = second.identity});
+
+        // without a list, nobody ends a process that is added
+        HPX_TEST(!add_to_list(list, {.identity = other.identity}));
+        HPX_TEST(!std::filesystem::exists(list));
+
+        create_list(list);
+        HPX_TEST(add_to_list(list, {.identity = first.identity}));
+        create_list(list);    // keeps what is there
+        HPX_TEST(add_to_list(list, {.identity = second.identity}));
 
         // its pid belongs to another process now
         process_identity ended = other.identity;
         --ended.start_time;
-        add_to_list(list, {.identity = ended});
+        HPX_TEST(add_to_list(list, {.identity = ended}));
 
         // nobody else can read or write it
         HPX_TEST(std::filesystem::status(list).permissions() ==
@@ -329,17 +362,21 @@ namespace {
         // quotes: ssh gets them as they are, and fails here. So the process may
         // still run.
         std::filesystem::remove(list);
-        add_to_list(list,
+        create_list(list);
+        HPX_TEST(add_to_list(list,
             {.identity = other.identity,
                 .host = "host.invalid",
                 .ssh_options = {"-o", "BatchMode=yes", "-o",
-                    R"(ProxyCommand=sh -c "exit 1")"}});
+                    R"(ProxyCommand=sh -c "exit 1")"}}));
         HPX_TEST_EQ(end_listed(list, 10s), std::size_t(1));
         HPX_TEST(other.runs());
         other.end();
 
         std::filesystem::remove(list);
-        HPX_TEST_THROW(add_to_list("/none/list", {}), std::runtime_error);
+        HPX_TEST_THROW(create_list("/none/list"), std::runtime_error);
+
+        // a directory can't be written
+        HPX_TEST_THROW(add_to_list("/", {}), std::runtime_error);
     }
 }    // namespace
 
@@ -350,6 +387,7 @@ int hpx_main()
     test_other_process();
     test_still_runs();
     test_no_answer();
+    test_is_file();
     test_list();
     return hpx::finalize();
 }

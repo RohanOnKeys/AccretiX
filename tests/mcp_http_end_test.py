@@ -8,7 +8,9 @@
 the start, and checks that nothing hangs and nothing is left behind. Also
 checks the start with a port in use, with the URL file of an earlier run and
 with an AccretiX that fails, that AccretiX doesn't hold the server's sockets,
-and that the server starts an AccretiX again that has failed.
+and that the server starts an AccretiX again that has failed. Over HTTPS: the
+server on all addresses, a restart, and that it doesn't start with a
+certificate or key that it can't use, nor on another address without HTTPS.
 
     mcp_http_end_test.py accretix_mcp [options]
 """
@@ -18,13 +20,14 @@ import os
 import secrets
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
 
 from mcp_end_test import QUESTION, SLOW, SOON, started_by
-from mcp_http_test import Client, launch, start
+from mcp_http_test import Client, launch, make_certificates, start
 from mcp_test import children_of
 
 
@@ -38,14 +41,15 @@ def open_call(client):
     return call
 
 
-def connect(command, env, think, **options):
+def connect(command, env, think, context=None, **options):
     """Starts the server, and a client with a session. The URL file is
-    elsewhere, as nothing may be left in TMPDIR."""
+    elsewhere, as nothing may be left in TMPDIR. Over HTTPS, the context says
+    which authorities the client trusts."""
     token = secrets.token_hex(32)
     with tempfile.TemporaryDirectory() as directory:
         server, url = start(command + [think], directory, token, env=env,
                             **options)
-    client = Client(url, token)
+    client = Client(url, token, context)
     if url is None or not client.initialize():
         sys.exit("the server didn't start")
     return server, client
@@ -109,11 +113,12 @@ def kill_instance_with_open_call(command, env):
             and seconds < SOON and code > 0)
 
 
-def restart_with_open_call(command, env):
+def restart_with_open_call(command, env, context=None, **options):
     """The client keeps its session, and the next AccretiX answers the open
     question. It holds no socket of the server, not even that of the client,
     which was connected before it was started."""
-    server, client = connect(command, env, "--think-us=1000000")
+    server, client = connect(command, env, "--think-us=1000000", context,
+                             **options)
     call = open_call(client)
     first, = children_of(server.pid)
     os.kill(first, signal.SIGKILL)
@@ -180,22 +185,103 @@ def terminate_during_start(command, env):
         return server.wait(SOON) > 0
 
 
-def port_in_use(command, env):
-    """A port in use ends the server at once, before AccretiX starts."""
-    with socket.socket() as taken, tempfile.TemporaryDirectory() as directory:
-        taken.bind(("127.0.0.1", 0))
-        taken.listen()
+def refused_at_start(command, env, message, unsaid=None, **options):
+    """The server ends at once, before AccretiX starts, and says why, but
+    not what is unsaid."""
+    with tempfile.TemporaryDirectory() as directory:
         server = launch(command, os.path.join(directory, "url"),
-                        secrets.token_hex(32), taken.getsockname()[1],
-                        env=env, stderr=subprocess.PIPE)
+                        secrets.token_hex(32), env=env,
+                        stderr=subprocess.PIPE, **options)
         started = False
         end = time.monotonic() + SOON
         while server.poll() is None and time.monotonic() < end:
             started = started or bool(children_of(server.pid))
             time.sleep(0.001)
         _, errors = server.communicate(timeout=SOON)
-        return (server.returncode > 0 and not started
-                and b"Address already in use" in errors)
+        return (server.returncode > 0 and not started and message in errors
+                and (unsaid is None or unsaid not in errors))
+
+
+def port_in_use(command, env):
+    """A port in use ends the server at once, before AccretiX starts."""
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        return refused_at_start(command, env, b"Address already in use",
+                                port=taken.getsockname()[1])
+
+
+def address_needs_tls(command, env):
+    """An address that isn't a loopback one takes HTTPS: without a
+    certificate, the server doesn't start."""
+    return refused_at_start(command + ["--http-address=0.0.0.0"], env,
+                            b"needs --http-certificate")
+
+
+def unusable_certificate(command, env):
+    """A certificate that can't be read ends the server at once, before
+    AccretiX starts, like a port in use."""
+    with tempfile.TemporaryDirectory() as directory:
+        missing = os.path.join(directory, "missing.pem")
+        return refused_at_start(command, env,
+                                b"Cannot load the server certificate",
+                                tls=(missing, missing))
+
+
+def empty_certificate(command, env):
+    """Empty file names, as from variables that aren't set, don't make the
+    server go on without HTTPS."""
+    return refused_at_start(command, env, b"need a file each", tls=("", ""))
+
+
+def unusable_key(command, env):
+    """A key with a passphrase is refused at once, instead of asking for the
+    passphrase, and so is the key of another certificate."""
+    with tempfile.TemporaryDirectory() as directory:
+        authority, certificate, key = make_certificates(directory)
+        locked = os.path.join(directory, "locked.key")
+        subprocess.run(["openssl", "pkey", "-in", key, "-aes256",
+                        "-passout", "pass:secret", "-out", locked],
+                       check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        other = os.path.splitext(authority)[0] + ".key"
+        return (refused_at_start(command, env, b"has a passphrase",
+                                 b"pass phrase", tls=(certificate, locked))
+                and refused_at_start(command, env,
+                                     b"Cannot load the server key",
+                                     tls=(certificate, other)))
+
+
+def all_addresses_over_https(command, env):
+    """With a certificate, the server can listen on all addresses. The URL
+    file names 127.0.0.1, and a client that trusts the authority gets its
+    answer through it."""
+    with tempfile.TemporaryDirectory() as directory:
+        authority, certificate, key = make_certificates(directory)
+        server, client = connect(
+            command + ["--http-address=0.0.0.0"], env, "--think-us=1000",
+            ssl.create_default_context(cafile=authority),
+            tls=(certificate, key))
+        port = int(client.url.split(":")[-1].split("/")[0])
+        with open("/proc/net/tcp", encoding="ascii") as f:
+            everywhere = any(row[1] == f"00000000:{port:04X}"
+                             and row[3] == "0A" for row in map(str.split, f))
+        answer = client.ask("ask_rod_agent", QUESTION, client.next_id())
+        server.send_signal(signal.SIGTERM)
+        return (everywhere and client.url.startswith("https://127.0.0.1:")
+                and answer is not None
+                and not answer["result"].get("isError")
+                and server.wait(SOON) == 0)
+
+
+def restart_over_https(command, env):
+    """The same as restart_with_open_call over HTTPS: the endpoint and its
+    certificate stay, only AccretiX is new."""
+    with tempfile.TemporaryDirectory() as directory:
+        authority, certificate, key = make_certificates(directory)
+        return restart_with_open_call(
+            command, env, ssl.create_default_context(cafile=authority),
+            tls=(certificate, key))
 
 
 def earlier_url_file(command, env):
@@ -258,7 +344,9 @@ def main():
                   terminate_during_restart, terminate_twice_during_restart,
                   terminate_during_start,
                   port_in_use, earlier_url_file, socket_not_inherited,
-                  fail_to_start):
+                  fail_to_start, address_needs_tls, unusable_certificate,
+                  empty_certificate, unusable_key, all_addresses_over_https,
+                  restart_over_https):
         with tempfile.TemporaryDirectory() as directory:
             start_time = time.monotonic()
             try:

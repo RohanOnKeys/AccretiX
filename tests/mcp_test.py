@@ -74,6 +74,15 @@ class Client:
         self.send("notifications/initialized", notification=True)
 
 
+def command_line(pid):
+    """Empty for a process that has ended."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
 def children_of(pid):
     """The processes started by any thread of the given one."""
     children = []
@@ -85,6 +94,17 @@ def children_of(pid):
         except FileNotFoundError:
             pass    # the thread has just ended
     return children
+
+
+def localities_of(pid):
+    """The localities started by the given one, once they run their program and
+    until they have ended. A child with the command line of its parent isn't
+    one: it hasn't started its program yet, or never will, as the process
+    through which HPX's Blackhole parcelport forks the one that keeps the host's
+    memory (bh-host-keeper)."""
+    own = command_line(pid)
+    return [child for child in children_of(pid)
+            if command_line(child) not in (b"", own)]
 
 
 def main():

@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-from mcp_test import children_of
+from mcp_test import localities_of
 
 DETECT = 4    # seconds, supervision suspects a locality after half of it
 PAUSE = 5     # it is taken for lost after about twice the detection time
@@ -42,7 +42,7 @@ def wait_for_model(program, output):
             sys.exit(f"FAILED: the model didn't start\n{text_of(output)}")
         time.sleep(0.1)
     # the only locality the program starts, what else it started has ended
-    [model] = children_of(program.pid)
+    [model] = localities_of(program.pid)
     return model
 
 
@@ -66,11 +66,12 @@ def run(program, output):
 def main():
     with tempfile.TemporaryFile() as output:
         # A step takes a fraction of the step timeout, but for those that the
-        # pause stops
+        # pause stops: the hub gives them up after the timeout, and once more
+        # the same time in which the model doesn't say what it does
         program = subprocess.Popen(
             sys.argv[1:] + [
                 "--start-localities=0", "--model-locality",
-                "--think-us=400000", "--step-timeout=3",
+                "--think-us=400000", "--step-timeout=2",
                 f"--detect-ms={DETECT * 1000}"],
             stdout=output, stderr=subprocess.STDOUT)
         try:

@@ -14,6 +14,7 @@
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#include "model/kv_costs.hpp"
 #include "model/kv_store_stats.hpp"
 #include "model/session_parts_store.hpp"
 
@@ -115,7 +116,7 @@ namespace agents {
             {
                 std::lock_guard<hpx::mutex> l(mtx_);
                 sessions = store_.all_parts();
-                ar << added_ << refused_ << owner_ << ended_;
+                ar << added_ << refused_ << owner_ << ended_ << costs_;
             }
 
             std::filesystem::path const directory = parts_directory_;
@@ -139,7 +140,7 @@ namespace agents {
         void kv_store::serialize_listed(hpx::serialization::input_archive& ar)
         {
             std::vector<std::vector<std::string>> files;
-            ar >> added_ >> refused_ >> owner_ >> ended_ >> files;
+            ar >> added_ >> refused_ >> owner_ >> ended_ >> costs_ >> files;
 
             // The store checks each part as if the model had sent it. A
             // conversation ends before the first part that is missing or
@@ -173,15 +174,15 @@ namespace agents {
             }
         }
 
-        std::uint64_t kv_store::claim()
+        kv_claim kv_store::claim()
         {
             std::lock_guard<hpx::mutex> l(mtx_);
             ended_.clear();
-            return ++owner_;
+            return {++owner_, costs_};
         }
 
         session_parts_store::added kv_store::add_part(
-            session_part part, std::uint64_t const owner)
+            session_part part, std::uint64_t const owner, kv_costs const costs)
         {
             std::lock_guard<hpx::mutex> l(mtx_);
             try
@@ -197,6 +198,7 @@ namespace agents {
                 session_parts_store::added const a =
                     store_.add(std::move(part));
                 ++added_;
+                costs_ = costs;
                 return a;
             }
             catch (...)

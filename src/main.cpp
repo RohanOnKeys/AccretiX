@@ -48,6 +48,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -60,6 +61,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -67,6 +69,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -151,7 +155,8 @@ namespace {
     {
         return {.threads = (std::max) (vm["locality-threads"].as<std::size_t>(),
                     has_model ? model_threads(vm) : 0),
-            .on_hosts = lives_on_hosts(vm, option)};
+            .on_hosts = lives_on_hosts(vm, option),
+            .gets_model = has_model};
     }
 
     agents::locality_options::own_locality hub_locality_from(
@@ -286,6 +291,17 @@ namespace {
         return hpx::util::format("{}", hpx::util::format_join(unknown, " "));
     }
 
+    // Every agent's conversation keeps its cache: as many sequences beyond the
+    // places as agents beyond them, unless given.
+    std::size_t model_kept(hpx::program_options::variables_map const& vm)
+    {
+        if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
+            return static_cast<std::size_t>(kept);
+        std::size_t const places = vm["places"].as<std::size_t>();
+        std::size_t const agents_count = vm["agents"].as<std::size_t>();
+        return agents_count > places ? agents_count - places : 0;
+    }
+
     // What is wrong with the options or doesn't work together, before anything
     // is started. Returns why, or nothing.
     std::string check_options(hpx::program_options::variables_map const& vm)
@@ -343,6 +359,12 @@ namespace {
                 places.end();
         };
 
+        auto const is_restore = [](std::string const& how) {
+            std::array<std::string_view, 3> const ways = {
+                "fastest", "import", "compute"};
+            return std::ranges::find(ways, how) != ways.end();
+        };
+
         // what an option needs, and the error if it is missing
         struct need
         {
@@ -392,6 +414,21 @@ namespace {
                     kills.state == 0},
             need{"--model-kv-store needs --model-file",
                 on("model-kv-store"), model_file},
+            need{"--model-kv-restore is fastest, import or compute",
+                true, is_restore(vm["model-kv-restore"].as<std::string>())},
+            need{"--model-kv-restore needs --model-kv-store",
+                !vm["model-kv-restore"].defaulted(), on("model-kv-store")},
+            // the model checks this again, for Tensix cores without a holder
+            need{"with --hold-card, --model-kv-unified works only for a "
+                 "single conversation (--places=1 --model-kept=0): the Tensix "
+                 "cores can't compute the attention for several in one cache. "
+                 "Without it, lower --places and --model-kept to keep fewer",
+                on("model-kv-unified") &&
+                    !vm["hold-card"].as<std::string>().empty(),
+                count("places") + model_kept(vm) <= 1},
+            need{"--model-guess-tokens is from 0 to 64",
+                true, vm["model-guess-tokens"].as<int>() >= 0 &&
+                    vm["model-guess-tokens"].as<int>() <= 64},
             need{"--model-send-weights needs --model-file",
                 on("model-send-weights"), model_file},
             need{"--model-converted-weights needs --model-send-weights",
@@ -403,11 +440,22 @@ namespace {
                 kills.model != 0, model_is_apart},
             need{"--hold-card needs --model-locality",
                 !vm["hold-card"].as<std::string>().empty(), model_is_apart},
+            need{"--hold-card-power needs --hold-card",
+                !vm["hold-card-power"].as<std::string>().empty(),
+                !vm["hold-card"].as<std::string>().empty()},
             need{"--hold-card and --tensix=card would both use the card's "
                  "Tensix cores",
                 !vm["hold-card"].as<std::string>().empty(),
                 vm.count("tensix") == 0 ||
                     !vm["tensix"].as<std::string>().starts_with("card")},
+            need{"--list-early needs --processes-file",
+                on("list-early"), vm.count("processes-file") != 0 &&
+                    !vm["processes-file"].as<std::string>().empty()},
+            need{"--list-early doesn't work with a card: a locality that is "
+                 "opening it could be killed",
+                on("list-early"), vm["hold-card"].as<std::string>().empty() &&
+                    (vm.count("tensix") == 0 ||
+                        !vm["tensix"].as<std::string>().starts_with("card"))},
             need{"--fail-next-model needs --kill-after=model",
                 on("fail-next-model"), kills.model != 0},
             need{"--state-locality needs --model-kv-store or --hub-locality",
@@ -498,6 +546,13 @@ namespace {
 
         if (vm.count("processes-file") != 0)
             lo.processes_file = vm["processes-file"].as<std::string>();
+        if (!lo.processes_file.empty())    // the started localities get it too
+        {
+            lo.processes_file =
+                std::filesystem::absolute(lo.processes_file).string();
+        }
+
+        lo.list_early = vm["list-early"].as<bool>();
 
         // the started localities watch locality 0 as well, with the same
         // time: without --detect-ms, the one configured here
@@ -585,15 +640,14 @@ namespace {
         return stop(hpx::util::format("{}: {}", what, why));
     }
 
-    // Every agent's conversation keeps its cache: as many sequences beyond the
-    // places as agents beyond them, unless given.
-    std::size_t model_kept(hpx::program_options::variables_map const& vm)
+    // Checked before (check_options)
+    agents::kv_restore kv_restore_from(
+        hpx::program_options::variables_map const& vm)
     {
-        if (int const kept = vm["model-kept"].as<int>(); kept >= 0)
-            return static_cast<std::size_t>(kept);
-        std::size_t const places = vm["places"].as<std::size_t>();
-        std::size_t const agents_count = vm["agents"].as<std::size_t>();
-        return agents_count > places ? agents_count - places : 0;
+        std::string const& how = vm["model-kv-restore"].as<std::string>();
+        return how == "import" ? agents::kv_restore::from_store :
+            how == "compute"   ? agents::kv_restore::compute :
+                                 agents::kv_restore::fastest;
     }
 
     // Creates the model on a locality, with its id managed on locality 0
@@ -618,7 +672,6 @@ namespace {
         }
         return [options = agents::language_model_options{.path = file,
                     .weights = weights,
-                    .prefix_stats = model_path(vm, "model-prefix-stats"),
                     .kv_store = kv_store,
                     .places = places,
                     .kept = model_kept(vm),
@@ -626,8 +679,10 @@ namespace {
                     .shared_prefixes =
                         vm["model-shared-prefixes"].as<std::size_t>(),
                     .threads = vm["model-threads"].as<int>(),
+                    .guessed_tokens = vm["model-guess-tokens"].as<int>(),
                     .kv_unified = vm["model-kv-unified"].as<bool>(),
                     .sample_on_device = vm["model-sample-on-device"].as<bool>(),
+                    .restore = kv_restore_from(vm),
                     .times = vm["model-times"].as<bool>()}](
                    hpx::id_type const& where) {
             return hpx::new_<agents::model>(
@@ -650,7 +705,8 @@ namespace {
         agents::locality_options const localities = locality_options_from(vm);
         agents::held_device_options options{
             .holder = {.program = program,
-                .directory = vm["hold-card-dir"].as<std::string>()}};
+                .directory = vm["hold-card-dir"].as<std::string>()},
+            .power_of = vm["hold-card-power"].as<std::string>()};
         if (localities.model.on_hosts)
         {
             options.host = localities.hosts.front();
@@ -1051,7 +1107,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
         kv_store_id = make_kv_store(hpx::find_here());
     }
 
-    // Each model that is created is the one that the performance counters show
+    // Each model that is created is the one that the performance counters show,
+    // and what comes before it may be left out of a recording
     agents::model_maker const make_model =
         [make = state && make_kv_store ?
                 model_maker_from(vm, *state, weights) :
@@ -1059,6 +1116,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
             hpx::id_type const& where) {
             agents::model m = make(where);
             agents::count_model(m);
+            agents::trace_from_creation(m);
             return m;
         };
 
@@ -1414,13 +1472,19 @@ namespace {
              "whether the language model sends a part of each conversation's "
              "cache to the KV store after each step, and a model created "
              "again restores the conversations from it")
+            ("model-kv-restore",
+             value<std::string>()->default_value("fastest"),
+             "how the cache of a conversation comes back that the language "
+             "model doesn't have any more: import, from the KV store; compute, "
+             "by computing it again; or fastest, the one that is probably "
+             "faster, from the times of this run; needs --model-kv-store")
             ("model-kv-unified", flag(false),
              "whether all conversations of the language model share one "
              "cache, in which each grows as long as there are free cells, "
              "instead of a stream of the same size for each; a request that "
              "doesn't fit evicts conversations that don't decode, which with "
              "--model-kv-store are imported from the store on their next "
-             "request")
+             "request; not on Tensix cores, except for a single conversation")
             ("model-kv-cells", value<std::size_t>()->default_value(0),
              "the cells of the language model's cache in all, for all "
              "conversations together; 0: 4096 for each place and each kept "
@@ -1430,11 +1494,11 @@ namespace {
              "conversations, like the instructions and tools of each kind of "
              "agent, so that it doesn't compute them again for each question; "
              "0: none")
-            ("model-prefix-stats", value<std::string>()->default_value(""),
-             "a file for a measurement of the prefill that sessions save: "
-             "one line for each request, with what it shares with the "
-             "previous request of its conversation and how the engine "
-             "admitted it")
+            ("model-guess-tokens", value<int>()->default_value(0),
+             "how many tokens of a reply the language model may guess in each "
+             "step, at most 64, by looking up what followed the last tokens "
+             "before, in the conversation and in recent replies to others: "
+             "each right guess saves a step; 0: none")
             ("model-times", flag(false),
              "the language model prints how long each request has waited, read "
              "its prompt and written its reply, and how long saving and "
@@ -1471,6 +1535,11 @@ namespace {
             ("hold-card-dir", value<std::string>()->default_value("/tmp"),
              "an existing directory, here and on the model's host, for the "
              "files of --hold-card")
+            ("hold-card-power", value<std::string>()->default_value(""),
+             "print the card's power once a second while --hold-card keeps it "
+             "open: the card's name in /sys/class/hwmon, for instance "
+             "blackhole. Ends for good at the first value that is missing or "
+             "above hpx.sensors.max_power.<name>, 600 W by default")
             ("state-locality", flag(false),
              "the stores live on a locality of their own on this machine, "
              "the state locality, which locality 0 starts, and replaces with "
@@ -1509,6 +1578,11 @@ namespace {
             ("processes-file", value<std::string>(),
              "list the processes of the started localities in this new file, "
              "for --end-processes")
+            ("list-early", flag(false),
+             "with --processes-file: localities on this machine list "
+             "themselves as soon as they start, not once they have connected. "
+             "Rename the file before --end-processes: those that find none end "
+             "themselves. Not with a card")
             ("end-processes", value<std::string>(),
              "do nothing but end the processes that are listed in this file "
              "and still run, after the program that has started them failed")
@@ -1554,10 +1628,64 @@ namespace {
 #endif
         return desc;
     }
+
+    // Prints why this process isn't in the list of processes. Nobody would end
+    // it, so it must not wait for somebody who has stopped reading stderr:
+    // after a second, SIGALRM ends it.
+    void report_unlisted(char const* const what)
+    {
+        std::signal(SIGALRM, SIG_DFL);
+        ::alarm(1);
+        std::fprintf(stderr, "%s\n", what);
+        ::alarm(0);
+    }
+
+    // A locality that was started on this machine lists itself for
+    // --end-processes, if locality 0 asks for it (--list-early). Before HPX
+    // starts: if locality 0 fails while this one is still connecting, nobody
+    // else knows it. Returns false if this process has to end, as the listed
+    // ones are being ended already.
+    bool list_this_process(int const argc, char* argv[])
+    {
+        constexpr std::string_view processes_file = "--processes-file=";
+        std::string file;
+        bool connects = false;
+        for (std::string_view const arg : std::span(argv, argc).subspan(1))
+        {
+            if (arg.starts_with(processes_file))
+                file = arg.substr(processes_file.size());
+            connects = connects || arg == "--hpx:connect";
+        }
+        if (!connects || file.empty())
+            return true;
+
+        try
+        {
+            if (agents::detail::add_to_list(
+                    file, {.identity = agents::detail::this_process()}))
+                return true;
+            report_unlisted(
+                "a started locality ends, as AccretiX has failed meanwhile");
+            return false;
+        }
+        catch (std::exception const& e)
+        {
+            // it works without that
+            report_unlisted(
+                hpx::util::format("a started process isn't listed, and may be "
+                                  "left behind if locality 0 fails: {}",
+                    e.what())
+                    .c_str());
+            return true;
+        }
+    }
 }    // namespace
 
 int main(int argc, char* argv[])
 {
+    if (!list_this_process(argc, argv))
+        return EXIT_FAILURE;
+
     hpx::program_options::options_description const desc =
         command_line_options();
 

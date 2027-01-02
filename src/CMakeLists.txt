@@ -66,6 +66,7 @@ add_library(
   model/model.cpp
   model/model_counters.cpp
   model/plate_script.cpp
+  model/power_reader.cpp
   model/rod_script.cpp
   model/scripts.cpp
   tools/tools.cpp
@@ -94,12 +95,12 @@ if(ACCRETIX_WITH_LLAMA)
   target_sources(
     accretix_agents
     PRIVATE model/chat_prompt.cpp
+            model/device_times.cpp
             model/engine_setup.cpp
             model/kv_link.cpp
             model/kv_store.cpp
             model/language_model.cpp
             model/load_weights.cpp
-            model/prefix_stats.cpp
             model/prompt_tokens.cpp
             model/reply_parsing.cpp
             model/session_parts_store.cpp

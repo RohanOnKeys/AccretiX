@@ -186,6 +186,21 @@ add_unit_test(
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
 
+# The queue of the requests to a model, by itself and with the scripted model
+add_unit_test(
+  request_queue request_queue
+  LIBRARIES accretix_agents accretix_heat
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
+# Recording starts with the model, here and on the other locality. Only an HPX
+# with Tracy can leave out what comes before.
+add_unit_test(
+  trace_from_creation trace_from_creation MOVED
+  LIBRARIES accretix_agents HPX::wrap_main
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
 # What all agents have in common, with an agent and the scripted model, and with
 # agents that move to the other locality
 add_unit_test(
@@ -200,6 +215,16 @@ add_unit_test(
   LIBRARIES accretix_agents
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
 )
+
+# A started locality that finds no list of processes ends at once: whoever ends
+# those in the list has begun already (--list-early)
+add_test(
+  NAME list_gone
+  COMMAND
+    "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/list_gone_test.py"
+    $<TARGET_FILE:accretix>
+)
+set_tests_properties(list_gone PROPERTIES TIMEOUT 60)
 
 # The client of the program that keeps the card open, with a stand-in for that
 add_unit_test(
@@ -265,6 +290,9 @@ if(ACCRETIX_WITH_LLAMA)
     session_parts_store session_parts_store LIBRARIES accretix_agents
                                                       llama-hpx-engine
   )
+
+  # Whether importing a conversation or computing it again is faster
+  add_unit_test(kv_costs kv_costs LIBRARIES accretix_agents)
 
   # and the component around it (model/kv_store.hpp), on one locality and moving
   # between two
@@ -560,6 +588,16 @@ add_refused_test(kill --kill-after=hub "--kill-after takes .*not 'hub'")
 add_refused_test(kill_empty --kill-after=hub:10, "--kill-after takes .*not ''")
 add_refused_test(place --hub-locality=1 "--hub-locality is off, here or hosts")
 add_refused_test(hosts --model-locality=hosts "need --hosts")
+add_refused_test(list_early --list-early "needs --processes-file")
+add_refused_test(
+  list_early_card
+  "--list-early;--processes-file=list;--model-locality=here;--hold-card=none"
+  "--list-early doesn't work with a card"
+)
+add_refused_test(
+  kv_unified_card "--model-kv-unified=1;--places=2;--hold-card=none"
+  "--model-kv-unified works only for a single conversation"
+)
 
 # A locality that can't be started: the program says so and ends in order. There
 # is no host of this name, .invalid is reserved for that.
@@ -651,15 +689,19 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
   )
 
   function(add_model_test name)
+    cmake_parse_arguments(PARSE_ARGV 1 model "" "AGENTS" "")
+    if(NOT model_AGENTS)
+      set(model_AGENTS 1)
+    endif()
     add_demo_test(
       model.${name}
       1
       --model-file=${model_file}
       --places=1
-      --agents=1
+      --agents=${model_AGENTS}
       --max-steps=6
       --require-right=0
-      QUESTIONS three.txt ${ARGN}
+      QUESTIONS three.txt ${model_UNPARSED_ARGUMENTS}
     )
     set_tests_properties(
       demo.model.${name}
@@ -668,13 +710,29 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     )
   endfunction()
 
+  # Requests that are cancelled while the model works on them
+  add_unit_test(
+    model.cancel_request cancel_request
+    LIBRARIES accretix_agents accretix_heat
+    ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+              --model-file=${ACCRETIX_TEST_MODEL}
+  )
+  set_tests_properties(
+    model.cancel_request PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE
+  )
+
   # The performance counters of the model, which lives on a locality of its own,
-  # against what the program prints for each request
+  # against what the program prints for each request. If llama.cpp was built
+  # with its backend for the Tensix cores, the model is on emulated ones.
+  set(emulated_tensix)
+  if(GGML_TENSIX)
+    set(emulated_tensix --emulated-tensix)
+  endif()
   add_test(
     NAME model.counters
     COMMAND
       "${Python3_EXECUTABLE}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/model_counters_test.py"
+      "${CMAKE_CURRENT_SOURCE_DIR}/model_counters_test.py" ${emulated_tensix}
       $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
       --questions=${PROJECT_SOURCE_DIR}/questions/three.txt --kind=rod
       --model-file=${model_file} --model-threads=1 --places=2 --agents=2
@@ -744,6 +802,118 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       FAIL_REGULAR_EXPRESSION
       "names of agents left;questions weren't answered"
   )
+
+  # Guessed tokens, with a part of the cache sent to the KV store after each
+  # step: wrong guesses are taken from the cache again
+  add_model_test(
+    guess_tokens --hub-locality=off --model-locality=off --model-threads=1
+    --model-guess-tokens=7 --model-kv-store=1
+  )
+  set_tests_properties(
+    demo.model.guess_tokens
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "guessed [1-9][0-9]* tokens of the replies, [1-9].*parts added, 0 refused"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
+  )
+
+  # Several conversations with different numbers of guesses: on Tensix cores,
+  # here emulated ones, the engine fills up the shorter ones
+  if(GGML_TENSIX)
+    add_demo_test(
+      model.guess_fillers
+      1
+      --hub-locality=off
+      --model-locality=off
+      --model-file=${model_file}
+      --model-threads=1
+      --model-guess-tokens=3
+      --places=4
+      --agents=4
+      --max-steps=1
+      --require-right=0
+      QUESTIONS three.txt
+    )
+    set_tests_properties(
+      demo.model.guess_fillers PROPERTIES TIMEOUT 900 WORKING_DIRECTORY
+                                          "${PROJECT_BINARY_DIR}"
+    )
+    set_tests_properties(
+      demo.model.guess_fillers
+      PROPERTIES PASS_REGULAR_EXPRESSION
+                 "filled up steps with [1-9][0-9]* more"
+                 FAIL_REGULAR_EXPRESSION
+                 "names of agents left;questions weren't answered"
+    )
+  endif()
+
+  # A cache for one conversation (one place, none kept) and two agents: each
+  # step of the other one evicts it, and it comes back from the KV store or is
+  # computed again
+  foreach(how import compute)
+    add_model_test(
+      kv_restore_${how}
+      AGENTS
+      2
+      --hub-locality=off
+      --model-locality=off
+      --model-threads=1
+      --model-kv-store=1
+      --model-kept=0
+      --model-kv-cells=2048
+      --model-kv-restore=${how}
+    )
+  endforeach()
+  set_tests_properties(
+    demo.model.kv_restore_import
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
+  )
+  set_tests_properties(
+    demo.model.kv_restore_compute
+    PROPERTIES
+      PASS_REGULAR_EXPRESSION
+      " 0 conversations imported.*[1-9][0-9]* conversations evicted to it, [1-9]"
+      FAIL_REGULAR_EXPRESSION
+      ", 0 parts added;names of agents left;questions weren't answered"
+  )
+
+  # One cache for all conversations, with room for one: the same evictions. On
+  # Tensix cores, here emulated ones, the model refuses such a cache.
+  add_model_test(
+    kv_unified
+    AGENTS
+    2
+    --hub-locality=off
+    --model-locality=off
+    --model-threads=1
+    --model-kv-store=1
+    --model-kv-unified=1
+    --model-kv-cells=1024
+    --model-kv-restore=import
+  )
+  if(GGML_TENSIX)
+    set_tests_properties(
+      demo.model.kv_unified
+      PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "one cache for several conversations on Tensix cores.*error code of 1 "
+        FAIL_REGULAR_EXPRESSION "terminate called| right, "
+    )
+  else()
+    set_tests_properties(
+      demo.model.kv_unified
+      PROPERTIES
+        PASS_REGULAR_EXPRESSION
+        "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+        FAIL_REGULAR_EXPRESSION
+        ", 0 parts added;names of agents left;questions weren't answered"
+    )
+  endif()
 
   # With more compute threads than that, the program says so instead of waiting
   # forever
@@ -1043,6 +1213,16 @@ endforeach()
 # The card stays open while models come and go, with a stand-in for the program
 # that holds it: the model gives the card's queue back, or the next one takes it
 # over
+#
+# The cases with the card's power need HPX's counter for it, which HPX has on
+# Linux only
+set(power_cases)
+if(TARGET HPX::sensors_component)
+  set(power_cases "power here" "bad-power here" "lost-power here"
+                  "no-limit here" "no-sensor here"
+  )
+endif()
+
 foreach(
   held_case
   "given-back here"
@@ -1052,6 +1232,7 @@ foreach(
   "no-device here"
   "no-directory hosts"
   "given-back here --hub-locality=here"
+  ${power_cases}
 )
   separate_arguments(held_options UNIX_COMMAND "${held_case}")
   list(POP_FRONT held_options what where)
@@ -1072,6 +1253,17 @@ foreach(
   set_tests_properties(
     demo.held_device.${name} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
   )
+  # HPX looks for the counter where it is installed. In its build folder, it has
+  # to be told. These cases may take up to three tries.
+  if("${held_case}" IN_LIST power_cases)
+    set_tests_properties(demo.held_device.${name} PROPERTIES TIMEOUT 360)
+
+    set_property(
+      TEST demo.held_device.${name}
+      PROPERTY ENVIRONMENT
+               "HPX_COMPONENT_PATHS=$<TARGET_FILE_DIR:HPX::sensors_component>"
+    )
+  endif()
 endforeach()
 
 # The agents over MCP: a client that shares no code with the server asks all
@@ -1219,6 +1411,19 @@ if(ACCRETIX_WITH_MCP)
     --lose-every=5
   )
 
+  # As mcp.http, over HTTPS with a certificate from a throwaway authority; plain
+  # HTTP and a client that doesn't trust the authority get no answer
+  add_mcp_test(
+    https
+    HTTP
+    TOOL
+    ask_rod_agent
+    QUESTIONS
+    heat.txt
+    CHECKS
+    --tls
+  )
+
   # The server and AccretiX end while a call is open or during the start
   add_test(
     NAME mcp.end
@@ -1228,7 +1433,8 @@ if(ACCRETIX_WITH_MCP)
   )
   set_tests_properties(mcp.end PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 
-  # The same over HTTP, where the first SIGTERM lets the open calls end
+  # The same over HTTP, where the first SIGTERM lets the open calls end, and the
+  # start and a restart over HTTPS
   add_test(
     NAME mcp.http_end
     COMMAND

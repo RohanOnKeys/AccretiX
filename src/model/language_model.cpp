@@ -15,13 +15,14 @@
 #include "agents/definition.hpp"
 #include "agents/router.hpp"
 #include "model/chat_prompt.hpp"
+#include "model/device_times.hpp"
 #include "model/engine_setup.hpp"
 #include "model/kv_link.hpp"
 #include "model/language_model_options.hpp"
 #include "model/model_counts.hpp"
-#include "model/prefix_stats.hpp"
 #include "model/prompt_tokens.hpp"
 #include "model/reply_parsing.hpp"
+#include "model/request_queue.hpp"
 
 // llama.cpp: the model and its chat templates, and its HPX engine
 #include "chat.h"
@@ -37,6 +38,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -90,14 +93,16 @@ namespace agents {
         class running_counts
         {
         public:
-            // a step of the engine, which waits for this
-            void add_step(step_report const& step)
+            // a step of the engine, which waits for this, and what the device
+            // has done until now
+            void add_step(step_report const& step, device_counts const& device)
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
                 ++counts_.revision;
                 counts_.prompt_tokens += step.prompt_tokens;
                 counts_.generated_tokens += step.new_tokens;
                 counts_.step_us += step.duration_us;
+                counts_.device = device;
                 if (step.prompt_tokens != 0)
                     counts_.prompt_step_us += step.duration_us;
             }
@@ -130,6 +135,7 @@ namespace agents {
                     return;
                 }
                 ++counts_.first_tokens;
+                first_token_us_.push_back(r.t_first_publish_us - asked);
                 counts_.waited_us += r.t_admitted_us - asked;
                 counts_.prompt_us += r.t_first_publish_us - r.t_admitted_us;
                 counts_.reply_us += r.t_complete_us - r.t_first_publish_us;
@@ -141,15 +147,20 @@ namespace agents {
                     tokens < max_reply_tokens ? tokens : tokens - 1;
             }
 
-            model_counts get() const
+            // without the times of the first known requests
+            model_report get(std::int64_t const known) const
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
-                return counts_;
+                auto const first = first_token_us_.begin() +
+                    std::clamp(known, std::int64_t(0), counts_.first_tokens);
+                return {counts_, {first, first_token_us_.end()}};
             }
 
         private:
             mutable hpx::spinlock mutex_;
             model_counts counts_;
+            // of all counts_.first_tokens requests, 8 bytes each
+            std::vector<std::int64_t> first_token_us_;
         };
 
         // An answer that run_tool accepts ends the agent: one number
@@ -173,7 +184,7 @@ namespace agents {
         void run();
 
         // Hands a request to the engine. Throws once it was stopped.
-        hpx::future<request_result> submit(submit_request request);
+        submit_handle submit(submit_request request);
 
         // The router asks once for each question: its cache isn't kept.
         bool keeps_session(conversation const& c) const
@@ -181,12 +192,33 @@ namespace agents {
             return c.kind.name != router_name;
         }
 
+        // How many tokens the prompt has in common with the last one of another
+        // conversation with the same kind of agent: the engine has them
+        // already, if it shares the beginnings of prompts
+        std::size_t shared_tokens(std::string const& kind,
+            std::string const& key, std::vector<llama_token> const& prompt)
+        {
+            if (!llama.shares_prefixes())
+                return 0;
+            std::lock_guard<hpx::mutex> lock(last_mutex);
+            last_prompt& last = last_prompts[kind];
+            auto const common =
+                static_cast<std::size_t>(std::distance(last.tokens.begin(),
+                    std::ranges::mismatch(last.tokens, prompt).in1));
+
+            // the prompt can also be shorter than the conversation's last one
+            if (last.key == key)
+                return (std::min) (common, last.shared);
+            last = {key, prompt, common};
+            return common;
+        }
+
         // counts, llama and store, which the engine uses, come before it, so
         // that they outlive it.
         running_counts counts;
         detail::llama_setup llama;
-        bool times;    // see language_model_options
-        std::optional<detail::prefix_stats> prefix;
+        detail::device_times device;    // without what loading the model took
+        bool times;                     // see language_model_options
         std::optional<detail::kv_link> store;
 
         // the engine, and the HPX task that runs it
@@ -200,25 +232,34 @@ namespace agents {
         bool stopped = false;
 
         std::atomic<std::int32_t> next_request{0};
+
+        // see shared_tokens
+        struct last_prompt
+        {
+            std::string key;    // of the conversation
+            std::vector<llama_token> tokens;
+            std::size_t shared = 0;    // with the conversation before
+        };
+        hpx::mutex last_mutex;
+        std::map<std::string, last_prompt> last_prompts;    // for each kind
     };
 
     language_model::impl::impl(language_model_options const& options)
       : llama(options)
       , times(options.times)
     {
-        if (!options.prefix_stats.empty())
-            prefix.emplace(options.prefix_stats, llama.vocab());
-
         engine_options run_options = llama.make_engine_options();
 
         // for the counters (model_counters.hpp), and for options.times
         run_options.lib.enable_responsiveness_timing = true;
         run_options.lib.step_sink = [this](step_report const& step) {
-            counts.add_step(step);
+            counts.add_step(step, device.get());
+            if (store && step.prompt_tokens != 0)
+                store->add_prefill(step.prompt_tokens, step.duration_us);
         };
         if (options.kv_store)
         {
-            store.emplace(options.kv_store, options.times);
+            store.emplace(options.kv_store, options.restore, options.times);
             store->connect(run_options);
         }
 
@@ -240,6 +281,19 @@ namespace agents {
         std::printf("the model took %d steps, in passes of at most %u tokens; "
                     "picked on the device: %s\n",
             result.decode_calls, llama.tokens_per_pass(), picked.c_str());
+        if (llama.guesses_tokens())
+        {
+            std::printf("guessed %lld tokens of the replies, %lld of them "
+                        "right\n",
+                static_cast<long long>(result.guessed_tokens),
+                static_cast<long long>(result.guessed_right_tokens));
+            if (result.guess_fillers != 0)
+            {
+                std::printf("filled up steps with %lld more tokens, so that "
+                            "conversations could share a pass\n",
+                    static_cast<long long>(result.guess_fillers));
+            }
+        }
         if (llama.shares_prefixes())
         {
             std::printf("shared beginnings of prompts: %d stored, %d requests "
@@ -263,13 +317,12 @@ namespace agents {
             running.wait();
     }
 
-    hpx::future<request_result> language_model::impl::submit(
-        submit_request request)
+    submit_handle language_model::impl::submit(submit_request request)
     {
         std::lock_guard<hpx::mutex> lock(stop_mutex);
         if (stopped)
             throw std::runtime_error("the language model was stopped");
-        return decoder->submit_request(std::move(request)).result;
+        return decoder->submit_request(std::move(request));
     }
 
     language_model::impl::~impl()
@@ -286,7 +339,8 @@ namespace agents {
     language_model::~language_model() = default;
 
     tool_call language_model::next_call(conversation const& c,
-        std::chrono::steady_clock::time_point const asked)
+        std::chrono::steady_clock::time_point const asked,
+        hpx::stop_token const& cancelled)
     {
         impl& m = *impl_;
         llama_vocab const* const vocab = m.llama.vocab();
@@ -297,9 +351,6 @@ namespace agents {
         // the chat, with the tools, as the template of the model writes it
         common_chat_session session(
             m.llama.templates(), vocab, detail::chat_inputs(d, c));
-
-        if (keep && m.store)
-            m.store->restore(key, *m.decoder);
 
         std::vector<llama_token> const generation_prompt =
             detail::tokenize_with_special(vocab, session.generation_prompt());
@@ -314,9 +365,20 @@ namespace agents {
                 request.prompt_tokens, generation_prompt);
             request.session_id = key;
         }
-        std::vector<llama_token> prompt;
-        if (m.prefix)
-            prompt = request.prompt_tokens;
+
+        // Not for a request that was cancelled just now: nobody may be left
+        // who ends the conversation again
+        if (cancelled.stop_requested())
+            throw request_cancelled();
+        if (keep && m.store)
+        {
+            m.store->restore(key,
+                {.tokens = request.prompt_tokens.size(),
+                    .shared = m.shared_tokens(
+                        c.kind.name, key, request.prompt_tokens),
+                    .begun = !c.steps.empty()},
+                *m.decoder);
+        }
         request.decode_budget = max_reply_tokens;
 
         std::size_t const prompt_size = request.prompt_tokens.size();
@@ -327,13 +389,29 @@ namespace agents {
             m.counts.start_request();
             auto const ended =
                 hpx::experimental::scope_exit([&m] { m.counts.end_request(); });
-            return m.submit(std::move(request)).get();
+            // The import from the store can take a while
+            if (cancelled.stop_requested())
+                throw request_cancelled();
+            submit_handle submitted = m.submit(std::move(request));
+
+            // The engine ends it after its current step, and frees the
+            // conversation's cache
+            hpx::stop_callback const cancel(
+                cancelled, [&m, token = submitted.token] {
+                    m.decoder->cancel_request(token);
+                });
+            return submitted.result.get();
         }();
+        if (result.status == request_status::cancelled)
+        {
+            // so the next request of the conversation restores it
+            if (keep && m.store)
+                m.store->drop(key);
+            throw request_cancelled();
+        }
         m.counts.add_request(engine_time(asked), result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
-        if (m.prefix)
-            m.prefix->record(key, c.steps.size(), prompt, result);
 
         // the reply, up to its end
         common_chat_input reply;
@@ -381,9 +459,9 @@ namespace agents {
         impl_->store->replace(kv_store, generation);
     }
 
-    model_counts language_model::get_counts() const
+    model_report language_model::get_counts(std::int64_t const known) const
     {
-        return impl_->counts.get();
+        return impl_->counts.get(known);
     }
 
     void language_model::stop()

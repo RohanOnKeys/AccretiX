@@ -10,7 +10,9 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/synchronization.hpp>
 
+#include "model/kv_costs.hpp"
 #include "model/kv_store.hpp"
+#include "model/language_model_options.hpp"
 #include "model/session_parts_store.hpp"
 
 // the HPX engine of llama.cpp
@@ -55,20 +57,25 @@ namespace agents::detail {
         }
     }    // namespace
 
-    kv_link::kv_link(hpx::id_type const& store, bool const times)
-      : times_(times)
+    kv_link::kv_link(
+        hpx::id_type const& store, kv_restore const how, bool const times)
+      : how_(how)
+      , times_(times)
     {
         current_.store = kv_store(store);
-        current_.owner = current_.store.claim().get();
+        kv_claim const claim = current_.store.claim().get();
+        current_.owner = claim.owner;
+        costs_ = claim.costs;
     }
 
     kv_link::~kv_link()
     {
         std::printf("language model: %zu conversations imported from the KV "
                     "store (%zu tokens), %zu imports failed, %zu "
-                    "conversations evicted to it\n",
+                    "conversations evicted to it, %zu computed again instead "
+                    "of asking it\n",
             imported_.load(), imported_tokens_.load(), import_failed_.load(),
-            evicted_.load());
+            evicted_.load(), computed_again_.load());
     }
 
     void kv_link::connect(engine_options& options)
@@ -77,7 +84,7 @@ namespace agents::detail {
             claimed_store const to = current();
             if (!times_)
             {
-                return to.store.add_part(std::move(part), to.owner)
+                return to.store.add_part(std::move(part), to.owner, costs())
                     .then([](hpx::future<session_parts_store::added>&& f) {
                         f.get();
                     });
@@ -86,7 +93,7 @@ namespace agents::detail {
                              engine_us = part.engine_us, start = clock::now()] {
                 print_added(header, bytes, engine_us, start);
             };
-            return to.store.add_part(std::move(part), to.owner)
+            return to.store.add_part(std::move(part), to.owner, costs())
                 .then([print = std::move(print)](
                           hpx::future<session_parts_store::added>&& f) {
                     f.get();
@@ -95,19 +102,71 @@ namespace agents::detail {
         };
         options.lib.evict_sink = [this](std::string key, bool const stored) {
             if (stored)
-                forget(key);
+            {
+                ++evicted_;
+                drop(key);
+            }
         };
     }
 
-    void kv_link::restore(std::string const& key, engine& decoder)
+    kv_costs kv_link::costs() const
+    {
+        std::lock_guard<hpx::spinlock> lock(costs_mutex_);
+        return costs_;
+    }
+
+    void kv_link::add_prefill(std::int32_t const tokens, std::int64_t const us)
+    {
+        std::lock_guard<hpx::spinlock> lock(costs_mutex_);
+        costs_.computing.add(tokens, static_cast<double>(us));
+    }
+
+    bool kv_link::compute_again(prompt_size const& prompt)
+    {
+        if (how_ == kv_restore::from_store)
+            return false;
+
+        auto const tokens = static_cast<double>(prompt.tokens);
+        auto const shared = static_cast<double>(prompt.shared);
+        kv_costs expected;
+        {
+            std::lock_guard<hpx::spinlock> lock(costs_mutex_);
+            expected = costs_;
+            if (how_ == kv_restore::fastest)
+            {
+                if (!expected.compute_again(tokens, shared))
+                    return false;
+                if (prompt.begun)
+                    costs_.expect_faster_import();
+            }
+        }
+        if (!prompt.begun)
+            return true;
+
+        ++computed_again_;
+        if (times_ && how_ == kv_restore::fastest)
+        {
+            std::printf("KV store: not asked for a conversation of %zu tokens, "
+                        "computing it takes probably %.1f ms instead of %.1f "
+                        "ms\n",
+                prompt.tokens,
+                expected.computing.expected_us(tokens - shared) / 1000,
+                expected.importing.expected_us(tokens) / 1000);
+            std::fflush(stdout);
+        }
+        return true;
+    }
+
+    void kv_link::restore(
+        std::string const& key, prompt_size const& prompt, engine& decoder)
     {
         // A request of a conversation whose import is under way waits for it
         // (an agent that replaced one that was given up)
         hpx::promise<void> imported_here;
         {
             std::unique_lock<hpx::mutex> lock(known_mutex_);
-            auto const [it, first] = known_.try_emplace(key);
-            if (!first)
+            auto const [it, inserted] = known_.try_emplace(key);
+            if (!inserted)
             {
                 hpx::shared_future<void> const pending = it->second;
                 lock.unlock();
@@ -119,6 +178,21 @@ namespace agents::detail {
         }
         auto const done = hpx::experimental::scope_exit(
             [&imported_here]() { imported_here.set_value(); });
+
+        // Nothing to compare with yet: one import after the other, so that the
+        // choice is there for the second one. That costs little, as they share
+        // the way from the store anyway.
+        bool const first =
+            how_ == kv_restore::fastest && !costs().importing.known();
+        if (first)
+            first_import_.acquire();
+        auto const next = hpx::experimental::scope_exit([this, first]() {
+            if (first)
+                first_import_.release();
+        });
+        if (compute_again(prompt))
+            return;
+
         try
         {
             // in the layout of this engine's cache, which may differ from that
@@ -129,18 +203,23 @@ namespace agents::detail {
             if (parts.empty())
                 return;
             double const from_store = ms_since(asked);
-            std::uint32_t const tokens = parts.back().header.to;
+            std::uint32_t const imported = parts.back().header.to;
             auto const start = clock::now();
             decoder.import_parts(key, std::move(parts)).get();
+            {
+                double const us = ms_since(asked) * 1000;
+                std::lock_guard<hpx::spinlock> lock(costs_mutex_);
+                costs_.importing.add(imported, us);
+            }
             if (times_)
             {
                 std::printf("KV store: restored %u tokens of a conversation, "
                             "%.1f ms from the store, %.1f ms into the cache\n",
-                    tokens, from_store, ms_since(start));
+                    imported, from_store, ms_since(start));
                 std::fflush(stdout);
             }
             ++imported_;
-            imported_tokens_ += tokens;
+            imported_tokens_ += imported;
         }
         catch (session_exists_error const&)
         {
@@ -156,14 +235,13 @@ namespace agents::detail {
         }
     }
 
-    // A conversation the engine evicted: its next request imports it from
-    // the store. One whose import is under way stays: the import brings it
-    // back. A request that came between the eviction and this report finds
-    // the conversation in the engine, and the import finds it there too;
-    // one evicted again before its request is prefilled.
-    void kv_link::forget(std::string const& key)
+    // The engine evicted the conversation, or freed its cache with a request
+    // that was cancelled. One whose import is under way stays: the import
+    // brings it back. A request that came before this report finds the
+    // conversation in the engine, and the import finds it there too; one that
+    // the engine has lost again before its request is prefilled.
+    void kv_link::drop(std::string const& key)
     {
-        ++evicted_;
         std::lock_guard<hpx::mutex> lock(known_mutex_);
         if (auto const it = known_.find(key);
             it != known_.end() && it->second.is_ready())
@@ -203,7 +281,7 @@ namespace agents::detail {
         // claimed without the lock, so that the calls to the current store
         // don't wait for it
         kv_store next(store);
-        std::uint64_t const owner = next.claim().get();
+        std::uint64_t const owner = next.claim().get().owner;
         {
             std::lock_guard<hpx::mutex> l(current_mutex_);
             if (generation <= current_.generation)

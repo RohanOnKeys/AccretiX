@@ -18,6 +18,8 @@ on:
   pull_request:
   push:
     branches: [main]
+    # the plan is updated directly on main, often, and is no part of a build
+    paths-ignore: [PLAN.md]
 
 permissions:
   contents: read
@@ -61,7 +63,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 53
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 56
         ctest --test-dir build --output-on-failure
 
     # A small language model for the tests that need a real one: Qwen3-0.6B
@@ -106,8 +108,8 @@ jobs:
     - name: Test with the language model
       shell: bash
       run: |
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 87
-        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 9
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'Test *#')" -ge 91
+        test "$(ctest --test-dir build-llama --show-only | grep -c 'demo\.model\.')" -ge 10
         test "$(ctest --test-dir build-llama --show-only | grep -c 'python_agents')" -ge 15
         ctest --test-dir build-llama --output-on-failure
 
@@ -126,12 +128,14 @@ jobs:
     steps:
     - uses: actions/checkout@v7
 
-    # for MCP, the image doesn't have them
-    - name: Install the development files of OpenSSL
+    # for MCP: the image doesn't have the development files of OpenSSL. The
+    # tests over HTTPS make their certificates with the openssl command, which
+    # comes with ca-certificates; it is named here so that it stays.
+    - name: Install OpenSSL
       shell: bash
       run: |
         apt-get update
-        apt-get install -y --no-install-recommends libssl-dev
+        apt-get install -y --no-install-recommends libssl-dev openssl
 
     - name: Get Python for the tools written in it
       uses: ./.github/actions/get-python
@@ -152,7 +156,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 124
+        test "$(ctest --test-dir build --show-only | grep -c 'Test *#')" -ge 128
         test "$(ctest --test-dir build --show-only | grep -c 'tensix\.')" -ge 40
-        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 12
+        test "$(ctest --test-dir build --show-only | grep -c 'mcp\.')" -ge 13
         ctest --test-dir build --output-on-failure

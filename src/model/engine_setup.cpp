@@ -87,9 +87,31 @@ namespace agents::detail {
                 options.shared_prefixes));
         }
 
+        if (options.guessed_tokens < 0)
+        {
+            throw std::invalid_argument(
+                hpx::util::format("the language model can't guess {} tokens",
+                    options.guessed_tokens));
+        }
+        guessed_tokens_ = options.guessed_tokens;
+
         init_llama();
         if (options.times)
             print_backend_times();
+
+        // The backend for the Tensix cores can't compute the attention for the
+        // cells of several conversations in one stream. llama.cpp would do that
+        // on the CPU, more than 200 times slower on a node of the card. Say so
+        // before the weights are loaded.
+        on_tensix_cores_ = ggml_backend_dev_by_name("Tensix") != nullptr;
+        if (on_tensix_cores_ && options.kv_unified &&
+            options.places + options.kept > 1)
+        {
+            throw std::invalid_argument(
+                "the language model can't have one cache for several "
+                "conversations on Tensix cores (--model-kv-unified). "
+                "Without it, lower --places and --model-kept to keep fewer");
+        }
 
         if (options.weights)
         {
@@ -147,16 +169,17 @@ namespace agents::detail {
         params.n_threads_batch = options.threads;
 
         // The engine needs one output for each sequence, that of its last
-        // token: the logits, or the next token with sample_on_device, which
-        // works only with this limit. llama.cpp also reserves less memory
-        // with it.
-        params.n_outputs_max = params.n_seq_max;
-        params.n_outputs_max_per_seq = 1;
+        // token, and one for each guess: the logits, or the next token with
+        // sample_on_device, which works only with this limit. llama.cpp also
+        // reserves less memory with it.
+        params.n_outputs_max_per_seq =
+            static_cast<std::uint32_t>(1 + guessed_tokens_);
+        params.n_outputs_max = params.n_seq_max * params.n_outputs_max_per_seq;
 
         // The programs for the Tensix cores take at most 32 tokens; llama.cpp
         // would compute larger steps on the CPU. They are fastest for 32 tokens
         // of one conversation that start at a multiple of 32.
-        if (ggml_backend_dev_by_name("Tensix") != nullptr)
+        if (on_tensix_cores_)
         {
             params.n_ubatch = 32;
             params.ubatch_aligned = true;
@@ -187,6 +210,14 @@ namespace agents::detail {
         options.lib.keep_alive = true;
         options.lib.sample_on_device = sample_on_device_;
         options.lib.max_shared_prefixes = shared_prefixes_;
+        options.lib.max_guessed_tokens = guessed_tokens_;
+
+        // llama.cpp computes a step in passes with equally many tokens of each
+        // conversation, so different numbers of guesses take several passes.
+        // The Tensix cores take nearly as long for one token as for 32, so
+        // there it pays to fill up the shorter ones. On the CPU each filler
+        // would cost its time.
+        options.lib.pad_guesses = on_tensix_cores_ && guesses_tokens();
         return options;
     }
 }    // namespace agents::detail
