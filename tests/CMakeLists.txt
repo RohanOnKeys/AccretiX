@@ -850,7 +850,7 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
     demo.model.kv_restore_import
     PROPERTIES
       PASS_REGULAR_EXPRESSION
-      "into the cache [(].* until taken over[)].*[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      "into the cache [(][0-9.]+ waiting, [0-9.]+ checking, [0-9.]+ in the engine, [0-9.]+ writing, [0-9.]+ until taken over[)].*[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
       FAIL_REGULAR_EXPRESSION
       ", 0 parts added;names of agents left;questions weren't answered"
   )
