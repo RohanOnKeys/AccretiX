@@ -1,4 +1,4 @@
-# Copyright (c) 2026 TheHPXProject
+# Copyright (c) 2026-2027 TheHPXProject
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -174,6 +174,7 @@ add_unit_test(rod_script rod_script LIBRARIES accretix_agents)
 # The agent that asks others, without a hub
 add_unit_test(
   coordinator coordinator
+  TIMEOUT 120 # the calls of one reply wait for each other
   LIBRARIES accretix_agents accretix_heat
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
             --questions=${PROJECT_SOURCE_DIR}/questions/both.txt
@@ -1080,8 +1081,7 @@ add_demo_test(
 
 # Questions about a rod and a plate: the coordinator asks agents of both kinds
 # through the hub. With --agents=1 it works only if the hub doesn't count
-# coordinators. A coordinator that is lost asks its questions again, and gets
-# the same answers.
+# coordinators. A coordinator that is lost goes on with the answers it has got.
 add_demo_test(
   coordinator 1
   KIND auto
@@ -1094,6 +1094,13 @@ add_demo_test(
 )
 add_demo_test(
   coordinator_move_park_lose 4 --move-every=2 --park-every=3 --lose-every=2
+  KIND auto
+  QUESTIONS both.txt
+)
+
+# Localities with coordinators and the agents they have asked are lost
+add_demo_test(
+  coordinator_kill 1 ${started_localities} --kill-every=7 --replace-gone
   KIND auto
   QUESTIONS both.txt
 )

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace agents {
 
@@ -72,8 +73,12 @@ namespace agents {
             // and uses no core. Throws request_cancelled if the request is
             // cancelled, but not if it was about to end.
             //
+            // Returns at least one call. Several only for an agent that asks
+            // others (definition::coordinates), see run_tools.
+            //
             // \param who  the agent, for look and cancel
-            tool_call ask(conversation const& c, requester const& who);
+            std::vector<tool_call> ask(
+                conversation const& c, requester const& who);
 
             // What it does with the request of an agent: it may only wait for a
             // place, which says nothing about the model.
@@ -147,7 +152,7 @@ namespace agents {
         {
         }
 
-        hpx::future<tool_call> ask(
+        hpx::future<std::vector<tool_call>> ask(
             conversation const& c, requester const& who = {}) const
         {
             return hpx::async<server::model::ask_action>(

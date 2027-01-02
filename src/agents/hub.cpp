@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -495,7 +495,8 @@ namespace agents {
                 std::exception_ptr failed;
                 try
                 {
-                    return used.m.ask(c).get();
+                    // exactly one: the router isn't an agent that asks others
+                    return std::move(used.m.ask(c).get().front());
                 }
                 catch (hpx::exception const& e)
                 {

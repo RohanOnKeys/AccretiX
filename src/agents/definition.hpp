@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -120,7 +120,9 @@ namespace agents {
 
         // Whether its tools ask other agents. Such an agent mostly waits for
         // them, so the hub doesn't count it among those that work at the same
-        // time: it would take the places of the agents it waits for.
+        // time: it would take the places of the agents it waits for. Its model
+        // may call several tools in one reply, which run at the same time (see
+        // run_tools).
         bool coordinates = false;
 
         // What a question for such an agent has to say, for the model of an
@@ -176,6 +178,20 @@ namespace agents {
     // \param available  what the tool can use
     ACCRETIX_EXPORT step run_tool(definition const& d, conversation const& c,
         tool_call call, services& available);
+
+    // Runs the calls of one reply of the model, and returns their steps, in the
+    // same order. Several calls are only for an agent that asks others
+    // (definition::coordinates): they run at the same time, so that the agents
+    // that are asked do. This returns when all of them have ended. An error of
+    // one is in its own step, the others keep their results.
+    //
+    // An answer next to other calls is refused, in its step: the model can't
+    // have known their results.
+    //
+    // Throws what run_tool throws, also only after all have ended.
+    ACCRETIX_EXPORT std::vector<step> run_tools(definition const& d,
+        conversation const& c, std::vector<tool_call> calls,
+        services& available);
 
     // Whether the hub has to know of this call before the tool runs, as the
     // tool must not run twice

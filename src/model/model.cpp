@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -62,7 +62,8 @@ namespace agents::server {
 
     model::~model() = default;
 
-    tool_call model::ask(conversation const& c, requester const& who)
+    std::vector<tool_call> model::ask(
+        conversation const& c, requester const& who)
     {
         auto const asked = std::chrono::steady_clock::now();
 
@@ -72,10 +73,10 @@ namespace agents::server {
 
         ++requests_;
         if (language_model_)
-            return language_model_->next_call(c, asked, cancelled);
+            return language_model_->next_calls(c, asked, cancelled);
         if (think_time_.count() != 0)
             think(cancelled);
-        return choose_next_call(c);
+        return choose_next_calls(c);
     }
 
     void model::think(hpx::stop_token const& cancelled) const

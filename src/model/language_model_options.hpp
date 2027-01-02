@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -74,13 +74,13 @@ namespace agents {
         // computes slightly different logits in steps of another size.
         int guessed_tokens = 0;
 
-        // Whether all conversations share one cache, in which each can grow
-        // as long as there are free cells, instead of a stream of kv_cells /
-        // sequences cells for each sequence. A request whose prompt and reply
-        // don't fit next to the others makes the engine evict conversations
-        // that don't decode, least recently used first; with the KV store
-        // each goes there first and its next request imports it. Refused on
-        // Tensix cores if there can be more than one conversation.
+        // Whether all conversations share one cache, in which each can grow as
+        // long as there are free cells (up to 4096 tokens), instead of a stream
+        // of kv_cells / sequences cells for each sequence. A request whose
+        // prompt and reply don't fit next to the others makes the engine evict
+        // conversations that don't decode, least recently used first; with the
+        // KV store each goes there first and its next request imports it.
+        // Refused on Tensix cores if there can be more than one conversation.
         bool kv_unified = false;
 
         // Whether a device that computes the logits also picks the tokens,

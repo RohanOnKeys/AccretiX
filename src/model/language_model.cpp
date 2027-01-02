@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -52,8 +52,12 @@ namespace agents {
 
     namespace {
 
-        // the most tokens of one reply: enough for one call of a tool
-        constexpr std::int32_t max_reply_tokens = 256;
+        // The most tokens of one reply: enough for one call of a tool, or for
+        // the questions to several agents at once
+        std::int32_t max_reply_tokens(definition const& d)
+        {
+            return d.coordinates ? 1024 : 256;
+        }
 
         // On the engine's clock, in microseconds
         std::int64_t engine_time(std::chrono::steady_clock::time_point const t)
@@ -121,8 +125,10 @@ namespace agents {
                 --counts_.active;
             }
 
-            // An answered request, asked at that time of the engine's clock
-            void add_request(std::int64_t const asked, request_result const& r)
+            // An answered request, asked at that time of the engine's clock,
+            // for a reply of at most this many tokens
+            void add_request(std::int64_t const asked,
+                std::int64_t const max_tokens, request_result const& r)
             {
                 std::lock_guard<hpx::spinlock> lock(mutex_);
                 ++counts_.revision;
@@ -144,7 +150,7 @@ namespace agents {
                 auto const tokens =
                     static_cast<std::int64_t>(r.generated_tokens.size());
                 counts_.further_tokens +=
-                    tokens < max_reply_tokens ? tokens : tokens - 1;
+                    tokens < max_tokens ? tokens : tokens - 1;
             }
 
             // without the times of the first known requests
@@ -338,7 +344,7 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(conversation const& c,
+    std::vector<tool_call> language_model::next_calls(conversation const& c,
         std::chrono::steady_clock::time_point const asked,
         hpx::stop_token const& cancelled)
     {
@@ -370,6 +376,24 @@ namespace agents {
         // who ends the conversation again
         if (cancelled.stop_requested())
             throw request_cancelled();
+
+        // The reply has to fit in the cache as well: the engine ends, for all
+        // conversations, if one of them runs out of cells.
+        std::size_t const prompt_size = request.prompt_tokens.size();
+        std::int64_t const room = m.llama.tokens_per_conversation() -
+            static_cast<std::int64_t>(prompt_size);
+        if (room <= 0)
+        {
+            // an hpx::exception: only this question ends with it (see
+            // hub::answer)
+            HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                "agents::language_model::next_calls",
+                "the conversation has {} tokens, no room is left for a reply",
+                prompt_size);
+        }
+        auto const reply_tokens = static_cast<std::int32_t>(
+            (std::min) (room, std::int64_t(max_reply_tokens(d))));
+
         if (keep && m.store)
         {
             m.store->restore(key,
@@ -379,9 +403,7 @@ namespace agents {
                     .begun = !c.steps.empty()},
                 *m.decoder);
         }
-        request.decode_budget = max_reply_tokens;
-
-        std::size_t const prompt_size = request.prompt_tokens.size();
+        request.decode_budget = reply_tokens;
 
         // The agent waits here without using a core, while the engine
         // decodes its request together with those of other agents.
@@ -409,7 +431,7 @@ namespace agents {
                 m.store->drop(key);
             throw request_cancelled();
         }
-        m.counts.add_request(engine_time(asked), result);
+        m.counts.add_request(engine_time(asked), reply_tokens, result);
         if (m.times)
             print_times(c, prompt_size, engine_time(asked), result);
 
@@ -424,13 +446,16 @@ namespace agents {
         }
         parsed_reply parsed = parse_reply(d, session, reply);
 
-        // A reply with several calls is written into the history as its first
-        // call, which is the one that runs, not as its text: with the text, the
-        // model sees calls without results, and takes the one result for all.
-        // No prompt follows an answer.
-        if (keep && parsed.calls <= 1 && !is_answer(parsed.call))
-            parsed.call.reply = std::move(reply.text);
-        return std::move(parsed.call);
+        // A reply with calls that don't run is written into the history as
+        // those that do, not as its text: with the text, the model sees calls
+        // without results, and takes the results of the others for theirs.
+        // No prompt follows an answer, unless it is refused because it comes
+        // with other calls (see run_tools).
+        bool const ends =
+            parsed.calls.size() == 1 && is_answer(parsed.calls.front());
+        if (keep && parsed.complete && !ends)
+            parsed.calls.front().reply = std::move(reply.text);
+        return std::move(parsed.calls);
     }
 
     void language_model::end(conversation const& c)
