@@ -299,8 +299,13 @@ namespace agents {
         //   started just now, after a long wait, or hangs: the step gets the
         //   timeout once more, but only once.
         // A model that doesn't tell in time hangs itself.
+        //
+        // A step that runs an announced call (runs_announced) has no request.
+        // The model isn't asked then: if it is lost meanwhile, the tool still
+        // runs, and nobody would know whether it has. The step gets the timeout
+        // twice, like any other whose tool takes long.
         conversation wait_for_step(hpx::future<conversation> step,
-            placed_agent const& p, model const& m,
+            placed_agent const& p, model const& m, bool const runs_announced,
             hpx::function<bool()> const& asks_others,
             hub_options const& options)
         {
@@ -319,6 +324,17 @@ namespace agents {
             {
                 if (is_suspected(p, options))
                     give_up("the agent's locality doesn't answer");
+
+                if (runs_announced)
+                {
+                    if (last)
+                    {
+                        give_up("the agent or its tool takes longer than "
+                                "--step-timeout");
+                    }
+                    last = true;
+                    continue;
+                }
 
                 hpx::future<request_state> asked =
                     m.look(to_requester(p.a.get_id()));
@@ -377,14 +393,15 @@ namespace agents {
         // step takes too long (see wait_for_step): this throws
         // hpx::error::future_wait_timed_out then.
         conversation do_step(placed_agent const& p, model const& m,
-            hpx::function<bool()> const& asks_others,
+            bool const runs_announced, hpx::function<bool()> const& asks_others,
             hub_options const& options)
         {
             hpx::future<conversation> step =
                 p.place.join_epoch == hpx::supervision::unjoined_epoch ?
                 p.a.do_step() :
                 p.a.do_step(p.place.join_epoch);
-            return wait_for_step(std::move(step), p, m, asks_others, options);
+            return wait_for_step(
+                std::move(step), p, m, runs_announced, asks_others, options);
         }
 
         // The outcome stands, the hub won't ask for this conversation again:
@@ -1093,7 +1110,7 @@ namespace agents {
                 in_step = true;
                 runs_announced = c.has_announced();
                 who = to_requester(p.a.get_id());
-                c = do_step(p, used.m, asks_others, options);
+                c = do_step(p, used.m, runs_announced, asks_others, options);
                 in_step = false;
                 runs_announced = false;
                 if (!c.has_announced())

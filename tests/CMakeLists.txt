@@ -650,6 +650,19 @@ if(ACCRETIX_WITH_PYTHON)
     KIND heated_rod_once ${started_localities} --kill-every=15 --replace-gone
   )
 
+  # The model is lost while such a tool runs: its result still counts
+  add_test(
+    NAME demo.python_once_model_lost
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/model_lost_in_tool_test.py"
+      $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
+      --python-tools=${python_files}/heated_rod_slow.py --kind=heated_rod_slow
+  )
+  set_tests_properties(
+    demo.python_once_model_lost PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+  )
+
   # the name of the file is in the error, also on the command line
   add_refused_test(
     python_tools --python-tools=missing.py "the tools in missing.py can't be"

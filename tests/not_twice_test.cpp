@@ -66,14 +66,15 @@ namespace {
         hub.finish().get();
     }
 
-    // The hub gives the agent up while the tool runs. The first run is the
-    // first agent's, the second one what the model has asked for.
+    // The hub gives the agent up while the tool runs, after twice the timeout.
+    // The first run is the first agent's, the second one what the model has
+    // asked for.
     void test_lost_meanwhile()
     {
         agents::hub_options options;
         options.step_timeout = std::chrono::seconds(2);
         agents::hub const hub = agents::create_hub(new_model(), options);
-        agents::outcome const o = hub.ask(question(2, 5), kind()).get();
+        agents::outcome const o = hub.ask(question(2, 7), kind()).get();
         HPX_TEST(o.history.is_done());
         HPX_TEST(o.failure.empty());
         HPX_TEST_EQ(o.restored, std::size_t(1));
