@@ -82,7 +82,10 @@ def check_weights(name):
     if lines[0] != f"weights 1 s{session}" or lines[-2:] != ["end", ""]:
         return "no the list of the weights isn't complete"
     first, end = map(int, lines[1].removeprefix("free ").split(" "))
-    size = os.path.getsize(lines[2].removeprefix("file "))
+    tiles = lines[2].removeprefix("file ")
+    if not os.path.isfile(tiles):
+        return f"no {tiles} is no regular file"
+    size = os.path.getsize(tiles)
     for line in lines[3:-2]:
         offset, page, pages, *banks = map(int, line.split(" "))
         in_bank = -(-pages // len(banks)) * page

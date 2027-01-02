@@ -164,7 +164,9 @@ namespace agents {
                 "the device's memory isn't known", "the command queue is in no",
                 "a DRAM with offsets", "this lease", unknown_question};
             // "; and" is followed by why it isn't known what has arrived
-            return why.find("; and ") == std::string_view::npos &&
+            if (why.find("; and ") != std::string_view::npos)
+                return false;
+            return why.ends_with(" is no regular file") ||    // after its path
                 std::ranges::any_of(known, [why](std::string_view const k) {
                     return why.starts_with(k);
                 });

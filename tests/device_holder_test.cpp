@@ -116,6 +116,10 @@ namespace {
         HPX_TEST(
             write_weights(holder, lease, 2048).find("the list of the") == 0);
         HPX_TEST_EQ(write_weights(holder, lease), std::string());
+        std::string const no_file = holder.directory();
+        HPX_TEST_EQ(holder.write_weights(
+                        lease, no_file, {.banks = 4, .free_end = 8192}),
+            no_file + " is no regular file");
         use_queue(holder);
         HPX_TEST_EQ(write_weights(holder, lease),
             std::string("the queue has been used"));
