@@ -149,7 +149,8 @@ namespace agents {
         void ended(device_lease const& l);
 
         // Closes the device, and waits until the holder has ended. Refused
-        // if writes may still be on their way (see write_weights), and unless the last model has given the queue back, or none has used it.
+        // if writes may still be on their way (see write_weights), and unless
+        // the last model has given the queue back, or none has used it.
         void close();
 
         // Whether the holder still runs, as far as is known. One that has ended
