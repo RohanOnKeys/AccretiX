@@ -299,8 +299,13 @@ namespace agents {
         //   started just now, after a long wait, or hangs: the step gets the
         //   timeout once more, but only once.
         // A model that doesn't tell in time hangs itself.
+        //
+        // A step that runs an announced call (runs_announced) has no request.
+        // The model isn't asked then: if it is lost meanwhile, the tool still
+        // runs, and nobody would know whether it has. The step gets the timeout
+        // twice, like any other whose tool takes long.
         conversation wait_for_step(hpx::future<conversation> step,
-            placed_agent const& p, model const& m,
+            placed_agent const& p, model const& m, bool const runs_announced,
             hpx::function<bool()> const& asks_others,
             hub_options const& options)
         {
@@ -319,6 +324,17 @@ namespace agents {
             {
                 if (is_suspected(p, options))
                     give_up("the agent's locality doesn't answer");
+
+                if (runs_announced)
+                {
+                    if (last)
+                    {
+                        give_up("the agent or its tool takes longer than "
+                                "--step-timeout");
+                    }
+                    last = true;
+                    continue;
+                }
 
                 hpx::future<request_state> asked =
                     m.look(to_requester(p.a.get_id()));
@@ -377,14 +393,15 @@ namespace agents {
         // step takes too long (see wait_for_step): this throws
         // hpx::error::future_wait_timed_out then.
         conversation do_step(placed_agent const& p, model const& m,
-            hpx::function<bool()> const& asks_others,
+            bool const runs_announced, hpx::function<bool()> const& asks_others,
             hub_options const& options)
         {
             hpx::future<conversation> step =
                 p.place.join_epoch == hpx::supervision::unjoined_epoch ?
                 p.a.do_step() :
                 p.a.do_step(p.place.join_epoch);
-            return wait_for_step(std::move(step), p, m, asks_others, options);
+            return wait_for_step(
+                std::move(step), p, m, runs_announced, asks_others, options);
         }
 
         // The outcome stands, the hub won't ask for this conversation again:
@@ -597,10 +614,10 @@ namespace agents {
 
         // Keeps a numbered question in the hub's conversation store: reads it
         // when the question starts, writes its conversation after each step,
-        // one write after the other without waiting for them, and erases it
-        // once the outcome stands. A write that fails is dropped: the store
-        // was lost, and the next one gets the conversation with the next
-        // step. Does nothing without a store, or for a question the hub
+        // one write after the other without waiting for them (but see save),
+        // and erases it once the outcome stands. A write that fails is dropped:
+        // the store was lost, and the next one gets the conversation with the
+        // next step. Does nothing without a store, or for a question the hub
         // numbered itself (see hub_options::conversations).
         class kept_conversation
         {
@@ -655,6 +672,42 @@ namespace agents {
                 });
             }
 
+            // Writes the conversation and waits until the store has it. If the
+            // store is lost, the next one gets it. Returns false if none has it
+            // in time.
+            bool save(conversation const& c)
+            {
+                if (!used_)
+                    return true;
+                auto const until = std::chrono::steady_clock::now() + timeout_;
+                while (true)
+                {
+                    auto const to = current();
+                    hpx::shared_future<void> const written =
+                        after(std::move(last_), [to, c]() {
+                            return to.store.write(c, to.owner);
+                        }).share();
+                    last_ = unshare(written);
+
+                    // a call to a lost store may never complete, but then the
+                    // store is replaced
+                    while (written.wait_for(std::chrono::milliseconds(10)) ==
+                            hpx::future_status::timeout &&
+                        !to.replaced.is_ready())
+                    {
+                        if (std::chrono::steady_clock::now() >= until)
+                            return false;
+                    }
+                    if (written.has_value())
+                        return true;
+
+                    // lost, or it belongs to another hub now
+                    if (to.replaced.wait_until(until) ==
+                        hpx::future_status::timeout)
+                        return false;
+                }
+            }
+
             // Doesn't wait for the erasure: the question has its answer, and
             // isn't asked again
             void erase()
@@ -683,10 +736,11 @@ namespace agents {
                 return to;
             }
 
-            // Calls send once the previous call is done. The errors of both
-            // are dropped: the next call doesn't look at the result. No thread
-            // waits for a call (one to a lost store may never complete, and a
-            // thread waiting for it would keep HPX from ending).
+            // Calls send once the previous call is done, and gives its error.
+            // The next call doesn't look at the result of the previous one. No
+            // thread waits for a call without a limit (one to a lost store may
+            // never complete, and a thread waiting for it would keep HPX from
+            // ending).
             template <typename Send>
             static hpx::future<void> after(
                 hpx::future<void> previous, Send send)
@@ -702,7 +756,8 @@ namespace agents {
                         }
                         catch (std::exception const&)
                         {
-                            return hpx::make_ready_future();
+                            return hpx::make_exceptional_future<void>(
+                                std::current_exception());
                         }
                     },
                     "update conversation store"));
@@ -715,6 +770,22 @@ namespace agents {
             hpx::future<void> last_;
             bool const used_;
         };
+
+        // The announced call of a tool that must not run twice has ended
+        // without a result: the model reads why, and decides what to do
+        void end_announced(conversation& c, char const* why)
+        {
+            step s;
+            s.call = std::move(c.announced);
+            s.error = why;
+            c.add(std::move(s));
+        }
+
+        // The agent was lost after the call was announced. The tool may have
+        // run, or may still be running.
+        constexpr char const* maybe_run =
+            "it isn't known whether the tool has run, as the agent was lost "
+            "meanwhile: don't call it again if that could do harm";
 
         // Throws if there is a failure, without the lock: the exception is
         // made and thrown without it held
@@ -949,6 +1020,13 @@ namespace agents {
         {
             c = std::move(last);
             o.continued = c.steps.size();
+
+            // The lost hub may have let the tool run
+            if (c.has_announced())
+            {
+                end_announced(c, maybe_run);
+                stored.write(c);
+            }
         }
         auto const forget_at_end =
             hpx::experimental::scope_exit([&stored]() { stored.erase(); });
@@ -1006,6 +1084,7 @@ namespace agents {
             // no agent
             hpx::id_type where;
             bool in_step = false;
+            bool runs_announced = false;
             requester who;    // the agent, once it is known
             try
             {
@@ -1029,11 +1108,29 @@ namespace agents {
                 }
 
                 in_step = true;
+                runs_announced = c.has_announced();
                 who = to_requester(p.a.get_id());
-                c = do_step(p, used.m, asks_others, options);
+                c = do_step(p, used.m, runs_announced, asks_others, options);
                 in_step = false;
-                failures = 0;
-                stored.write(c);
+                runs_announced = false;
+                if (!c.has_announced())
+                {
+                    failures = 0;
+                    stored.write(c);
+                }
+                else if (!stored.save(c))
+                {
+                    // Another hub couldn't know that the tool may have run.
+                    // This agent would run it with its next step.
+                    end_announced(c,
+                        "the tool wasn't run, as the call couldn't be saved");
+                    o.reasons.emplace_back(
+                        "the call of a tool that must not run twice couldn't "
+                        "be saved");
+                    ++o.restored;
+                    p = {};
+                    continue;
+                }
                 if (!c.is_done() &&
                     !exercise(p, o, state_.storage, options, state_.shared))
                 {
@@ -1057,7 +1154,8 @@ namespace agents {
                 // The agent can't be reached any more. A new one continues
                 // after the last step that the hub knows of. At most one
                 // step is done twice, which does no harm: all tools give
-                // the same result again.
+                // the same result again, but for those that must not run
+                // twice (see below).
                 o.reasons.push_back(hpx::get_error_what(e));
                 if (p.a)
                 {
@@ -1076,6 +1174,14 @@ namespace agents {
             // concern the request of the next agent.
             if (in_step)
                 cancel_request(used.m, who);
+
+            // Such a tool doesn't run again by itself. If the call was only
+            // announced, it hasn't run, and the next agent makes it.
+            if (runs_announced)
+            {
+                end_announced(c, maybe_run);
+                stored.write(c);
+            }
 
             // Only after an error. Not in the catch block, as this waits (see
             // ask_model).

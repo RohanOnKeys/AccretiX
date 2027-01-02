@@ -97,7 +97,8 @@ namespace agents {
     // The tools of a kind, as all tools, must give the same result and have
     // no other effect when a step is done again: the hub does the last step
     // of an agent once more if its locality is lost before the hub has its
-    // result (see hub.cpp).
+    // result (see hub.cpp). Not those that must not run twice, see
+    // tool::may_run_twice.
     template <definition const& (*Definition)(), typename Agent = server::agent>
     struct agent_factory : agent_factory_base
     {

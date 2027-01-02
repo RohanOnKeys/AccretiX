@@ -20,6 +20,7 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "agents/passed_options.hpp"
 #include "agents/process_end.hpp"
 #include "agents/questions.hpp"
 #include "agents/state_locality.hpp"
@@ -564,6 +565,9 @@ namespace {
         }
         lo.arguments.push_back(
             hpx::util::format("--detect-ms={}", lo.detect.count()));
+
+        // the started localities don't get this one's command line
+        lo.hpx_options = agents::options_to_pass_on(vm);
 
         // the started localities need the same kinds of agents, and have
         // another working directory
