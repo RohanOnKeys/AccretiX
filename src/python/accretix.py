@@ -39,6 +39,7 @@ whose data it keeps from one call to the next:
             return self.temperature
 
 With @tool(time_limit=30), the agent waits for the tool for 30 seconds at most.
+With @tool(may_run_twice=False), the tool isn't run again for the same call.
 
 AccretiX makes a kind of agent of each such file (python/python_agents.cpp).
 """
@@ -71,17 +72,23 @@ _MAX_DATA = 64 * 1024
 _SECTION = re.compile(r"(Args|Returns|Raises|Examples):\s*$")
 
 
-def tool(function=None, *, time_limit=None):
+def tool(function=None, *, time_limit=None, may_run_twice=True):
     """Makes a function, or a method of a class with @agent, a tool of the agent
     of its file.
 
     time_limit: the seconds that the agent waits for the tool, at most a day.
     After that the model reads an error. The function isn't ended: it runs on,
-    and its result is dropped."""
+    and its result is dropped.
+
+    may_run_twice: False for a tool that changes something that a second run
+    would spoil. If its agent is lost during a call, the call isn't repeated: the
+    model reads that nobody knows whether the tool has run."""
     if time_limit is not None and not 0 < time_limit <= 86400:
         raise ValueError(
             f"the time limit {time_limit!r} isn't between 0 and 86400 seconds"
         )
+    if not isinstance(may_run_twice, bool):
+        raise TypeError(f"may_run_twice is {may_run_twice!r}, not True or False")
 
     def make_tool(function):
         # what decorators such as functools.cache make of a function will do
@@ -95,6 +102,7 @@ def tool(function=None, *, time_limit=None):
         function._accretix_tool = True
         # in milliseconds, 0: none
         function._accretix_time_limit = math.ceil((time_limit or 0) * 1000)
+        function._accretix_may_run_twice = may_run_twice
         return function
 
     # @tool, or @tool(...)
@@ -415,7 +423,7 @@ def _find_tools(path, module, cls):
 def _load(path):
     """Runs a file. Returns the name of its agent, its version, its
     description, and its tools: their names, descriptions, parameters, time
-    limits and the functions that call them."""
+    limits, whether they may run twice, and the functions that call them."""
     path = pathlib.Path(path).resolve()
     name = path.stem
     if not re.fullmatch(r"[A-Za-z]\w*", name):
@@ -440,6 +448,7 @@ def _load(path):
                 text,
                 parameters,
                 function._accretix_time_limit,
+                function._accretix_may_run_twice,
                 _caller(function, parameters, cls),
             )
         )

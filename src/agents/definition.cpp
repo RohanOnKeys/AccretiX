@@ -240,8 +240,12 @@ namespace agents {
             if (done.wait_for(t.time_limit) == hpx::future_status::timeout)
             {
                 throw std::runtime_error(
-                    hpx::util::format("it took longer than {:g} s",
-                        std::chrono::duration<double>(t.time_limit).count()));
+                    hpx::util::format("it took longer than {:g} s{}",
+                        std::chrono::duration<double>(t.time_limit).count(),
+                        t.may_run_twice ? "" :
+                                          ", and may still be running: don't "
+                                          "call it again if that could do "
+                                          "harm"));
             }
 
             // the tool has ended, also if it has thrown
@@ -250,6 +254,12 @@ namespace agents {
             s = std::move(r->s);
         }
     }    // namespace
+
+    bool must_announce(definition const& d, tool_call const& call)
+    {
+        tool const* const t = d.find_tool(call.name);
+        return t != nullptr && !t->may_run_twice && !d.coordinates;
+    }
 
     step run_tool(definition const& d, conversation const& c, tool_call call,
         services& available)

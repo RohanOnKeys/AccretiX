@@ -83,13 +83,25 @@ namespace agents {
                 // agent may come from another locality.
                 definition const& d = get_definition(conversation_.kind);
 
-                // Think. The model can be on another locality, and takes its
-                // time. This thread is suspended meanwhile and uses no core, so
-                // many agents can wait at the same time.
-                tool_call call =
-                    agents::model(model_)
-                        .ask(conversation_, to_requester(get_unmanaged_id()))
-                        .get();
+                tool_call call = conversation_.announced;
+                if (!conversation_.has_announced())
+                {
+                    // Think. The model can be on another locality, and takes
+                    // its time. This thread is suspended meanwhile and uses no
+                    // core, so many agents can wait at the same time.
+                    call = agents::model(model_)
+                               .ask(conversation_,
+                                   to_requester(get_unmanaged_id()))
+                               .get();
+
+                    // The hub has to know of the call first
+                    if (must_announce(d, call))
+                    {
+                        std::lock_guard<hpx::spinlock> l(mtx_);
+                        conversation_.announced = std::move(call);
+                        return conversation_;
+                    }
+                }
 
                 // Act. The tool runs here, where the agent lives, and its
                 // kernel on a Tensix core of this locality if it has one.

@@ -84,6 +84,12 @@ namespace {
             std::string("how often it is repeated"));
         HPX_TEST_EQ(std::string(p[3].type), std::string("number"));
 
+        HPX_TEST(checks->find_tool("count")->may_run_twice);
+        HPX_TEST(!checks->find_tool("in_time")->may_run_twice);
+        HPX_TEST(agents::must_announce(*checks, {"in_time", {1}}));
+        HPX_TEST(!agents::must_announce(*checks, {"count", {}}));
+        HPX_TEST(!agents::must_announce(*checks, {"no_such_tool", {}}));
+
         // multiply, which has two names in the file, and answer
         agents::definition const* const helper =
             agents::find_definition("uses_helper");

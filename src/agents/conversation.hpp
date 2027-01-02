@@ -103,9 +103,22 @@ namespace agents {
         // done. The model gets it with the rest, but only looks at the steps.
         std::string tool_data = {};
 
-        // Adds a step, whose tool data takes the place of the one before
+        // The call that the agent makes next, of a tool that must not run twice
+        // (tool::may_run_twice): the hub has to know of it before it runs. If
+        // the agent is lost then, nobody knows whether it has run. No name:
+        // there is none.
+        tool_call announced = {};
+
+        bool has_announced() const
+        {
+            return !announced.name.empty();
+        }
+
+        // Adds a step, whose tool data takes the place of the one before. If a
+        // call was announced, this is its step.
         void add(step s)
         {
+            announced = {};
             std::string data = std::exchange(s.tool_data, {});
             steps.push_back(std::move(s));
             if (is_done())

@@ -84,7 +84,7 @@ def too_slow() -> int:
     return 1
 
 
-@tool(time_limit=60)
+@tool(time_limit=60, may_run_twice=False)
 def in_time(n: int) -> int:
     """Takes less time than its limit."""
     return n + 1
