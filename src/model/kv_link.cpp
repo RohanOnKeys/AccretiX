@@ -205,7 +205,8 @@ namespace agents::detail {
             double const from_store = ms_since(asked);
             std::uint32_t const imported = parts.back().header.to;
             auto const start = clock::now();
-            decoder.import_parts(key, std::move(parts)).get();
+            session_import_times const into_cache =
+                decoder.import_parts(key, std::move(parts)).get();
             {
                 double const us = ms_since(asked) * 1000;
                 std::lock_guard<hpx::spinlock> lock(costs_mutex_);
@@ -213,9 +214,15 @@ namespace agents::detail {
             }
             if (times_)
             {
+                auto const ms = [](std::int64_t us) { return us / 1000.0; };
                 std::printf("KV store: restored %u tokens of a conversation, "
-                            "%.1f ms from the store, %.1f ms into the cache\n",
-                    imported, from_store, ms_since(start));
+                            "%.1f ms from the store, %.1f ms into the cache "
+                            "(%.1f waiting, %.1f checking, %.1f in the engine, "
+                            "%.1f writing, %.1f until taken over)\n",
+                    imported, from_store, ms_since(start),
+                    ms(into_cache.waited_us), ms(into_cache.checked_us),
+                    ms(into_cache.engine_us), ms(into_cache.written_us),
+                    ms(into_cache.taken_over_us));
                 std::fflush(stdout);
             }
             ++imported_;
