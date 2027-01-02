@@ -225,6 +225,15 @@ add_unit_test(
             --holder=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
 )
 
+# The holder writes the weights of a model on a locality of its own, or can't
+add_unit_test(
+  written_weights written_weights
+  TIMEOUT 180
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+            --holder=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
+)
+
 # What a model does with the queue that it gets from there
 add_unit_test(device_queue device_queue LIBRARIES accretix_agents)
 add_test(NAME device_queue_take_over COMMAND device_queue_test take-over)

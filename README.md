@@ -1,4 +1,4 @@
-<!-- Copyright (c) 2026 TheHPXProject
+<!-- Copyright (c) 2026-2027 TheHPXProject
 
      SPDX-License-Identifier: BSL-1.0
      Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -351,6 +351,7 @@ Opening the card resets all of its Tensix cores, and a model that is lost can't 
 
 - **A model that ends** gives the queue back when its process exits. Locality 0 lets the model's locality leave at the end of the program, waits for that process, and then has the card closed.
 - **A model that is lost** can't do that. The next one takes the queue over where the lost one left it, on the same node, as it needs the files there. It gets the queue 5 s after the lost model's process has ended for certain, as single writes to the card may still be on their way; if its host doesn't answer, there is no next model.
+- **The weights** come from `hold_card` too, with `--model-send-weights` and `--model-converted-weights`: it writes them from the file into the card's memory, instead of sending them over the network to the card's node. The model checks them afterwards. That works only before the first model has computed anything; later models find the weights on the card. If `hold_card` refuses, the model gets the weights over the network. If it doesn't answer within 60 s, the model's locality is ended like a lost one. If `hold_card` can't tell whether its writes have arrived, no further model gets the card, and the card stays open until someone has looked at it. This needs [tt-metal#5](https://github.com/TheHPXProject/tt-metal/pull/5) and [llama.cpp#61](https://github.com/TheHPXProject/llama.cpp/pull/61), and hasn't run on a card yet.
 - **If the last model was lost**, or didn't give the queue back, the card stays open, and `hold_card` goes on running after the program has ended. The program says so, names the file that makes `hold_card` end, and exits with 3 if all else is right. Don't kill it: that can hang the card.
 - **If the program itself fails or is killed** while a model uses the card, the card stays open as well, without that message. SIGTERM to [`accretix_mcp`](#asking-the-agents-from-other-programs) over standard input and output does the same: close its standard input instead, and wait until it has ended. Over HTTP, wait until it says that it listens, then send it a single SIGTERM or press Ctrl-C once, and wait until it has ended. During the start, both end the demonstrator at once, as over standard input and output.
 

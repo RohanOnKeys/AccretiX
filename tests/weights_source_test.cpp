@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -41,6 +41,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -439,6 +440,116 @@ namespace {
         loads(stand_in, kept);
         HPX_TEST_EQ(got, kept + memory[second].size());
         loads(stand_in, all);
+
+        // Another program writes them. It knows the tensors from the loading
+        // before: those that llama.cpp makes now have the same names.
+        std::vector<ggml_tensor> known;
+        ggml_tensor* loading = nullptr;
+        std::size_t asked = 0;
+        agents::detail::tile_functions written = stand_in;
+        written.size = [&](ggml_tensor const* t, std::size_t* page) {
+            std::size_t size = ggml_nbytes(t);
+            if (t->data != nullptr)    // none of the known ones
+            {
+                loading = const_cast<ggml_tensor*>(t);
+                size = stand_in.size(t, page);
+            }
+            // whole pages, also for the smallest model
+            *page = ggml_nbytes(t);
+            return size;
+        };
+        written.of_buffer = [&](ggml_tensor const* t) {
+            std::vector<ggml_tensor const*> all;
+            for (ggml_tensor const& k : known)
+            {
+                bool const same =
+                    std::string_view(ggml_get_name(&k)) == ggml_get_name(t);
+                all.push_back(same ? t : &k);
+            }
+            return all;
+        };
+        written.place = [&](ggml_tensor const* t) {
+            std::size_t i = 0;
+            while (
+                std::string_view(ggml_get_name(&known[i])) != ggml_get_name(t))
+                ++i;
+            return agents::device_weights{.banks = 4,
+                .free_end = known.size(),
+                .tensors = {
+                    {.page_size = ggml_nbytes(t), .pages = 1, .address = i}}};
+        };
+        bool writes = true;
+        bool damages = false;    // the second tensor
+        agents::detail::tile_writer const writer =
+            [&](agents::device_weights const& list) {
+                ++asked;
+                std::vector<char> const file = read_file(converted);
+                for (auto const& t : list.tensors)
+                {
+                    char const* const name = ggml_get_name(&known[t.address]);
+                    std::vector<char>& tiles = memory[name];
+                    tiles.assign(file.begin() + t.offset,
+                        file.begin() + t.offset + t.pages * t.page_size);
+                    if (damages && name == second)
+                        tiles.back() = static_cast<char>(tiles.back() ^ 1);
+                    if (std::string_view(name) == ggml_get_name(loading))
+                    {
+                        ggml_backend_tensor_set(
+                            loading, tiles.data(), 0, tiles.size());
+                    }
+                }
+                return writes;
+            };
+        auto const load_written = [&]() {
+            agents::detail::loaded_weights loaded;
+            asked = 0;
+            llama_model_ptr const m = agents::detail::load_model(
+                agents::create_weights_source(
+                    hpx::find_here(), model, converted),
+                params, written, &loaded, writer);
+            HPX_TEST(logits(m.get()) == expected);
+            HPX_TEST_EQ(loaded.tiles + loaded.kept + loaded.written, all);
+            return loaded;
+        };
+        agents::detail::tile_functions const remembers = {
+            [&](ggml_tensor const* t, std::size_t* page) {
+                if (in_tiles(ggml_get_name(t)))
+                {
+                    known.push_back(*t);
+                    known.back().data = nullptr;
+                }
+                return stand_in.size(t, page);
+            },
+            stand_in.set, stand_in.get};
+        loads(remembers, all);
+
+        // nobody is asked for what is there
+        HPX_TEST_EQ(load_written().kept, all);
+        HPX_TEST_EQ(asked, std::size_t(0));
+        memory.clear();
+        HPX_TEST_EQ(load_written().written, all);
+        HPX_TEST_EQ(asked, std::size_t(1));
+
+        // from the first one that is wrong
+        memory[second].back() = static_cast<char>(memory[second].back() ^ 1);
+        agents::detail::loaded_weights const some = load_written();
+        HPX_TEST_EQ(some.kept, kept);
+        HPX_TEST_EQ(some.written, all - kept);
+
+        // what it has written wrong comes from the source, and all after it
+        memory.clear();
+        damages = true;
+        agents::detail::loaded_weights const wrong_one = load_written();
+        HPX_TEST_EQ(wrong_one.written, kept);
+        HPX_TEST_EQ(wrong_one.tiles, all - kept);
+        HPX_TEST_EQ(asked, std::size_t(1));
+        damages = false;
+
+        // it says that it hasn't written them
+        memory.clear();
+        writes = false;
+        HPX_TEST_EQ(load_written().tiles, all);
+        HPX_TEST_EQ(asked, std::size_t(1));
 
         // a model that was lost while it loaded the second tensor
         memory.clear();

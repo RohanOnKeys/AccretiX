@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/process_local.hpp>
+#include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/threading.hpp>
 
 #include "agents/process_end.hpp"
@@ -41,6 +42,14 @@
 namespace agents::detail {
 
     namespace {
+
+        // The id from this process's device_queue. Written before the model is
+        // created, and only read after that.
+        hpx::id_type& writer_of_queue()
+        {
+            static hpx::id_type writer;    // unmanaged, see device_queue
+            return writer;
+        }
 
         // Writes a new file, whatever others put there under its name: they
         // may write to the directory as well. Returns whether that worked.
@@ -118,8 +127,120 @@ namespace agents::detail {
             options = hpx::util::format("{},{}", options, others);
         }
         ::setenv(variable, options.c_str(), 1);
+        writer_of_queue() = queue.writer;
     }
 }    // namespace agents::detail
+
+namespace agents::server {
+
+    struct what_to_write
+    {
+        std::shared_ptr<device_holder> holder;
+        device_lease lease;
+        std::string file;
+        hpx::id_type where;    // the model's locality
+        agents::started_localities started;
+    };
+
+    // Lives on locality 0, for one lease: has the holder write the weights of
+    // the model that has this lease
+    struct weights_writer : hpx::components::component_base<weights_writer>
+    {
+        weights_writer() = default;
+        explicit weights_writer(what_to_write what)
+          : what_(std::move(what))
+        {
+        }
+
+        // Returns whether all of the weights are on the device
+        bool write(device_weights const& weights) const
+        {
+            // This component goes with the lease, which may end meanwhile
+            what_to_write const what = what_;
+            std::string why;
+            std::exception_ptr failed;
+            try
+            {
+                why =
+                    what.holder->write_weights(what.lease, what.file, weights);
+            }
+            catch (std::exception const& e)
+            {
+                std::fprintf(stderr,
+                    "the weights weren't written, the model's locality ends: "
+                    "%s\n",
+                    e.what());
+                failed = std::current_exception();
+            }
+
+            // not in the handler: HPX's threads must not suspend there
+            if (failed)
+            {
+                end_model(what);
+                std::rethrow_exception(failed);
+            }
+            if (!why.empty())
+            {
+                std::printf("the model gets its weights over the network, the "
+                            "device's holder doesn't write them: %s\n",
+                    why.c_str());
+                std::fflush(stdout);
+            }
+            return why.empty();
+        }
+
+        HPX_DEFINE_COMPONENT_ACTION(weights_writer, write)
+
+    private:
+        // The holder may still write, and the model would use the device
+        // meanwhile. So its process has to end before the exception could get
+        // there.
+        static void end_model(what_to_write const& what) noexcept
+        {
+            try
+            {
+                what.started.kill(what.where);
+
+                // Much longer than it takes to notice the loss. If the locality
+                // is still there, it didn't get the request to crash: leave()
+                // ends its process if it has to.
+                constexpr std::chrono::seconds crash_timeout{60};
+                if (what.started.when_gone(what.where)
+                        .wait_for(crash_timeout) != hpx::future_status::ready)
+                    what.started.leave(what.where).get();
+                what.started.end_process(what.where);
+            }
+            catch (std::exception const& e)
+            {
+                // the next model waits for that end as well (see take_back)
+                std::fprintf(
+                    stderr, "can't end the model's locality: %s\n", e.what());
+            }
+        }
+
+        what_to_write what_;
+    };
+}    // namespace agents::server
+
+HPX_REGISTER_COMPONENT(
+    hpx::components::component<agents::server::weights_writer>,
+    agents_weights_writer)
+HPX_REGISTER_ACTION_DECLARATION(agents::server::weights_writer::write_action,
+    agents_weights_writer_write_action)
+HPX_REGISTER_ACTION(agents::server::weights_writer::write_action,
+    agents_weights_writer_write_action)
+
+std::function<bool(agents::device_weights const&)>
+agents::detail::weights_writer()
+{
+    hpx::id_type const writer = writer_of_queue();
+    if (!writer)
+        return {};
+    return [writer](device_weights const& weights) {
+        return hpx::async<server::weights_writer::write_action>(writer, weights)
+            .get();
+    };
+}
 
 HPX_PLAIN_ACTION(
     agents::detail::use_device_queue, agents_use_device_queue_action)
@@ -201,7 +322,7 @@ namespace agents {
       , started_(started)
       , power_(options_.power_of.empty() ? power_reader() :
                                            power_reader(options_.power_of))
-      , holder_(options_.holder)
+      , holder_(std::make_shared<device_holder>(options_.holder))
     {
         power_.start();
     }
@@ -227,7 +348,7 @@ namespace agents {
         }
 
         // in the holder's directory, where nobody else can write
-        std::string const local = holder_.directory() + "/fetched";
+        std::string const local = holder_->directory() + "/fetched";
         std::optional<int> const code = ask_host(options_, fetch_script,
             {given_back,
                 std::filesystem::path(given_back).parent_path().string()},
@@ -264,10 +385,10 @@ namespace agents {
         std::optional<std::string> const handover = fetch(used_by_->file);
         user const last = *std::exchange(used_by_, std::nullopt);
         if (handover)
-            holder_.returned(last.lease, *handover);
+            holder_->returned(last.lease, *handover);
         else
         {
-            holder_.ended(last.lease);
+            holder_->ended(last.lease);
 
             // Single writes of the lost process may still be on their way to
             // the device: nobody else gets it before they must have arrived
@@ -283,16 +404,35 @@ namespace agents {
         power_.stop();
         take_back();
 
-        device_lease lease = holder_.lease();
+        device_lease lease = holder_->lease();
         device_queue result{.file = hpx::util::format("{}-{}.queue",
-                                holder_.directory(), lease.session),
+                                holder_->directory(), lease.session),
             .handover = lease.handover,
             .take_over = lease.take_over};
         std::printf("the model gets the device's queue%s\n",
             result.take_over ? ", which it takes over from a lost one" : "");
         std::fflush(stdout);
-        used_by_ = user{
-            .where = where, .lease = std::move(lease), .file = result.file};
+
+        // A model that takes over finds the weights on the device, and the
+        // holder writes none once the queue was used
+        hpx::id_type writer;
+        if (!lease.take_over && !options_.converted_weights.empty() &&
+            holder_->writes_weights())
+        {
+            // local_new: the arguments don't have to be serialized
+            writer = hpx::local_new<server::weights_writer>(hpx::launch::sync,
+                server::what_to_write{.holder = holder_,
+                    .lease = lease,
+                    .file = options_.converted_weights,
+                    .where = where,
+                    .started = started_});
+            result.writer = hpx::id_type(
+                writer.get_gid(), hpx::id_type::management_type::unmanaged);
+        }
+        used_by_ = user{.where = where,
+            .lease = std::move(lease),
+            .file = result.file,
+            .writer = std::move(writer)};
         power_.start();
         return result;
     }
@@ -342,7 +482,7 @@ namespace agents {
             if (used_by_)
                 started_.leave(used_by_->where).get();
             take_back();
-            holder_.close();
+            holder_->close();
             std::printf("the device is closed\n");
             return true;
         }
@@ -352,20 +492,20 @@ namespace agents {
         }
 
         std::fprintf(stderr, "the device wasn't closed: %s\n", why.c_str());
-        if (holder_.runs())
+        if (holder_->runs())
         {
             std::fprintf(stderr,
                 "Its holder still runs, don't kill it. It ends without closing "
                 "the device once there is a file %s/give-up. Before anything "
                 "else opens the device, that has to finish what it does.\n",
-                holder_.directory().c_str());
+                holder_->directory().c_str());
         }
         else
         {
             std::fprintf(stderr,
                 "Its holder has ended. Look at %s.log before anything else "
                 "opens the device.\n",
-                holder_.directory().c_str());
+                holder_->directory().c_str());
         }
         return false;
     }

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -707,6 +707,13 @@ namespace {
             .holder = {.program = program,
                 .directory = vm["hold-card-dir"].as<std::string>()},
             .power_of = vm["hold-card-power"].as<std::string>()};
+        if (std::string const file =
+                vm["model-converted-weights"].as<std::string>();
+            !file.empty())
+        {
+            options.converted_weights =
+                std::filesystem::absolute(file).string();
+        }
         if (localities.model.on_hosts)
         {
             options.host = localities.hosts.front();
