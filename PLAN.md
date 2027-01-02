@@ -6,7 +6,7 @@
 
 # AccretiX: the plan, where it stands, and what is missing
 
-This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request, or on main right after it. Last updated 2027-01-01.
+This is a living document. Whoever changes the state it describes (a step done, a pull request merged, a decision made) updates it in the same pull request, or on main right after it. Last updated 2027-01-02.
 
 AccretiX has its core working: agents answer questions about two simulations on the host (the rod also on the card's four RISC-V nodes), survive localities that join, leave and are killed, and run their kernels on Tensix cores. With the language model on the card's Tensix cores, one node of the card has answered questions about the rod (2026-12-28), at 23 tokens/s with one conversation and 80 with eight; with one it is 33 since 2026-12-30. Started by the whole program, on a node as a locality of its own, the model was killed there and replaced, 27 s after the loss in the latest run, and all 8 questions were answered right (2026-12-30). The MCP server takes questions from other programs. Users can add agents with tools written in Python ([AccretiX#83](https://github.com/TheHPXProject/AccretiX/pull/83)). Missing are agents and the model on the card at the same time in localities of their own, going on from the checkpoints when locality 0 is lost (the server starts AccretiX again, but asks the open questions from the beginning), a third simulation and more cards. This document is for people who want to contribute: what AccretiX is meant to become, what works, what is missing, and where each missing piece starts.
 
@@ -741,7 +741,7 @@ What is later in this table is collected in [AccretiX#125](https://github.com/Th
 
 ### 6.1 Open
 
-As of 2027-01-01. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25), and that one is closed since [#9189](https://github.com/TheHPXProject/hpx/pull/9189), which contains it, was merged.
+As of 2027-01-02. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was closed in favor of [#8771](https://github.com/TheHPXProject/hpx/pull/8771) (2026-12-25), and that one is closed since [#9189](https://github.com/TheHPXProject/hpx/pull/9189), which contains it, was merged.
 
 | PR | what | milestone |
 | --- | --- | --- |
@@ -753,7 +753,6 @@ As of 2027-01-01. [#8767](https://github.com/TheHPXProject/hpx/pull/8767) was cl
 | [#9064](https://github.com/TheHPXProject/hpx/pull/9064) | answer a repeated late registration again if the first answer was lost | 2.2.0 |
 | [#9127](https://github.com/TheHPXProject/hpx/pull/9127) | shutdown after a disconnect that failed, and an error of its own for a locality that is already gone | none yet |
 | [#8635](https://github.com/TheHPXProject/hpx/pull/8635) | an observer that unregisters itself in its own callback | 2.1.0 |
-| [#9303](https://github.com/TheHPXProject/hpx/pull/9303) | a pool with many workers that are idle and check often may never stop (a regression of [#9236](https://github.com/TheHPXProject/hpx/pull/9236)) | 2.1.0 |
 | [#9081](https://github.com/TheHPXProject/hpx/pull/9081) | a parcel that can't be encoded or sent: the caller gets the original exception | 2.2.0 |
 | [#8794](https://github.com/TheHPXProject/hpx/pull/8794), [#8796](https://github.com/TheHPXProject/hpx/pull/8796) | calls to a component that moves while its locality is lost; commits and cleanup of a migration matched to their attempt | 2.2.0 |
 
@@ -761,7 +760,7 @@ Open follow-up issues from stage 3, all 2.2.0: [#8762](https://github.com/TheHPX
 
 ### 6.2 Merged
 
-The HPX pull requests that AccretiX or its stages needed or found, or that fix or improve what it uses, merged into HPX master (146 of them until 2027-01-01, dates in US Central time), and 45 optimizations of HPX that this work triggered, at the end. Unless marked, they are on milestone 2.1.0.
+The HPX pull requests that AccretiX or its stages needed or found, or that fix or improve what it uses, merged into HPX master (147 of them until 2027-01-02, dates in US Central time), and 45 optimizations of HPX that this work triggered, at the end. Unless marked, they are on milestone 2.1.0.
 
 **Localities that come and go, and supervision (stage 3)**
 
@@ -938,6 +937,7 @@ The HPX pull requests that AccretiX or its stages needed or found, or that fix o
 | [#9181](https://github.com/TheHPXProject/hpx/pull/9181) | Add performance counters for the power a device uses and for percentiles | 2026-12-30 |
 | [#9240](https://github.com/TheHPXProject/hpx/pull/9240) | Add a performance counter for the energy of the processors, remove the old power component | 2026-12-31 |
 | [#9236](https://github.com/TheHPXProject/hpx/pull/9236) | Let the workers of a stopping pool leave together | 2027-01-01 |
+| [#9303](https://github.com/TheHPXProject/hpx/pull/9303) | Let waiting workers of a stopping pool keep their background thread | 2027-01-02 |
 
 **Optimizations that this work triggered**
 
