@@ -13,9 +13,10 @@ Tests: `ctest --test-dir build -R 'coordinator|routing'`.
 
 ## Coordinator
 
-Splits the question, calls ask_<kind>_agent(question) for each part, one after the other, then answer.
+Splits the question, calls ask_<kind>_agent(question) for each part, then answer, alone.
+- Parts that don't need each other's answers: several calls in one reply, the agents work at the same time. A part that needs another's answer: asked after it.
 - Each asked agent sees only its part: it needs all numbers.
-- "A warmer than B" = A - B. May be negative.
+- "A warmer than B" = A - B, "A colder than B" = B - A. May be negative.
 - Exists if there are at least two kinds to ask, Python ones included. Never asks itself.
 - Not counted in --agents: it mostly waits.
 - After a lost hub its questions start again from the beginning.

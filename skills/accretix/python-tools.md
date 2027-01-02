@@ -27,6 +27,7 @@ Run: --python-tools=<file>[,<file>] --kind=<file name without .py>. Full example
 - The model reads only the docstrings: units, ranges, allowed values.
 - Wrong input: raise with a helpful text. The model reads it and can retry.
 - A call can run twice after a loss: same input, same result, no side effects.
+- Side effects: @tool(may_run_twice=False). After a loss during the call it isn't repeated: the model reads that nobody knows whether it has run, and may call it again. A question that starts from the beginning still calls it again: README "Tools written in Python".
 - time_limit in seconds: the agent goes on, the function keeps running.
 - Same file path on all localities.
 - Reserved: coordinator.py, router.py, tool `answer`.

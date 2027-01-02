@@ -16,7 +16,7 @@ Other parts: last line of each experiment's file.
 
 - Components: create with hpx::new_ and hpx::named_target(where, hpx::find_root_locality()), support migration.
 - An agent's state is its conversation only. Types in conversation.hpp stay aggregates: HPX serializes them without code.
-- The last step can run again after a loss: tools give the same result, no side effects.
+- The last step can run again after a loss: tools give the same result, no side effects. Otherwise set tool::may_run_twice = false; ignored for agents that ask others.
 - Wrong call: set step.error. Throw only if the tool itself failed.
 - Changed tool parameters or meaning of a result: increase definition.version.
 - Never wait without a limit for a call to another locality: it may never complete.

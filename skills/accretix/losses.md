@@ -23,7 +23,7 @@ Tests: `ctest --test-dir build -R 'demo\.(lose|kill|hub_locality|model_locality|
 
 ## Know
 
-- A new agent continues after the last saved step. That step may run twice.
+- A new agent continues after the last saved step. The step after it may run twice, except for a call of a tool with may_run_twice=False: [python-tools.md](python-tools.md).
 - --detect-ms: silence until a locality counts as lost, default 60 s. Too low: false alarms on a busy machine.
 - --step-timeout: seconds for model or tool in one step, default 600. Waiting for a place at the model doesn't count.
 - --checkpoint-dir=<dir> keeps the stores on disk; needs --state-locality. Lost together without it: questions start again.
