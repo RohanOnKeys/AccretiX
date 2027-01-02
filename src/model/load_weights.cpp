@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -16,6 +16,7 @@
 
 // llama.cpp: the model
 #include "ggml-backend.h"
+#include "ggml-tensix.h"
 #include "ggml.h"
 #include "gguf.h"
 #include "llama-cpp.h"
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace agents::detail {
 
@@ -51,9 +53,11 @@ namespace agents::detail {
         class loader
         {
         public:
-            loader(weights_source const& source, tile_functions const& tiles)
+            loader(weights_source const& source, tile_functions const& tiles,
+                tile_writer write)
               : source_(source)
               , tiles_(tiles)
+              , write_(std::move(write))
               , info_(source.info().get())
               , metadata_(gguf_init_from_buffer(info_.metadata.data(),
                               info_.metadata.size(),
@@ -130,26 +134,85 @@ namespace agents::detail {
                 }
             }
 
-            bool load_tiles(ggml_tensor const* const tensor)
+            // The tiles for this tensor in the source, and the size of one of
+            // them; nullptr if the device doesn't keep it so, or if the file
+            // has other tiles than this device wants: it converts the values
+            // itself then
+            converted_tensor const* tiles_of(
+                ggml_tensor const* const tensor, std::size_t& page) const
             {
                 if (!tiles_.size || !tiles_.set)
-                    return false;
-                std::size_t page = 0;
+                    return nullptr;
+                page = 0;
                 std::size_t const size = tiles_.size(tensor, &page);
                 auto const it = converted_.find(ggml_get_name(tensor));
                 if (size == 0 || page == 0 || it == converted_.end())
-                    return false;
+                    return nullptr;
 
-                // The file has other tiles than this device wants: it converts
-                // the values itself
                 converted_tensor const& t = *it->second;
                 if (t.size != size ||
                     t.type != static_cast<std::uint32_t>(tensor->type) ||
                     t.rows != static_cast<std::uint64_t>(tensor->ne[0]) ||
                     t.columns != static_cast<std::uint64_t>(tensor->ne[1]))
                 {
+                    return nullptr;
+                }
+                return &t;
+            }
+
+            // Has the tiles of this tensor and of all that follow it in its
+            // buffer written into the device's memory. Returns whether they are
+            // there.
+            bool written_by_other(ggml_tensor const* const tensor)
+            {
+                // without get, nobody could check them
+                if (!write_ || !tiles_.get || !tiles_.of_buffer ||
+                    !tiles_.place || asked_for_.contains(tensor->buffer))
+                {
                     return false;
                 }
+                asked_for_.insert(tensor->buffer);
+
+                device_weights all;
+                std::vector<ggml_tensor const*> const tensors =
+                    tiles_.of_buffer(tensor);
+                for (auto it = std::ranges::find(tensors, tensor);
+                    it != tensors.end(); ++it)
+                {
+                    std::size_t page = 0;
+                    converted_tensor const* const t = tiles_of(*it, page);
+                    if (t == nullptr)
+                        continue;
+                    device_weights one = tiles_.place(*it);
+                    if (one.tensors.size() != 1 ||
+                        one.tensors.front().page_size != page ||
+                        one.tensors.front().pages * page != t->size)
+                    {
+                        continue;
+                    }
+                    one.tensors.front().offset = t->offset;
+                    if (all.tensors.empty())
+                    {
+                        all = std::move(one);
+                    }
+                    else if (one.banks == all.banks &&
+                        one.free_begin == all.free_begin &&
+                        one.free_end == all.free_end)
+                    {
+                        all.tensors.push_back(one.tensors.front());
+                    }
+                }
+                return !all.tensors.empty() && write_(all);
+            }
+
+            bool load_tiles(ggml_tensor const* const tensor)
+            {
+                std::size_t page = 0;
+                converted_tensor const* const found = tiles_of(tensor, page);
+                if (found == nullptr)
+                    return false;
+                converted_tensor const& t = *found;
+                std::size_t const size = t.size;
 
                 // whole tiles, whose sizes are multiples of the 8 bytes that
                 // the checksum needs
@@ -157,9 +220,18 @@ namespace agents::detail {
                     return (std::max) (bytes / page, std::size_t(1)) * page;
                 };
                 std::size_t const piece = whole_tiles(piece_size);
-                if (has_tiles(tensor, t, whole_tiles(checked_piece_size)))
+                std::size_t const checked = whole_tiles(checked_piece_size);
+                bool there = has_tiles(tensor, t, checked);
+                written_ = written_ && asked_for_.contains(tensor->buffer);
+                if (!there && written_by_other(tensor))
                 {
-                    loaded_.kept += size;
+                    written_ = true;
+                    may_have_tiles_ = true;
+                    there = has_tiles(tensor, t, checked);
+                }
+                if (there)
+                {
+                    (written_ ? loaded_.written : loaded_.kept) += size;
                     return true;
                 }
 
@@ -270,6 +342,9 @@ namespace agents::detail {
             std::set<std::string> used_;    // the tensors that were loaded
             loaded_weights loaded_;
             bool may_have_tiles_ = true;    // see has_tiles
+            tile_writer const write_;
+            std::set<ggml_backend_buffer_t> asked_for_;    // see write_
+            bool written_ = false;    // write_ has written tiles
         };
 
         // What llama.cpp's callback gets: it reports exceptions only in its log
@@ -290,23 +365,57 @@ namespace agents::detail {
             bool(ggml_tensor const*, std::size_t, std::size_t, void const*);
         using get_function =
             bool(ggml_tensor const*, std::size_t, std::size_t, void*);
-        return {
+
+        tile_functions result = {
             reinterpret_cast<size_function*>(ggml_backend_reg_get_proc_address(
                 tensix, "ggml_backend_tensix_weight_tiles_size")),
             reinterpret_cast<set_function*>(ggml_backend_reg_get_proc_address(
                 tensix, "ggml_backend_tensix_set_weight_tiles")),
             reinterpret_cast<get_function*>(ggml_backend_reg_get_proc_address(
                 tensix, "ggml_backend_tensix_get_weight_tiles"))};
+
+        // An engine before llama.cpp#61 doesn't have these two
+        auto const of_buffer =
+            reinterpret_cast<ggml_backend_tensix_tensors_of_buffer_t>(
+                ggml_backend_reg_get_proc_address(
+                    tensix, "ggml_backend_tensix_tensors_of_buffer"));
+        auto const place = reinterpret_cast<ggml_backend_tensix_weight_place_t>(
+            ggml_backend_reg_get_proc_address(
+                tensix, "ggml_backend_tensix_weight_place"));
+        if (of_buffer == nullptr || place == nullptr)
+            return result;
+
+        result.of_buffer = [of_buffer](ggml_tensor const* const tensor) {
+            std::vector<ggml_tensor const*> tensors(
+                of_buffer(tensor, nullptr, 0));
+            of_buffer(tensor, tensors.data(), tensors.size());
+            return tensors;
+        };
+        result.place = [place](ggml_tensor const* const tensor) {
+            device_weights found;
+            ggml_backend_tensix_place p = {};
+            if (place(tensor, &p))
+            {
+                found = {.banks = p.n_banks,
+                    .free_begin = p.free_begin,
+                    .free_end = p.free_end,
+                    .tensors = {{.page_size = p.page_size,
+                        .pages = p.n_pages,
+                        .address = p.first_page}}};
+            }
+            return found;
+        };
+        return result;
     }
 
     llama_model_ptr load_model(weights_source const& source,
         llama_model_params params, tile_functions const& tiles,
-        loaded_weights* const loaded)
+        loaded_weights* const loaded, tile_writer write)
     {
         // Otherwise llama.cpp makes optional tensors that the model doesn't
         // have
         params.only_listed = true;
-        loader weights(source, tiles);
+        loader weights(source, tiles, std::move(write));
         loading state{weights, nullptr};
         llama_model_ptr model(llama_model_init_from_user(
             weights.metadata(),

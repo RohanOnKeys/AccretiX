@@ -711,6 +711,13 @@ namespace {
             .holder = {.program = program,
                 .directory = vm["hold-card-dir"].as<std::string>()},
             .power_of = vm["hold-card-power"].as<std::string>()};
+        if (std::string const file =
+                vm["model-converted-weights"].as<std::string>();
+            !file.empty())
+        {
+            options.converted_weights =
+                std::filesystem::absolute(file).string();
+        }
         if (localities.model.on_hosts)
         {
             options.host = localities.hosts.front();
