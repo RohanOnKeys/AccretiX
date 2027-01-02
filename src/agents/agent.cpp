@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // agent_base is abstract, so it has actions, but there is no factory for it
 HPX_DEFINE_GET_COMPONENT_TYPE(agents::server::agent_base)
@@ -83,25 +84,50 @@ namespace agents {
                 // agent may come from another locality.
                 definition const& d = get_definition(conversation_.kind);
 
-                // Think. The model can be on another locality, and takes its
-                // time. This thread is suspended meanwhile and uses no core, so
-                // many agents can wait at the same time.
-                tool_call call =
-                    agents::model(model_)
-                        .ask(conversation_, to_requester(get_unmanaged_id()))
-                        .get();
+                std::vector<tool_call> calls;
+                if (conversation_.has_announced())
+                {
+                    calls.push_back(conversation_.announced);
+                }
+                else
+                {
+                    // Think. The model can be on another locality, and takes
+                    // its time. This thread is suspended meanwhile and uses no
+                    // core, so many agents can wait at the same time.
+                    calls = agents::model(model_)
+                                .ask(conversation_,
+                                    to_requester(get_unmanaged_id()))
+                                .get();
+
+                    // The hub has to know of the call first. Only a
+                    // coordinator has several calls, and its tools are never
+                    // announced.
+                    if (calls.size() == 1 && must_announce(d, calls.front()))
+                    {
+                        std::lock_guard<hpx::spinlock> l(mtx_);
+                        conversation_.announced = std::move(calls.front());
+                        return conversation_;
+                    }
+                }
 
                 // Act. The tool runs here, where the agent lives, and its
-                // kernel on a Tensix core of this locality if it has one.
+                // kernel on a Tensix core of this locality if it has one. A
+                // coordinator can have several calls, which run at the same
+                // time.
                 if (d.coordinates && !services_.ask && hub_)
                     services_.ask = ask_hub(hub_, conversation_.number);
-                step s = run_tool(d, conversation_, std::move(call), services_);
+                std::vector<step> steps =
+                    run_tools(d, conversation_, std::move(calls), services_);
 
-                // Remember, also where it was done.
-                s.locality = hpx::get_locality_id();
-
+                // Remember, also where it was done. All steps of a reply
+                // together: nobody sees only a part of them.
+                std::uint32_t const here = hpx::get_locality_id();
                 std::lock_guard<hpx::spinlock> l(mtx_);
-                conversation_.add(std::move(s));
+                for (step& s : steps)
+                {
+                    s.locality = here;
+                    conversation_.add(std::move(s));
+                }
             }
             return conversation_;
         }

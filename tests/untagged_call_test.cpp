@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-using agents::find_untagged_call;
+using agents::find_untagged_calls;
 
 namespace {
 
@@ -34,24 +34,24 @@ namespace {
         return {name, "", std::move(parameters), result_name, -1, nullptr};
     }
 
-    // whether the text has this call, with these arguments as JSON, and this
-    // number of calls
+    // whether the first call of the text is this one, with these arguments as
+    // JSON, and whether the text has this number of calls
     void test_call(agents::definition const& d, std::string_view const text,
         std::string const& name, std::string const& arguments,
         std::size_t const calls = 1)
     {
-        agents::untagged_call const call = find_untagged_call(text, d);
-        HPX_TEST_EQ_MSG(call.name, name, std::string(text));
-        HPX_TEST_EQ_MSG(call.arguments, arguments, std::string(text));
-        HPX_TEST_EQ_MSG(call.calls, calls, std::string(text));
+        auto const found = find_untagged_calls(text, d);
+        HPX_TEST_EQ_MSG(found.size(), calls, std::string(text));
+        if (found.empty())
+            return;
+        HPX_TEST_EQ_MSG(found.front().name, name, std::string(text));
+        HPX_TEST_EQ_MSG(found.front().arguments, arguments, std::string(text));
     }
 
     // whether the text has no call
     void test_none(agents::definition const& d, std::string_view const text)
     {
-        agents::untagged_call const call = find_untagged_call(text, d);
-        HPX_TEST_MSG(call.name.empty(), std::string(text));
-        HPX_TEST_EQ_MSG(call.calls, std::size_t(0), std::string(text));
+        HPX_TEST_MSG(find_untagged_calls(text, d).empty(), std::string(text));
     }
 
     // where the JSON objects of a reply are: braces and quotes in strings,
@@ -207,10 +207,80 @@ Then I answer.)",
         test_none(d, R"({"factor": 2})");
         test_call(d, R"({"number": 2})", "factor", R"({"number":2})");
     }
+
+    // which calls of a reply run
+    void test_chosen()
+    {
+        using calls = std::vector<agents::untagged_call>;
+        auto const made = agents::make_coordinator(
+            {&agents::plate_definition(), &agents::rod_definition()});
+        agents::definition const& c = *made->get_definitions().front();
+
+        agents::untagged_call const rod = {
+            "ask_rod_agent", R"({"question":"A?"})"};
+        agents::untagged_call const plate = {
+            "ask_plate_agent", R"({"question":"B?"})"};
+        agents::untagged_call const answer = {"answer", R"({"value":1})"};
+        agents::untagged_call const second = {"answer", R"({"value":2})"};
+
+        auto const test = [](agents::definition const& d, calls const& found,
+                              bool const all_read,
+                              std::vector<std::string> const& names,
+                              bool const complete) {
+            agents::parsed_reply const r =
+                agents::choose_calls(found, all_read, d);
+            std::vector<std::string> chosen;
+            for (agents::tool_call const& call : r.calls)
+                chosen.push_back(call.name);
+            HPX_TEST(chosen == names);
+            HPX_TEST_EQ(r.complete, complete);
+        };
+
+        // a coordinator: all, in their order, each one once
+        test(c, {plate, rod}, true, {"ask_plate_agent", "ask_rod_agent"}, true);
+        test(c, {rod, plate, rod}, true, {"ask_rod_agent", "ask_plate_agent"},
+            false);
+        test(c, {rod, plate}, false, {"ask_rod_agent", "ask_plate_agent"},
+            false);
+        test(c, {rod, {"", "{}"}}, true, {"ask_rod_agent"}, false);
+
+        // an answer next to a question is for run_tools to refuse, one next to
+        // a call that can't be used isn't taken
+        test(c, {rod, answer}, true, {"ask_rod_agent", "answer"}, true);
+        test(c, {answer}, false, {""}, false);
+        test(c, {{"", "{}"}, answer}, true, {""}, false);
+        test(c, {answer}, true, {"answer"}, true);
+        test(c, {answer, second}, true, {"answer"}, false);
+
+        // any other agent: the first one
+        agents::definition const& d = agents::rod_definition();
+        test(d, {answer}, true, {"answer"}, true);
+        test(d, {{"read_value", "{}"}, answer}, true, {"read_value"}, false);
+
+        // A call that can't be read has a name that isn't among those found,
+        // also if as many others are
+        using agents::detail::has_all_named;
+        std::string const broken =
+            R"({"name": "ask_rod_agent", "arguments": {"question": }})";
+        HPX_TEST(has_all_named(R"({"value": 42})", {answer}));
+        HPX_TEST(!has_all_named(broken + R"( {"value": 42})", {answer}));
+        HPX_TEST(!has_all_named(
+            broken + R"({"name": "ask_rod_agent", "arguments": {}})", {rod}));
+        HPX_TEST(has_all_named(
+            R"({"name": "ask_rod_agent"} {"name": "ask_plate_agent"})",
+            {plate, rod}));
+
+        // no call, which is a call without a name
+        test(d, {}, true, {""}, true);
+        test(d, {{"", "{}"}, answer}, true, {""}, false);
+        test(c, {}, true, {""}, true);
+        test(c, {}, false, {""}, true);
+    }
 }    // namespace
 
 int main()
 {
+    test_chosen();
     test_objects();
     test_name_and_arguments();
     test_loose_forms();

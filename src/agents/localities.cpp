@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 
 #include "agents/futures.hpp"
 #include "agents/localities.hpp"
+#include "agents/passed_options.hpp"
 #include "agents/process_end.hpp"
 
 #include <algorithm>
@@ -1251,7 +1252,10 @@ namespace agents {
         std::string const host = d->next_free_host(use, how, deadline);
         std::string const where = host.empty() ? "this machine" : host;
 
-        std::vector<std::string> arguments = options.arguments;
+        std::vector<std::string> arguments = options.hpx_options;
+        if (how.gets_model)
+            std::erase_if(arguments, &is_scheduler_option);
+        std::ranges::copy(options.arguments, std::back_inserter(arguments));
         arguments.push_back(hpx::util::format("--hpx:threads={}", how.threads));
         arguments.emplace_back("--hpx:connect");
 

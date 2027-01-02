@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,7 +12,7 @@
 // between the tags of the template. Small models (Qwen3-0.6B, Qwen3-1.7B)
 // often leave out <tool_call> and </tool_call> around a call, or write only
 // the arguments. The parser then finds no call, and the agent reminds the
-// model again and again, until its steps run out. find_untagged_call finds
+// model again and again, until its steps run out. find_untagged_calls finds
 // such calls in the text of a reply.
 
 #pragma once
@@ -34,25 +34,22 @@ namespace agents {
     // A call that a reply has without the tags of the template
     struct untagged_call
     {
-        // the name of the tool; empty if the reply has no call
+        // the name of the tool, which may be empty
         std::string name;
 
         // the arguments as a JSON object, as the parser of the template gives
         // them for a tagged call
         std::string arguments;
-
-        // the number of calls in the reply, of the form that was taken; as
-        // for tagged calls, only the first runs
-        std::size_t calls = 0;
     };
 
-    // Finds a call of one of the tools of the definition in the text of a
-    // reply, in one of these forms, in this order:
+    // Finds the calls of the tools of the definition in the text of a reply, in
+    // one of these forms. If there are calls of form 1, those of the forms 2
+    // and 3 aren't taken. Empty if there is none.
     //
     // 1. {"name": <tool>, "arguments": {...}}: the call as the template has
-    //    the model write it between the tags. The first one counts. Its name
-    //    needn't be a tool of the definition: the model learns that from the
-    //    error of the call, as for a tagged call.
+    //    the model write it between the tags. Its name needn't be a tool of
+    //    the definition: the model learns that from the error of the call, as
+    //    for a tagged call.
     // 2. Only the arguments: an object whose names are exactly the parameters
     //    of one tool, {"value": 152} for the answer.
     // 3. The tool's name with its value: {"answer": 152}, for a tool with one
@@ -68,21 +65,35 @@ namespace agents {
     // llama.cpp's PEG parser finds the JSON objects in the text, with the
     // JSON grammar of its chat parsers. An object that the text ends in ends
     // the search; objects inside a valid one aren't taken by themselves.
-    untagged_call find_untagged_call(
+    std::vector<untagged_call> find_untagged_calls(
         std::string_view text, definition const& d);
 
     // A reply, parsed
     struct parsed_reply
     {
-        // the first call of the reply; without a name if it has none
-        tool_call call;
+        // The calls that run, at least one: the first of the reply, or all of
+        // them if the agent asks others (definition::coordinates). One without
+        // a name if the reply has no call.
+        std::vector<tool_call> calls;
 
-        // The number of calls the parser of the template found in the
-        // reply, or else of those without the tags. In a reply that the
-        // parser can't read, the number of "name": "<x>" in it (see
-        // detail::named_tools), at least 1.
-        std::size_t calls = 0;
+        // Whether these are all calls of the reply: those that the parser of
+        // the template found in it, or else those without the tags. In a reply
+        // that the parser can't read, each "name": "<x>" counts as one (see
+        // detail::named_tools).
+        bool complete = true;
     };
+
+    // What runs of the calls that a reply has, see parsed_reply. For an agent
+    // that asks others, two equal calls run once, and of several calls of
+    // answer alone the first one counts.
+    //
+    // If such an agent's reply also has a call that can't be used, answer alone
+    // isn't taken: the model has asked for something whose result it doesn't
+    // know yet.
+    //
+    // \param all_read  whether found has all calls of the reply
+    parsed_reply choose_calls(
+        std::vector<untagged_call> found, bool all_read, definition const& d);
 
     // The call of a tool in a reply, parsed with the parser that belongs to
     // the template (the session's), or else taken from its text without the
@@ -91,8 +102,10 @@ namespace agents {
     // gives a call if the first "name": "<x>" in it names a tool: an
     // argument that is a number, or two numbers with one of + - * /
     // between them, is taken with its value; other arguments are not a
-    // number, and texts are empty, which run_tool reports. A call with a missing or wrong argument has
-    // something that isn't a number there, or an empty text.
+    // number, and texts are empty, which run_tool reports. If the agent asks
+    // others, the calls of such a reply that are valid JSON run. A call with a
+    // missing or wrong argument has something that isn't a number there, or an
+    // empty text.
     parsed_reply parse_reply(definition const& d, common_chat_session& session,
         common_chat_input const& reply);
 
@@ -106,8 +119,13 @@ namespace agents {
         double evaluate(std::string_view text, std::string_view name);
 
         // For a reply that isn't valid JSON (parse_reply): each "name":
-        // "<x>" with x of lower case letters and underscores, in their
+        // "<x>" with x of letters, digits and underscores, in their
         // order, not overlapping. The first one is the tool called.
         std::vector<std::string_view> named_tools(std::string_view text);
+
+        // Whether each of named_tools(text) is the name of a call of its own in
+        // found. If not, the text has a call that couldn't be read.
+        bool has_all_named(
+            std::string_view text, std::vector<untagged_call> const& found);
     }    // namespace detail
 }    // namespace agents

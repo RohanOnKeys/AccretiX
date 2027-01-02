@@ -55,6 +55,7 @@ add_library(
   agents/definition.cpp
   agents/hub.cpp
   agents/localities.cpp
+  agents/passed_options.cpp
   agents/process_end.cpp
   agents/questions.cpp
   agents/router.cpp

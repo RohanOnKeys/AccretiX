@@ -67,6 +67,10 @@ namespace agents { namespace server {
         // answered. Returns a copy of the whole state, so that the caller
         // can continue from there if this agent is lost. A second step
         // waits for the first one. Throws if the agent was stopped.
+        //
+        // If the tool must not run twice, the step ends before it runs, with
+        // the call announced in the conversation. The next do_step runs it: to
+        // be called once whoever asks for the steps has saved that.
         conversation do_step();
 
         HPX_DEFINE_COMPONENT_ACTION(agent, do_step)

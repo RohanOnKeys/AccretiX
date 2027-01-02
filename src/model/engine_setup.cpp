@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -9,6 +9,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/timing.hpp>
 
+#include "model/held_device.hpp"
 #include "model/language_model_options.hpp"
 #include "model/load_weights.hpp"
 #include "model/weights_source.hpp"
@@ -118,12 +119,13 @@ namespace agents::detail {
             hpx::chrono::high_resolution_timer const timer;
             loaded_weights loaded;
             model_ = load_model(weights_source(options.weights),
-                llama_model_default_params(), device_tile_functions(), &loaded);
+                llama_model_default_params(), device_tile_functions(), &loaded,
+                weights_writer());
             std::printf("language model: %zu bytes of weights sent, %zu of "
-                        "them as tiles, %zu more were on the device, in "
-                        "%.3f s\n",
+                        "them as tiles, %zu more were on the device, %zu "
+                        "were written there by its holder, in %.3f s\n",
                 loaded.tiles + loaded.values, loaded.tiles, loaded.kept,
-                timer.elapsed());
+                loaded.written, timer.elapsed());
             std::fflush(stdout);    // this process may be killed later
         }
         else
@@ -196,6 +198,12 @@ namespace agents::detail {
         shared_prefixes_ = static_cast<std::int32_t>(options.shared_prefixes);
         vocab_ = llama_model_get_vocab(model_.get());
         templates_ = common_chat_templates_init(model_.get(), "");
+    }
+
+    std::int64_t llama_setup::tokens_per_conversation() const noexcept
+    {
+        return (std::min) (std::int64_t(llama_n_ctx_seq(context_.get())),
+            std::int64_t(tokens_per_sequence));
     }
 
     engine_options llama_setup::make_engine_options() const

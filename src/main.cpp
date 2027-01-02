@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -20,6 +20,7 @@
 #include "agents/definition.hpp"
 #include "agents/hub.hpp"
 #include "agents/localities.hpp"
+#include "agents/passed_options.hpp"
 #include "agents/process_end.hpp"
 #include "agents/questions.hpp"
 #include "agents/state_locality.hpp"
@@ -565,6 +566,9 @@ namespace {
         lo.arguments.push_back(
             hpx::util::format("--detect-ms={}", lo.detect.count()));
 
+        // the started localities don't get this one's command line
+        lo.hpx_options = agents::options_to_pass_on(vm);
+
         // the started localities need the same kinds of agents, and have
         // another working directory
         std::string files;
@@ -707,6 +711,13 @@ namespace {
             .holder = {.program = program,
                 .directory = vm["hold-card-dir"].as<std::string>()},
             .power_of = vm["hold-card-power"].as<std::string>()};
+        if (std::string const file =
+                vm["model-converted-weights"].as<std::string>();
+            !file.empty())
+        {
+            options.converted_weights =
+                std::filesystem::absolute(file).string();
+        }
         if (localities.model.on_hosts)
         {
             options.host = localities.hosts.front();
@@ -1481,8 +1492,9 @@ namespace {
             ("model-kv-unified", flag(false),
              "whether all conversations of the language model share one "
              "cache, in which each grows as long as there are free cells, "
-             "instead of a stream of the same size for each; a request that "
-             "doesn't fit evicts conversations that don't decode, which with "
+             "up to 4096 tokens, instead of a stream of the same size for "
+             "each; a request that doesn't fit evicts conversations that don't "
+             "decode, which with "
              "--model-kv-store are imported from the store on their next "
              "request; not on Tensix cores, except for a single conversation")
             ("model-kv-cells", value<std::size_t>()->default_value(0),

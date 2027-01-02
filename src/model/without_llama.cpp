@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -42,7 +42,7 @@ namespace agents {
 
     language_model::~language_model() = default;
 
-    tool_call language_model::next_call(conversation const&,
+    std::vector<tool_call> language_model::next_calls(conversation const&,
         std::chrono::steady_clock::time_point, hpx::stop_token const&)
     {
         no_llama();

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace agents {
 
@@ -60,12 +61,14 @@ namespace agents {
         language_model& operator=(language_model const&) = delete;
         language_model& operator=(language_model&&) = delete;
 
-        // Asks the model for the next call of a tool. A reply that isn't a
-        // call gives a call without a name, which run_tool reports as an
+        // Asks the model for the next call of a tool, or for several if the
+        // agent asks others (definition::coordinates). A reply that isn't a
+        // call gives one call without a name, which run_tool reports as an
         // error. The agent has asked at the time `asked`, which may have been
         // before there was a place for it (option --model-times). Throws
-        // request_cancelled once the request is cancelled.
-        tool_call next_call(conversation const& c,
+        // request_cancelled once the request is cancelled, and
+        // hpx::exception if the conversation has no room for a reply.
+        std::vector<tool_call> next_calls(conversation const& c,
             std::chrono::steady_clock::time_point asked,
             hpx::stop_token const& cancelled);
 
@@ -88,7 +91,7 @@ namespace agents {
         model_report get_counts(std::int64_t known) const;
 
         // Ends the engine's task once the requests that are left are done.
-        // next_call throws after that.
+        // next_calls throws after that.
         void stop();
 
     private:

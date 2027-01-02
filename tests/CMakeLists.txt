@@ -1,4 +1,4 @@
-# Copyright (c) 2026 TheHPXProject
+# Copyright (c) 2026-2027 TheHPXProject
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -157,6 +157,15 @@ if(ACCRETIX_WITH_PYTHON)
       --hpx:ini=accretix.python_tools!=${python_files}/coordinator.py
       "--refused=the name of AccretiX's own agent"
   )
+
+  # A tool that must not run twice, with agents, hubs and stores that are lost
+  add_unit_test(
+    not_twice not_twice
+    TIMEOUT 120
+    LIBRARIES accretix_agents accretix_heat HPX::wrap_main
+    ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+              --hpx:ini=accretix.python_tools!=${python_files}/not_twice.py
+  )
 endif()
 
 # The script of the rod with the wordings of the questions it accepts
@@ -165,6 +174,7 @@ add_unit_test(rod_script rod_script LIBRARIES accretix_agents)
 # The agent that asks others, without a hub
 add_unit_test(
   coordinator coordinator
+  TIMEOUT 120 # the calls of one reply wait for each other
   LIBRARIES accretix_agents accretix_heat
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
             --questions=${PROJECT_SOURCE_DIR}/questions/both.txt
@@ -225,6 +235,15 @@ add_unit_test(
             --holder=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
 )
 
+# The holder writes the weights of a model on a locality of its own, or can't
+add_unit_test(
+  written_weights written_weights
+  TIMEOUT 180
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+            --holder=${CMAKE_CURRENT_SOURCE_DIR}/hold_card_stand_in.py
+)
+
 # What a model does with the queue that it gets from there
 add_unit_test(device_queue device_queue LIBRARIES accretix_agents)
 add_test(NAME device_queue_take_over COMMAND device_queue_test take-over)
@@ -252,6 +271,21 @@ add_unit_test(
   TIMEOUT 120
   LIBRARIES accretix_agents
   ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+)
+
+# The options of HPX that the started localities get, and those that they don't
+# get (see passed_options_test.cpp)
+add_unit_test(
+  passed_options passed_options
+  TIMEOUT 120
+  LIBRARIES accretix_agents
+  ARGUMENTS --hpx:threads=${ACCRETIX_TEST_THREADS}
+            --hpx:queuing=local-priority-tuned-fifo
+            "--hpx:ini=accretix.test.first!=a value with spaces"
+            --hpx:ini=hpx.max_idle_backoff_time!=500
+            "--hpx:ini=hpx.force_min_os_threads != 1"
+            --hpx:ini=hpx.logging.application.destination!=cerr
+            --hpx:ini=accretix.test.first!=replaced
 )
 
 # A started locality ends by itself if locality 0 is lost while no supervision
@@ -630,6 +664,30 @@ if(ACCRETIX_WITH_PYTHON)
                                            "next conversation store is empty"
   )
 
+  # The same rod, whose values must not be read twice for the same call: all
+  # answers are right, also if it isn't known whether a tool has run
+  add_demo_test(
+    python_once_all 4 --python-tools=${python_files}/heated_rod_once.py
+    KIND heated_rod_once --park-every=2 --move-every=3 --lose-every=5
+  )
+  add_demo_test(
+    python_once_kill_replace 1 --python-tools=${python_files}/heated_rod_once.py
+    KIND heated_rod_once ${started_localities} --kill-every=15 --replace-gone
+  )
+
+  # The model is lost while such a tool runs: its result still counts
+  add_test(
+    NAME demo.python_once_model_lost
+    COMMAND
+      "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/model_lost_in_tool_test.py"
+      $<TARGET_FILE:accretix> --hpx:threads=${ACCRETIX_TEST_THREADS}
+      --python-tools=${python_files}/heated_rod_slow.py --kind=heated_rod_slow
+  )
+  set_tests_properties(
+    demo.python_once_model_lost PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+  )
+
   # the name of the file is in the error, also on the command line
   add_refused_test(
     python_tools --python-tools=missing.py "the tools in missing.py can't be"
@@ -843,13 +901,14 @@ if(ACCRETIX_WITH_LLAMA AND ACCRETIX_TEST_MODEL)
       --model-kept=0
       --model-kv-cells=2048
       --model-kv-restore=${how}
+      --model-times
     )
   endforeach()
   set_tests_properties(
     demo.model.kv_restore_import
     PROPERTIES
       PASS_REGULAR_EXPRESSION
-      "[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
+      "into the cache [(][0-9.]+ waiting, [0-9.]+ checking, [0-9.]+ in the engine, [0-9.]+ writing, [0-9.]+ until taken over[)].*[1-9][0-9]* conversations imported.*, 0 imports failed.*, 0 computed again"
       FAIL_REGULAR_EXPRESSION
       ", 0 parts added;names of agents left;questions weren't answered"
   )
@@ -1031,8 +1090,7 @@ add_demo_test(
 
 # Questions about a rod and a plate: the coordinator asks agents of both kinds
 # through the hub. With --agents=1 it works only if the hub doesn't count
-# coordinators. A coordinator that is lost asks its questions again, and gets
-# the same answers.
+# coordinators. A coordinator that is lost goes on with the answers it has got.
 add_demo_test(
   coordinator 1
   KIND auto
@@ -1045,6 +1103,13 @@ add_demo_test(
 )
 add_demo_test(
   coordinator_move_park_lose 4 --move-every=2 --park-every=3 --lose-every=2
+  KIND auto
+  QUESTIONS both.txt
+)
+
+# Localities with coordinators and the agents they have asked are lost
+add_demo_test(
+  coordinator_kill 1 ${started_localities} --kill-every=7 --replace-gone
   KIND auto
   QUESTIONS both.txt
 )

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -65,7 +65,7 @@ namespace agents {
 
         // Increased with every change of the coordinator itself that an older
         // conversation can't go on with, see definition::version
-        constexpr std::uint32_t own_version = 1;
+        constexpr std::uint32_t own_version = 2;
 
         // Goes on with a hash (FNV-1a). Not std::hash: the versions made of it
         // are saved, and compared between localities on different processors.
@@ -90,16 +90,23 @@ namespace agents {
                     "the difference between two values of that thing: the "
                     "agent for it answers that alone.";
                 d_.instructions =
-                    "You answer a question with the help of other agents. Use "
-                    "one tool at a time. Split the question into parts, and "
-                    "ask the right agent for each part, one after the other. "
-                    "Each agent sees only the question that you give it: "
-                    "describe the thing it is about completely, with all its "
-                    "numbers, then ask for one value. Then call answer. How "
-                    "much more, warmer or larger A is than B is the value of A "
-                    "minus the value of B. How much less, colder or smaller A "
-                    "is than B is the value of B minus the value of A. Either "
-                    "may be negative. Never guess.";
+                    "You answer a question with the help of other agents. "
+                    "Split the question into parts, and ask the right agent "
+                    "for each part. Ask for all parts at once, with several "
+                    "calls in the same reply: the agents then work at the "
+                    "same time. Only a part that needs the answer to another "
+                    "one is asked after it. Each agent sees only the question "
+                    "that you give it: describe the thing it is about "
+                    "completely, with all its numbers, then ask for one "
+                    "value. Two parts that are compared ask the same about "
+                    "two things. Example: \"How much later does A reach 5 "
+                    "than B?\" has the parts \"When does A reach 5?\" and "
+                    "\"When does B reach 5?\". Once you have all answers, "
+                    "call answer, alone. How much more, warmer or larger A is "
+                    "than B is the value of A minus the value of B. How much "
+                    "less, colder or smaller A is than B is the value of B "
+                    "minus the value of A. Either may be negative. Never "
+                    "guess.";
                 d_.coordinates = true;
 
                 // sorted: the order of the kinds doesn't matter to a

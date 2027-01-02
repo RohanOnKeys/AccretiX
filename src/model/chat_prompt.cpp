@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -128,9 +128,14 @@ namespace agents::detail {
             messages.push_back(message("user", c.question));
 
             // by index, for the id of the call
-            for (std::size_t i = 0; i != c.steps.size(); ++i)
+            for (std::size_t i = 0; i != c.steps.size();)
             {
                 step const& s = c.steps[i];
+
+                // the steps of the same reply
+                std::size_t const first = i++;
+                while (i != c.steps.size() && c.steps[i].same_reply)
+                    ++i;
 
                 // The reply as the model wrote it, so that the prompt
                 // continues the previous prompt and its reply (see
@@ -149,18 +154,29 @@ namespace agents::detail {
                     continue;
                 }
 
-                std::string const id = hpx::util::format("call_{}", i);
+                // All calls of the reply, then their results in the same order
+                auto const id = [](std::size_t const n) {
+                    return hpx::util::format("call_{}", n);
+                };
                 if (s.call.reply.empty())
                 {
-                    assistant.tool_calls.push_back(
-                        {s.call.name, to_arguments(d, s.call), id});
+                    for (std::size_t n = first; n != i; ++n)
+                    {
+                        tool_call const& call = c.steps[n].call;
+                        assistant.tool_calls.push_back(
+                            {call.name, to_arguments(d, call), id(n)});
+                    }
                 }
                 messages.push_back(std::move(assistant));
 
-                common_chat_msg result = message("tool", to_result(d, s));
-                result.tool_name = s.call.name;
-                result.tool_call_id = id;
-                messages.push_back(std::move(result));
+                for (std::size_t n = first; n != i; ++n)
+                {
+                    common_chat_msg result =
+                        message("tool", to_result(d, c.steps[n]));
+                    result.tool_name = c.steps[n].call.name;
+                    result.tool_call_id = id(n);
+                    messages.push_back(std::move(result));
+                }
             }
             return messages;
         }
@@ -173,7 +189,7 @@ namespace agents::detail {
         inputs.messages = to_messages(d, c);
         inputs.tools = chat_tools(d);
         inputs.tool_choice = COMMON_CHAT_TOOL_CHOICE_REQUIRED;
-        inputs.parallel_tool_calls = false;
+        inputs.parallel_tool_calls = d.coordinates;    // see run_tools
         inputs.enable_thinking = false;
         inputs.add_generation_prompt = true;
         return inputs;

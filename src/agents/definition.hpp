@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -84,6 +84,15 @@ namespace agents {
         // also counts the time until a worker thread starts the tool: on a busy
         // locality it can be too late before it has begun, and still runs then.
         std::chrono::milliseconds time_limit{0};
+
+        // Whether the tool may run again for the same call, if its agent is
+        // lost before the hub has the result. Not if it changes something that
+        // a second run would spoil. Then the hub hears of the call before the
+        // tool runs, which takes one more message to the agent, and after a
+        // loss the model reads that nobody knows whether the tool has run. It
+        // can decide to call it again, AccretiX doesn't. Not used for an agent
+        // that asks others (definition::coordinates).
+        bool may_run_twice = true;
     };
 
     // A kind of agent
@@ -111,7 +120,9 @@ namespace agents {
 
         // Whether its tools ask other agents. Such an agent mostly waits for
         // them, so the hub doesn't count it among those that work at the same
-        // time: it would take the places of the agents it waits for.
+        // time: it would take the places of the agents it waits for. Its model
+        // may call several tools in one reply, which run at the same time (see
+        // run_tools).
         bool coordinates = false;
 
         // What a question for such an agent has to say, for the model of an
@@ -159,9 +170,31 @@ namespace agents {
     // what it uses of available, for instance a Tensix core, until it ends, and
     // available is a new one then.
     //
+    // For a tool that must not run twice, the caller makes sure of that, see
+    // must_announce.
+    //
     // \param d          the definition of the agent, which has the tool
     // \param c          the conversation so far
     // \param available  what the tool can use
     ACCRETIX_EXPORT step run_tool(definition const& d, conversation const& c,
         tool_call call, services& available);
+
+    // Runs the calls of one reply of the model, and returns their steps, in the
+    // same order. Several calls are only for an agent that asks others
+    // (definition::coordinates): they run at the same time, so that the agents
+    // that are asked do. This returns when all of them have ended. An error of
+    // one is in its own step, the others keep their results.
+    //
+    // An answer next to other calls is refused, in its step: the model can't
+    // have known their results.
+    //
+    // Throws what run_tool throws, also only after all have ended.
+    ACCRETIX_EXPORT std::vector<step> run_tools(definition const& d,
+        conversation const& c, std::vector<tool_call> calls,
+        services& available);
+
+    // Whether the hub has to know of this call before the tool runs, as the
+    // tool must not run twice
+    ACCRETIX_EXPORT bool must_announce(
+        definition const& d, tool_call const& call);
 }    // namespace agents

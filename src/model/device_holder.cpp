@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #include "model/device_holder.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -146,6 +147,48 @@ namespace agents {
 
             // shorter than PIPE_BUF: written as a whole or not at all
             return written == static_cast<ssize_t>(line.size());
+        }
+
+        // What a holder from before tt-metal#5 says to the question for weights
+        constexpr std::string_view unknown_question = "unknown question";
+
+        // Whether the holder's refusal to write weights leaves the device as it
+        // should be: it has written nothing, or all of that has arrived.
+        // Everything it says in these cases is here, so that a reason that
+        // isn't known counts as one where writes may still be on their way.
+        bool nothing_under_way(std::string_view const why)
+        {
+            constexpr std::array<std::string_view, 10> known = {
+                "the queue has been used", "too slow, wrote only",
+                "the list of the weights", "a file can't be read", "can't open",
+                "the device's memory isn't known", "the command queue is in no",
+                "a DRAM with offsets", "this lease", unknown_question};
+            // "; and" is followed by why it isn't known what has arrived
+            if (why.find("; and ") != std::string_view::npos)
+                return false;
+            return why.ends_with(" is no regular file") ||    // after its path
+                std::ranges::any_of(known, [why](std::string_view const k) {
+                    return why.starts_with(k);
+                });
+        }
+
+        // The format is described in tt-metal, in tools/hold_card of the fork
+        // (weights_list.hpp)
+        std::string weights_list(std::string const& session,
+            std::string const& file, device_weights const& weights)
+        {
+            std::string list =
+                hpx::util::format("weights 1 {}\nfree {} {}\nfile {}\n",
+                    session, weights.free_begin, weights.free_end, file);
+            for (device_weights::tensor const& t : weights.tensors)
+            {
+                list += hpx::util::format(
+                    "{} {} {}", t.offset, t.page_size, t.pages);
+                for (std::uint32_t bank = 0; bank != weights.banks; ++bank)
+                    list += hpx::util::format(" {}", t.address);
+                list += '\n';
+            }
+            return list + "end\n";
         }
 
         std::string read_all(std::string const& path)
@@ -389,6 +432,17 @@ namespace agents {
             session_ = rest;
             return text;
         }
+        if (first == "no" && what == question::weights &&
+            !nothing_under_way(rest))
+        {
+            unusable_ = hpx::util::format(
+                "nobody knows whether writes to the device are still under "
+                "way, look at it before anything else uses it: {}",
+                rest);
+            fail(unusable_);
+        }
+        if (first == "no" && what == question::weights)
+            return std::string(rest);
         if (first == "no")
             fail("refuses: " + std::string(rest));
 
@@ -412,6 +466,10 @@ namespace agents {
                 fail("an unknown answer: " + line);
             session_.clear();
             break;
+        case question::weights:
+            if (text != "ok")
+                fail("an unknown answer: " + line);
+            return {};
         default:
             if (text != "ok")
                 fail("an unknown answer: " + line);
@@ -439,10 +497,25 @@ namespace agents {
                 std::fprintf(stderr, "a late answer: %s\n", e.what());
             }
         }
-        if (unused_ != 0)
+        if (unused_ != 0 && unusable_.empty())    // see end_lease
         {
             std::uint64_t const l = std::exchange(unused_, 0);
             ask(question::ended, hpx::util::format("ended {}", l));
+        }
+    }
+
+    // The same for a lease that ends now. If the holder still doesn't answer,
+    // the next question tells it of that end.
+    void device_holder::settle_before_end(device_lease const& lease)
+    {
+        try
+        {
+            settle();
+        }
+        catch (no_answer const&)
+        {
+            unused_ = lease.number;
+            throw;
         }
     }
 
@@ -460,6 +533,8 @@ namespace agents {
     {
         std::lock_guard<hpx::mutex> l(mtx_);
         settle();
+        if (!unusable_.empty())
+            fail(unusable_);
         if (session_.empty())
             ask(question::hand_over, "hand-over");
 
@@ -480,11 +555,45 @@ namespace agents {
         return result;
     }
 
+    std::string device_holder::write_weights(device_lease const& lease,
+        std::string const& file, device_weights const& weights)
+    {
+        std::lock_guard<hpx::mutex> l(mtx_);
+        bool const writes = std::exchange(writes_weights_, false);
+        if (!writes)
+            return "an earlier question for weights has failed";
+        settle();
+
+        std::string const path =
+            hpx::util::format("{}/weights-{}", directory_, lease.number);
+        std::ofstream list(path, std::ios::binary);
+        list << weights_list(lease.session, file, weights);
+        list.close();
+        if (!list)
+        {
+            writes_weights_ = true;
+            return "can't write " + path;
+        }
+
+        std::string why = ask(question::weights,
+            hpx::util::format("weights {} {}", lease.number, path));
+        writes_weights_ = !why.starts_with(unknown_question);
+        return why;
+    }
+
+    bool device_holder::writes_weights() const
+    {
+        std::lock_guard<hpx::mutex> l(mtx_);
+        return writes_weights_;
+    }
+
     void device_holder::returned(
         device_lease const& lease, std::string const& handover)
     {
         std::lock_guard<hpx::mutex> l(mtx_);
-        settle();
+        settle_before_end(lease);
+        if (!unusable_.empty())
+            return;    // see end_lease
 
         // The holder compares the file with the device
         std::string const path =
@@ -506,13 +615,17 @@ namespace agents {
     void device_holder::ended(device_lease const& lease)
     {
         std::lock_guard<hpx::mutex> l(mtx_);
-        settle();
+        settle_before_end(lease);
         end_lease(lease);
     }
 
-    // The caller holds mtx_
+    // The caller holds mtx_. If the device is unusable, the lease never ends:
+    // the holder doesn't close the device then, also when this program has
+    // ended, and no other program opens it.
     void device_holder::end_lease(device_lease const& lease)
     {
+        if (!unusable_.empty())
+            return;
         ask(question::ended, hpx::util::format("ended {}", lease.number));
     }
 
@@ -520,6 +633,8 @@ namespace agents {
     {
         std::lock_guard<hpx::mutex> l(mtx_);
         settle();
+        if (!unusable_.empty())
+            fail(unusable_);
         ask(question::close, "close");
 
         // The next holder can open the device only after this one's end

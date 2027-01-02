@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -43,7 +43,9 @@ namespace agents {
         // The reply that the call was parsed from, as a language model wrote
         // it. The model gets it back with its next prompt, so that the prompt
         // continues the one before, also if another model goes on. Empty if
-        // there is none, or if it has more calls than this one.
+        // there is none, or if calls of it weren't taken. The calls of a reply
+        // with several of them follow each other (step::same_reply): the first
+        // one has the whole reply, the others have none.
         std::string reply = {};
     };
 
@@ -75,6 +77,12 @@ namespace agents {
         // What tool_data of the conversation is after the step. Empty: the tool
         // didn't change it. conversation::add takes it out of the step.
         std::string tool_data = {};
+
+        // Whether the model asked for this call in the same reply as for the
+        // one of the step before. Such calls ran at the same time, and none of
+        // them knew the result of another. Only of an agent that asks others
+        // (definition::coordinates).
+        bool same_reply = false;
     };
 
     // The whole state of an agent: what kind it is, its question, and what it
@@ -103,9 +111,22 @@ namespace agents {
         // done. The model gets it with the rest, but only looks at the steps.
         std::string tool_data = {};
 
-        // Adds a step, whose tool data takes the place of the one before
+        // The call that the agent makes next, of a tool that must not run twice
+        // (tool::may_run_twice): the hub has to know of it before it runs. If
+        // the agent is lost then, nobody knows whether it has run. No name:
+        // there is none.
+        tool_call announced = {};
+
+        bool has_announced() const
+        {
+            return !announced.name.empty();
+        }
+
+        // Adds a step, whose tool data takes the place of the one before. If a
+        // call was announced, this is its step.
         void add(step s)
         {
+            announced = {};
             std::string data = std::exchange(s.tool_data, {});
             steps.push_back(std::move(s));
             if (is_done())

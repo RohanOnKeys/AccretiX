@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -120,7 +120,7 @@ namespace agents {
             });
         }
 
-        // The call of the forms 2 and 3 (see find_untagged_call) in the
+        // The call of the forms 2 and 3 (see find_untagged_calls) in the
         // object, if it has one
         std::optional<untagged_call> loose_call(
             common_json const& object, definition const& d)
@@ -161,7 +161,7 @@ namespace agents {
             return std::nullopt;
         }
 
-        // The call of form 1 (see find_untagged_call) in the object, if it
+        // The call of form 1 (see find_untagged_calls) in the object, if it
         // has one. Its name may be empty.
         std::optional<untagged_call> named_form_call(common_json const& object)
         {
@@ -175,23 +175,16 @@ namespace agents {
                 object.at("arguments").dump()};
         }
 
-        // The first of the calls in the objects, with the number of them
+        // The calls in the objects
         template <typename CallIn>
-        untagged_call first_and_count(
+        std::vector<untagged_call> calls_in(
             std::vector<common_json> const& objects, CallIn&& call_in)
         {
-            untagged_call result;
+            std::vector<untagged_call> result;
             for (common_json const& object : objects)
             {
-                std::optional<untagged_call> call = call_in(object);
-                if (!call)
-                    continue;
-                if (result.calls == 0)
-                {
-                    result.name = std::move(call->name);
-                    result.arguments = std::move(call->arguments);
-                }
-                ++result.calls;
+                if (std::optional<untagged_call> call = call_in(object))
+                    result.push_back(std::move(*call));
             }
             return result;
         }
@@ -388,7 +381,9 @@ namespace agents {
                 std::size_t const length = static_cast<std::size_t>(
                     std::ranges::find_if_not(name,
                         [](char const c) {
-                            return (c >= 'a' && c <= 'z') || c == '_';
+                            return (c >= 'a' && c <= 'z') ||
+                                (c >= 'A' && c <= 'Z') || is_digit(c) ||
+                                c == '_';
                         }) -
                     name.begin());
                 if (length == 0 || !name.substr(length).starts_with('"'))
@@ -405,22 +400,68 @@ namespace agents {
             }
             return names;
         }
+
+        bool has_all_named(std::string_view const text,
+            std::vector<untagged_call> const& found)
+        {
+            // not only their numbers: found may have calls without a name in
+            // the text, {"value": 1} for the answer
+            std::vector<std::string_view> const names = named_tools(text);
+            return std::ranges::all_of(names, [&](std::string_view const name) {
+                return std::ranges::count(names, name) <=
+                    std::ranges::count(found, name, &untagged_call::name);
+            });
+        }
     }    // namespace detail
 
-    untagged_call find_untagged_call(
+    std::vector<untagged_call> find_untagged_calls(
         std::string_view const text, definition const& d)
     {
         std::vector<common_json> const objects = json_objects(text);
 
         // form 1, the call as the template writes it, takes precedence,
         // then the forms 2 and 3
-        if (untagged_call tagged = first_and_count(objects, named_form_call);
-            tagged.calls != 0)
-        {
-            return tagged;
-        }
-        return first_and_count(objects,
+        if (auto named = calls_in(objects, named_form_call); !named.empty())
+            return named;
+        return calls_in(objects,
             [&d](common_json const& object) { return loose_call(object, d); });
+    }
+
+    parsed_reply choose_calls(std::vector<untagged_call> found,
+        bool const all_read, definition const& d)
+    {
+        // what the reply has, before some are left out
+        std::size_t const all = found.size();
+        bool const only_answers = std::ranges::all_of(found,
+            [](untagged_call const& call) { return call.name == "answer"; });
+        if (found.size() > 1 && (!d.coordinates || only_answers))
+            found.resize(1);
+
+        parsed_reply result;
+        for (auto call = found.begin(); call != found.end(); ++call)
+        {
+            bool const repeated = std::any_of(
+                found.begin(), call, [&call](untagged_call const& earlier) {
+                    return earlier.name == call->name &&
+                        earlier.arguments == call->arguments;
+                });
+            if (call->name.empty() || repeated)
+                continue;
+
+            tool const* const t = d.find_tool(call->name);
+            result.calls.push_back(t != nullptr ?
+                    from_arguments(*t, call->arguments) :
+                    tool_call{call->name, {}});
+        }
+
+        // the reply isn't a call if nothing is left, or only a guess
+        bool const guessed = d.coordinates && (!all_read || !only_answers) &&
+            std::ranges::all_of(result.calls,
+                [](tool_call const& call) { return call.name == "answer"; });
+        if (result.calls.empty() || guessed)
+            return {{tool_call()}, all == 0 || (all_read && all == 1)};
+        result.complete = all_read && result.calls.size() == all;
+        return result;
     }
 
     parsed_reply parse_reply(definition const& d, common_chat_session& session,
@@ -433,44 +474,53 @@ namespace agents {
         }
         catch (std::exception const&)
         {
+            std::vector<std::string_view> const names =
+                detail::named_tools(reply.text);
+
+            // One call that can't be read doesn't spoil the others
+            if (d.coordinates)
+            {
+                std::vector<untagged_call> found =
+                    find_untagged_calls(reply.text, d);
+                if (!found.empty())
+                {
+                    bool const all_read =
+                        detail::has_all_named(reply.text, found);
+                    parsed_reply result =
+                        choose_calls(std::move(found), all_read, d);
+
+                    // There may be more that only looks like a call to the
+                    // model: it gets back what runs, not its text.
+                    result.complete = false;
+                    return result;
+                }
+            }
+
             // Not a valid call. If it names a tool, it is a call of that
             // tool, see parse_reply in the header: the model sees the error
             // of an argument that isn't a number, and can give the number
             // itself.
-            std::vector<std::string_view> const names =
-                detail::named_tools(reply.text);
-            std::size_t const calls = (std::max) (std::size_t(1), names.size());
+            bool const complete = names.size() <= 1;
             if (!names.empty())
             {
                 if (tool const* t = d.find_tool(names.front()))
-                    return {from_expressions(*t, reply.text), calls};
+                    return {{from_expressions(*t, reply.text)}, complete};
             }
-            return {{}, calls};
+            return {{tool_call()}, complete};
         }
 
-        std::string name;
-        std::string arguments;
-        std::size_t calls = message.tool_calls.size();
-        if (!message.tool_calls.empty())
-        {
-            name = message.tool_calls.front().name;
-            arguments = message.tool_calls.front().arguments;
-        }
-        else
-        {
-            // Without a call that is taken from the text, the reply isn't
-            // one.
-            untagged_call untagged = find_untagged_call(message.content, d);
-            calls = untagged.calls;
-            if (untagged.name.empty())
-                return {{}, calls};
-            name = std::move(untagged.name);
-            arguments = std::move(untagged.arguments);
-        }
+        // The calls in the text, if the parser has found none. An agent that
+        // asks others may have several: for it also those that the parser has
+        // left in the text before its first one.
+        bool const look_at_text = message.tool_calls.empty() || d.coordinates;
+        std::vector<untagged_call> found = look_at_text ?
+            find_untagged_calls(message.content, d) :
+            std::vector<untagged_call>();
+        bool const all_read =
+            !d.coordinates || detail::has_all_named(message.content, found);
 
-        tool const* t = d.find_tool(name);
-        if (t == nullptr)
-            return {{name, {}}, calls};
-        return {from_arguments(*t, arguments), calls};
+        for (common_chat_tool_call const& call : message.tool_calls)
+            found.push_back({call.name, call.arguments});
+        return choose_calls(std::move(found), all_read, d);
     }
 }    // namespace agents

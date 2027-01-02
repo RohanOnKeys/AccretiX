@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -19,6 +19,8 @@
 #include "model/device_holder.hpp"
 #include "model/power_reader.hpp"
 
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,11 +40,16 @@ namespace agents {
         // see device_lease
         bool take_over = false;
 
+        // The component on the holder's locality that has the weights written
+        // (see weights_writer). It lives as long as the model has the queue, so
+        // this id doesn't keep it alive. Invalid: the model gets them itself.
+        hpx::id_type writer = {};
+
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
             // clang-format off
-            ar & file & handover & take_over;
+            ar & file & handover & take_over & writer;
             // clang-format on
         }
     };
@@ -57,6 +64,13 @@ namespace agents {
         // file, and tells the engine about it (GGML_TENSIX_CHIP_OPTIONS).
         // Throws the second time, as an engine opens its device once.
         ACCRETIX_EXPORT void use_device_queue(device_queue const& queue);
+
+        // Has the holder write weights into the memory of the device whose
+        // queue this process got. Returns whether all of them are there. May
+        // be called until the engine queues its first command, which has to
+        // wait for the answer. Empty if the holder can't do that.
+        ACCRETIX_EXPORT std::function<bool(device_weights const&)>
+        weights_writer();
     }    // namespace detail
 
     struct held_device_options
@@ -73,6 +87,11 @@ namespace agents {
         // The device's name in /sys/class/hwmon, on this machine: its power is
         // read while it is open (see power_reader). Empty: not at all.
         std::string power_of = {};
+
+        // The converted weights of the models (see weights_source), a file on
+        // this machine: the holder writes them into the device's memory. Empty:
+        // each model gets them over the network.
+        std::string converted_weights = {};
     };
 
     // Lives on locality 0, next to the kept_model whose models use the device.
@@ -109,6 +128,7 @@ namespace agents {
             hpx::id_type where;
             device_lease lease;
             std::string file;
+            hpx::id_type writer;    // see device_queue
         };
 
         device_queue next_queue(hpx::id_type const& where);
@@ -122,7 +142,10 @@ namespace agents {
         // its queue over. Has to be made before the holder: if it can't be, the
         // device isn't opened.
         power_reader power_;
-        device_holder holder_;
+
+        // shared with the component that has the weights written: a call to
+        // that may come late
+        std::shared_ptr<device_holder> holder_;
 
         hpx::mutex mtx_;    // for used_by_
         std::optional<user> used_by_;
