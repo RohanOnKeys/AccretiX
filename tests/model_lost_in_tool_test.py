@@ -71,7 +71,7 @@ def main():
                     "--model-locality", "--step-timeout=2",
                     "--detect-ms=4000", "--print-steps"],
                 stdout=out, stderr=subprocess.STDOUT,
-                env=os.environ | {"ACCRETIX_TEST_RUNS": runs})
+                env={**os.environ, "ACCRETIX_TEST_RUNS": runs})
             try:
                 code = run(program, runs)
             finally:
