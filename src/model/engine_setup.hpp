@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -66,6 +66,11 @@ namespace agents::detail {
         {
             return llama_n_ubatch(context_.get());
         }
+
+        // The most tokens that a conversation can have, its next reply
+        // included: those that its part of the cache has room for, and a batch
+        // for each place, as a prompt may be computed as a whole.
+        std::int64_t tokens_per_conversation() const noexcept;
 
     private:
         // freed in the reverse order: the context before the model

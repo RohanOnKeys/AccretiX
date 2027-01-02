@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <exception>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -81,7 +82,7 @@ namespace {
         agents::model const& m, std::uint64_t const number)
     {
         agents::conversation c = question(number);
-        agents::tool_call const call = m.ask(c).get();
+        agents::tool_call const call = m.ask(c).get().front();
         c.add({.call = call, .result = 1, .error = {}});
         return c;
     }
@@ -98,7 +99,7 @@ namespace {
         {
             agents::conversation const c = second_step(m, number++);
             auto const start = steady_clock::now();
-            reply = m.ask(c).get().reply;
+            reply = m.ask(c).get().front().reply;
             whole = (std::min) (whole, steady_clock::now() - start);
         }
         HPX_TEST(!reply.empty());
@@ -110,10 +111,12 @@ namespace {
             agents::conversation const other = question(number++);
             agents::requester const agent(number);
             agents::requester const other_agent(number + 1);
-            hpx::future<agents::tool_call> cancelled = m.ask(c, agent);
+            hpx::future<std::vector<agents::tool_call>> cancelled =
+                m.ask(c, agent);
             HPX_TEST(wait_for(m, agent, phase::working));
             auto const start = steady_clock::now();
-            hpx::future<agents::tool_call> waits = m.ask(other, other_agent);
+            hpx::future<std::vector<agents::tool_call>> waits =
+                m.ask(other, other_agent);
             HPX_TEST(wait_for(m, other_agent, phase::waiting));
 
             hpx::this_thread::sleep_until(start + whole * percent / 100);
@@ -126,13 +129,13 @@ namespace {
 
             // before it would have ended by itself
             HPX_TEST_LT(ms(ended), 0.9 * ms(whole));
-            HPX_TEST(!waits.get().name.empty());
+            HPX_TEST(!waits.get().front().name.empty());
 
             // The engine has freed the cache of the conversation. The store has
             // its first step, so most of the prompt isn't computed again.
             std::int64_t const before =
                 m.get_counts(0).get().counts.prompt_tokens;
-            HPX_TEST_EQ(m.ask(c).get().reply, reply);
+            HPX_TEST_EQ(m.ask(c).get().front().reply, reply);
             std::int64_t const computed =
                 m.get_counts(0).get().counts.prompt_tokens - before;
             std::printf("asked again: %lld tokens of the prompt computed\n",
@@ -151,11 +154,12 @@ namespace {
         agents::requester const agent(1);
         for (int const wait_ms : {0, 200})
         {
-            hpx::future<agents::tool_call> cancelled = m.ask(c, agent);
+            hpx::future<std::vector<agents::tool_call>> cancelled =
+                m.ask(c, agent);
             HPX_TEST(wait_for(m, agent, phase::working));
             hpx::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
             HPX_TEST(m.cancel(agent).get());
-            hpx::future<agents::tool_call> again = m.ask(c);
+            hpx::future<std::vector<agents::tool_call>> again = m.ask(c);
             HPX_TEST_THROW(cancelled.get(), std::exception);
 
             // Not always the same one: the prompt may be computed in one or in

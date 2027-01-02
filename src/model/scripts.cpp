@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -22,6 +22,13 @@ namespace agents {
             return !s.error.empty();
         }
     }    // namespace
+
+    std::vector<tool_call> choose_next_calls(conversation const& c)
+    {
+        if (c.kind.name == "coordinator")
+            return choose_next_coordinator_calls(c);
+        return {choose_next_call(c)};
+    }
 
     tool_call choose_next_call(conversation const& c)
     {
@@ -48,8 +55,6 @@ namespace agents {
         }
 
         // each kind of agent has a script of its own, the rod by default
-        if (c.kind.name == "coordinator")
-            return choose_next_coordinator_call(c);
         if (c.kind.name == "plate")
             return choose_next_plate_call(c);
         return choose_next_rod_call(c);

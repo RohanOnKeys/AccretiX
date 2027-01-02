@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -196,6 +196,12 @@ namespace agents::detail {
         shared_prefixes_ = static_cast<std::int32_t>(options.shared_prefixes);
         vocab_ = llama_model_get_vocab(model_.get());
         templates_ = common_chat_templates_init(model_.get(), "");
+    }
+
+    std::int64_t llama_setup::tokens_per_conversation() const noexcept
+    {
+        return (std::min) (std::int64_t(llama_n_ctx_seq(context_.get())),
+            std::int64_t(tokens_per_sequence));
     }
 
     engine_options llama_setup::make_engine_options() const

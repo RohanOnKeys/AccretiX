@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -27,10 +27,10 @@
 
 namespace {
 
-    // "name": "<x>" with x of lower case letters and underscores
+    // "name": "<x>" with x of letters, digits and underscores
     std::vector<std::string> named_by_regex(std::string const& text)
     {
-        static std::regex const named(R"re("name"\s*:\s*"([a-z_]+)")re");
+        static std::regex const named(R"re("name"\s*:\s*"([A-Za-z0-9_]+)")re");
         std::vector<std::string> names;
         std::transform(std::sregex_iterator(text.begin(), text.end(), named),
             std::sregex_iterator(), std::back_inserter(names),

@@ -1,9 +1,11 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/assertion.hpp>
+#include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
@@ -309,5 +311,54 @@ namespace agents {
             s.error = hpx::util::format("the tool has failed: {}", e.what());
         }
         return s;
+    }
+
+    std::vector<step> run_tools(definition const& d, conversation const& c,
+        std::vector<tool_call> calls, services& available)
+    {
+        std::vector<step> steps;
+        steps.reserve(calls.size());
+        if (calls.size() == 1)
+        {
+            steps.push_back(
+                run_tool(d, c, std::move(calls.front()), available));
+            return steps;
+        }
+        HPX_ASSERT(d.coordinates);
+
+        // Each call on a thread of its own, which is suspended while the other
+        // agent works. They only read what they share: the tools of such an
+        // agent ask others, and have no time limit (see run_tool).
+        std::vector<hpx::future<step>> running;
+        running.reserve(calls.size());
+        for (tool_call& call : calls)
+        {
+            if (call.name == "answer")
+            {
+                step refused;
+                refused.call = std::move(call);
+                refused.error =
+                    "answer has to be called alone, once the results of the "
+                    "other calls are known";
+                running.push_back(hpx::make_ready_future(std::move(refused)));
+                continue;
+            }
+            running.push_back(hpx::async(hpx::annotated_function(
+                [&d, &c, &call, &available] {
+                    return run_tool(d, c, std::move(call), available);
+                },
+                "ask agent")));
+        }
+
+        // All of them, also if one has failed: the others use the arguments of
+        // this function
+        hpx::wait_all_nothrow(running);
+
+        for (hpx::future<step>& f : running)
+        {
+            steps.push_back(f.get());
+            steps.back().same_reply = steps.size() != 1;
+        }
+        return steps;
     }
 }    // namespace agents

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -26,9 +26,11 @@
 
 #include <cmath>
 #include <cstddef>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace agents;
@@ -46,8 +48,11 @@ namespace {
         services& available, std::size_t const max_steps = 30)
     {
         conversation c{d.kind(), question, {}};
-        while (!c.is_done() && c.steps.size() != max_steps)
-            c.steps.push_back(run_tool(d, c, choose_next_call(c), available));
+        while (!c.is_done() && c.steps.size() < max_steps)
+        {
+            for (step& s : run_tools(d, c, choose_next_calls(c), available))
+                c.add(std::move(s));
+        }
         return c;
     }
 
@@ -88,8 +93,14 @@ namespace {
                 continue;
             HPX_TEST_LTE(std::abs(c.answer() - t.right), t.error);
 
-            // both agents were asked once, first the one for the rod
+            // both agents were asked once, in the same reply, first the one
+            // for the rod
             HPX_TEST_EQ(c.steps.size(), std::size_t(3));
+            if (c.steps.size() != 3)
+                continue;
+            HPX_TEST(!c.steps[0].same_reply);
+            HPX_TEST(c.steps[1].same_reply);
+            HPX_TEST(!c.steps[2].same_reply);
             HPX_TEST_EQ(c.steps[0].call.name, std::string("ask_rod_agent"));
             HPX_TEST_EQ(c.steps[1].call.name, std::string("ask_plate_agent"));
             HPX_TEST_LTE(std::abs(c.steps[0].result - t.parts[0]), 0.01);
@@ -152,9 +163,116 @@ namespace {
             "A rod has its ends at 0 and 100, the rest starts at 0. A plate "
             "has its edges at 100, the rest starts at 20",
             {}};
-        tool_call const gives_up = choose_next_call(cut);
-        HPX_TEST_EQ(gives_up.name, std::string("answer"));
-        HPX_TEST(gives_up.arguments == std::vector<double>{0.0});
+        std::vector<tool_call> const gives_up = choose_next_calls(cut);
+        HPX_TEST_EQ(gives_up.size(), std::size_t(1));
+        HPX_TEST_EQ(gives_up.front().name, std::string("answer"));
+        HPX_TEST(gives_up.front().arguments == std::vector<double>{0.0});
+    }
+
+    // Several calls of one reply
+    void test_several()
+    {
+        definition const& d = coordinator_definition();
+        conversation const c{d.kind(), "", {}};
+        std::vector<tool_call> const calls = {{"ask_rod_agent", {}, {"first"}},
+            {"ask_plate_agent", {}, {"second"}},
+            {"ask_rod_agent", {}, {"third"}}};
+
+        // They run at the same time: no question is answered before all three
+        // were asked. The first one is answered last, and its step is still
+        // the first.
+        auto const at_once = [&](auto const& answer_first) {
+            hpx::latch asked(3);
+            hpx::latch others_done(2);
+            services available;
+            available.ask = [&](std::string const& question,
+                                agent_kind const&) {
+                return hpx::async([&, question]() -> std::optional<double> {
+                    asked.arrive_and_wait();
+                    if (question == "first")
+                    {
+                        others_done.wait();
+                        return answer_first();
+                    }
+                    others_done.count_down(1);
+                    return question == "second" ? 2.0 : 3.0;
+                });
+            };
+            return run_tools(d, c, calls, available);
+        };
+
+        std::vector<step> const steps =
+            at_once([]() -> std::optional<double> { return 1.0; });
+        HPX_TEST_EQ(steps.size(), std::size_t(3));
+        for (std::size_t i = 0; i != steps.size(); ++i)
+        {
+            HPX_TEST(steps[i].error.empty());
+            HPX_TEST_EQ(steps[i].call.texts.front(), calls[i].texts.front());
+            HPX_TEST_EQ(steps[i].result, static_cast<double>(i + 1));
+            HPX_TEST_EQ(steps[i].same_reply, i != 0);
+        }
+
+        // one without an answer doesn't change the others
+        std::vector<step> const one_missing =
+            at_once([]() -> std::optional<double> { return std::nullopt; });
+        HPX_TEST(!one_missing[0].error.empty());
+        HPX_TEST_EQ(one_missing[1].result, 2.0);
+        HPX_TEST_EQ(one_missing[2].result, 3.0);
+
+        // if one fails, this fails, but only after the others have ended
+        HPX_TEST_THROW(at_once([]() -> std::optional<double> {
+            throw std::runtime_error("lost");
+        }),
+            std::runtime_error);
+
+        // an answer next to a question is a guess
+        services available;
+        available.ask = [](std::string const&, agent_kind const&) {
+            return hpx::make_ready_future(std::optional<double>(5.0));
+        };
+        conversation guessed = c;
+        for (step& s :
+            run_tools(d, c, {calls[0], {"answer", {7.0}}}, available))
+        {
+            guessed.add(std::move(s));
+        }
+        HPX_TEST_EQ(guessed.steps.size(), std::size_t(2));
+        HPX_TEST_EQ(guessed.steps[0].result, 5.0);
+        HPX_TEST(!guessed.steps[1].error.empty());
+        HPX_TEST(!guessed.is_done());
+    }
+
+    // The script asks only the agent again whose call has failed
+    void test_one_failed(known_question const& t)
+    {
+        for (bool const rod_fails : {true, false})
+        {
+            // the agents' first questions, one of which has no answer
+            hpx::spinlock mtx;
+            bool failed = false;
+            services available;
+            available.ask = [&](std::string const& question,
+                                agent_kind const& kind) {
+                {
+                    std::lock_guard<hpx::spinlock> l(mtx);
+                    if (!failed && (kind.name == "rod") == rod_fails)
+                    {
+                        failed = true;
+                        return hpx::make_ready_future(std::optional<double>());
+                    }
+                }
+                return ask(question, kind);
+            };
+            conversation const c =
+                run(coordinator_definition(), t.question, available);
+            HPX_TEST(c.is_done());
+            if (!c.is_done())
+                continue;
+            HPX_TEST_LTE(std::abs(c.answer() - t.right), t.error);
+            HPX_TEST_EQ(c.steps.size(), std::size_t(4));
+            HPX_TEST_EQ(c.steps[2].call.name,
+                std::string(rod_fails ? "ask_rod_agent" : "ask_plate_agent"));
+        }
     }
 
     // The coordinator of any kinds: here of one that the program doesn't have,
@@ -238,7 +356,11 @@ namespace {
 
 int hpx_main(hpx::program_options::variables_map& vm)
 {
-    test_questions(read_questions(vm["questions"].as<std::string>()));
+    std::vector<known_question> const questions =
+        read_questions(vm["questions"].as<std::string>());
+    test_questions(questions);
+    test_several();
+    test_one_failed(questions.front());
     test_errors();
     test_other_kinds();
     return hpx::finalize();

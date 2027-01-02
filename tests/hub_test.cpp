@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -396,7 +396,7 @@ namespace {
             hpx::find_here(), std::size_t(1), std::int64_t(600000000));
         agents::hub const hub = agents::create_hub(m, options);
         agents::requester const other(1);
-        hpx::future<agents::tool_call> const hangs =
+        hpx::future<std::vector<agents::tool_call>> const hangs =
             m.ask({agents::rod_definition().kind(), point_question, {}}, other);
         while (m.look(other).get().now == agents::request_state::phase::unknown)
             hpx::this_thread::sleep_for(std::chrono::milliseconds(1));

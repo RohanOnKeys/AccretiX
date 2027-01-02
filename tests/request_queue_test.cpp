@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -140,10 +140,10 @@ namespace {
         requester const second(2);
 
         auto const start = std::chrono::steady_clock::now();
-        hpx::future<agents::tool_call> a = m.ask(c, first);
+        hpx::future<std::vector<agents::tool_call>> a = m.ask(c, first);
         HPX_TEST(
             soon([&] { return m.look(first).get().now == phase::working; }));
-        hpx::future<agents::tool_call> b = m.ask(c, second);
+        hpx::future<std::vector<agents::tool_call>> b = m.ask(c, second);
         HPX_TEST(
             soon([&] { return m.look(second).get().now == phase::waiting; }));
 

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,12 +13,14 @@
 #include <hpx/modules/testing.hpp>
 
 #include "agents/conversation.hpp"
+#include "agents/coordinator.hpp"
 #include "agents/definition.hpp"
 #include "agents/heat_agents.hpp"
 #include "model/chat_prompt.hpp"
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -45,6 +47,60 @@ namespace {
         HPX_TEST_EQ(inputs.messages.size(), std::size_t(4));
         HPX_TEST_EQ(inputs.messages.at(2).role, std::string("assistant"));
         return inputs.messages.at(2);
+    }
+
+    // A reply with two calls of a coordinator, and the answer after it: one
+    // message with both calls, then the two results in the same order
+    void test_several_calls()
+    {
+        auto const made = agents::make_coordinator(
+            {&agents::rod_definition(), &agents::plate_definition()});
+        agents::definition const& d = *made->get_definitions().front();
+        HPX_TEST(agents::detail::chat_inputs(d, {}).parallel_tool_calls);
+        HPX_TEST(!agents::detail::chat_inputs(agents::rod_definition(), {})
+                .parallel_tool_calls);
+
+        std::string const text = "both calls, as the model wrote them";
+        for (std::string const& reply : {text, std::string()})
+        {
+            agents::conversation c;
+            c.question = "a question";
+            c.add({.call = {"ask_rod_agent", {}, {"first"}, reply},
+                .result = 1.5,
+                .error = {}});
+            c.add({.call = {"ask_plate_agent", {}, {"second"}},
+                .error = "no answer",
+                .same_reply = true});
+            c.add({.call = {"ask_rod_agent", {}, {"third"}},
+                .result = 3.5,
+                .error = {}});
+
+            std::vector<common_chat_msg> const m =
+                agents::detail::chat_inputs(d, sent(c)).messages;
+            HPX_TEST_EQ(m.size(), std::size_t(7));
+            if (m.size() != 7)
+                continue;
+
+            HPX_TEST_EQ(m[2].role, std::string("assistant"));
+            HPX_TEST_EQ(m[2].content, reply);
+            HPX_TEST_EQ(
+                m[2].tool_calls.size(), std::size_t(reply.empty() ? 2 : 0));
+            if (m[2].tool_calls.size() == 2)
+            {
+                HPX_TEST_EQ(m[2].tool_calls[1].arguments,
+                    std::string(R"({"question":"second"})"));
+                HPX_TEST_EQ(m[2].tool_calls[0].id, m[3].tool_call_id);
+                HPX_TEST_EQ(m[2].tool_calls[1].id, m[4].tool_call_id);
+            }
+            HPX_TEST_EQ(m[3].role, std::string("tool"));
+            HPX_TEST_EQ(m[3].content, std::string(R"({"answer":1.5})"));
+            HPX_TEST_EQ(m[4].role, std::string("tool"));
+            HPX_TEST_EQ(m[4].content, std::string(R"({"error":"no answer"})"));
+
+            // the next reply is one of its own
+            HPX_TEST_EQ(m[5].role, std::string("assistant"));
+            HPX_TEST_EQ(m[5].tool_calls.size(), std::size_t(1));
+        }
     }
 }    // namespace
 
@@ -74,6 +130,8 @@ int main()
         reply_in_prompt(d, {.name = "", .arguments = {}, .reply = "12.5"});
     HPX_TEST_EQ(no_call.content, std::string("12.5"));
     HPX_TEST(no_call.tool_calls.empty());
+
+    test_several_calls();
 
     return hpx::util::report_errors();
 }

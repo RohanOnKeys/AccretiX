@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,10 +12,12 @@
 #include "model/find_numbers.hpp"
 #include "model/script_support.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace agents {
 
@@ -55,17 +57,17 @@ namespace agents {
         }
     }    // namespace
 
-    tool_call choose_next_coordinator_call(conversation const& c)
+    std::vector<tool_call> choose_next_coordinator_calls(conversation const& c)
     {
         // "A rod has ... starts at 0. A plate has ... starts at 20. <question>"
         std::string_view const q = c.question;
         std::size_t const plate = q.find("A plate has");
         std::size_t const last = q.rfind("the rest starts at ");
         if (plate == std::string_view::npos || last == std::string_view::npos)
-            return detail::give_up();
+            return {detail::give_up()};
         std::size_t const end = q.find(". ", last);
         if (end == std::string_view::npos)
-            return detail::give_up();
+            return {detail::give_up()};
         std::size_t const question = end + 2;
 
         std::string ask_rod(q.substr(0, plate));
@@ -103,17 +105,25 @@ namespace agents {
         }
         else
         {
-            return detail::give_up();
+            return {detail::give_up()};
         }
 
-        switch (c.steps.size())
-        {
-        case 0:
-            return {"ask_rod_agent", {}, {ask_rod}};
-        case 1:
-            return {"ask_plate_agent", {}, {ask_plate}};
-        default:
-            return detail::answer(c.steps[0].result - c.steps[1].result);
-        }
+        // The results there are, in any order: one of the two may have failed
+        auto const result_of = [&c](char const* tool) {
+            return std::ranges::find_if(c.steps, [tool](step const& s) {
+                return s.error.empty() && s.call.name == tool;
+            });
+        };
+        auto const rod = result_of("ask_rod_agent");
+        auto const of_plate = result_of("ask_plate_agent");
+
+        std::vector<tool_call> calls;
+        if (rod == c.steps.end())
+            calls.push_back({"ask_rod_agent", {}, {ask_rod}});
+        if (of_plate == c.steps.end())
+            calls.push_back({"ask_plate_agent", {}, {ask_plate}});
+        if (calls.empty())
+            calls.push_back(detail::answer(rod->result - of_plate->result));
+        return calls;
     }
 }    // namespace agents
