@@ -164,7 +164,7 @@ namespace {
 
             // Not always the same one: the prompt may be computed in one or in
             // two pieces
-            agents::tool_call const call = again.get();
+            agents::tool_call const call = again.get().front();
             HPX_TEST(!call.name.empty() || !call.reply.empty());
         }
         m.stop().get();

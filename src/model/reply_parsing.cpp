@@ -400,6 +400,18 @@ namespace agents {
             }
             return names;
         }
+
+        bool has_all_named(std::string_view const text,
+            std::vector<untagged_call> const& found)
+        {
+            // not only their numbers: found may have calls without a name in
+            // the text, {"value": 1} for the answer
+            std::vector<std::string_view> const names = named_tools(text);
+            return std::ranges::all_of(names, [&](std::string_view const name) {
+                return std::ranges::count(names, name) <=
+                    std::ranges::count(found, name, &untagged_call::name);
+            });
+        }
     }    // namespace detail
 
     std::vector<untagged_call> find_untagged_calls(
@@ -447,7 +459,7 @@ namespace agents {
             std::ranges::all_of(result.calls,
                 [](tool_call const& call) { return call.name == "answer"; });
         if (result.calls.empty() || guessed)
-            return {{tool_call()}, all_read && all <= 1};
+            return {{tool_call()}, all == 0 || (all_read && all == 1)};
         result.complete = all_read && result.calls.size() == all;
         return result;
     }
@@ -472,7 +484,8 @@ namespace agents {
                     find_untagged_calls(reply.text, d);
                 if (!found.empty())
                 {
-                    bool const all_read = names.size() <= found.size();
+                    bool const all_read =
+                        detail::has_all_named(reply.text, found);
                     parsed_reply result =
                         choose_calls(std::move(found), all_read, d);
 
@@ -496,13 +509,18 @@ namespace agents {
             return {{tool_call()}, complete};
         }
 
-        // Without a call that the parser has found, those in the text
-        std::vector<untagged_call> found;
+        // The calls in the text, if the parser has found none. An agent that
+        // asks others may have several: for it also those that the parser has
+        // left in the text before its first one.
+        bool const look_at_text = message.tool_calls.empty() || d.coordinates;
+        std::vector<untagged_call> found = look_at_text ?
+            find_untagged_calls(message.content, d) :
+            std::vector<untagged_call>();
+        bool const all_read =
+            !d.coordinates || detail::has_all_named(message.content, found);
+
         for (common_chat_tool_call const& call : message.tool_calls)
             found.push_back({call.name, call.arguments});
-        if (found.empty())
-            found = find_untagged_calls(message.content, d);
-
-        return choose_calls(std::move(found), true, d);
+        return choose_calls(std::move(found), all_read, d);
     }
 }    // namespace agents

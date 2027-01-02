@@ -257,10 +257,24 @@ Then I answer.)",
         test(d, {answer}, true, {"answer"}, true);
         test(d, {{"read_value", "{}"}, answer}, true, {"read_value"}, false);
 
+        // A call that can't be read has a name that isn't among those found,
+        // also if as many others are
+        using agents::detail::has_all_named;
+        std::string const broken =
+            R"({"name": "ask_rod_agent", "arguments": {"question": }})";
+        HPX_TEST(has_all_named(R"({"value": 42})", {answer}));
+        HPX_TEST(!has_all_named(broken + R"( {"value": 42})", {answer}));
+        HPX_TEST(!has_all_named(
+            broken + R"({"name": "ask_rod_agent", "arguments": {}})", {rod}));
+        HPX_TEST(has_all_named(
+            R"({"name": "ask_rod_agent"} {"name": "ask_plate_agent"})",
+            {plate, rod}));
+
         // no call, which is a call without a name
         test(d, {}, true, {""}, true);
         test(d, {{"", "{}"}, answer}, true, {""}, false);
         test(c, {}, true, {""}, true);
+        test(c, {}, false, {""}, true);
     }
 }    // namespace
 

@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 TheHPXProject
+//  Copyright (c) 2026-2027 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -1481,8 +1481,9 @@ namespace {
             ("model-kv-unified", flag(false),
              "whether all conversations of the language model share one "
              "cache, in which each grows as long as there are free cells, "
-             "instead of a stream of the same size for each; a request that "
-             "doesn't fit evicts conversations that don't decode, which with "
+             "up to 4096 tokens, instead of a stream of the same size for "
+             "each; a request that doesn't fit evicts conversations that don't "
+             "decode, which with "
              "--model-kv-store are imported from the store on their next "
              "request; not on Tensix cores, except for a single conversation")
             ("model-kv-cells", value<std::size_t>()->default_value(0),

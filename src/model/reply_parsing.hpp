@@ -103,8 +103,9 @@ namespace agents {
     // argument that is a number, or two numbers with one of + - * /
     // between them, is taken with its value; other arguments are not a
     // number, and texts are empty, which run_tool reports. If the agent asks
-    // others, the calls of such a reply that are valid JSON run. A call with a missing or wrong argument has
-    // something that isn't a number there, or an empty text.
+    // others, the calls of such a reply that are valid JSON run. A call with a
+    // missing or wrong argument has something that isn't a number there, or an
+    // empty text.
     parsed_reply parse_reply(definition const& d, common_chat_session& session,
         common_chat_input const& reply);
 
@@ -121,5 +122,10 @@ namespace agents {
         // "<x>" with x of letters, digits and underscores, in their
         // order, not overlapping. The first one is the tool called.
         std::vector<std::string_view> named_tools(std::string_view text);
+
+        // Whether each of named_tools(text) is the name of a call of its own in
+        // found. If not, the text has a call that couldn't be read.
+        bool has_all_named(
+            std::string_view text, std::vector<untagged_call> const& found);
     }    // namespace detail
 }    // namespace agents
