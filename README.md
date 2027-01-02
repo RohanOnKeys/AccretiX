@@ -10,7 +10,7 @@ Agents answer questions about a heated rod and a heated plate. Each agent asks a
 
 The task is small, but complete: running a tool, judging its result and trying again is what agents do, and steering simulations is close to what HPX is used for. It needs no internet and no other service; only the weights of the model are downloaded once. The right answers can be calculated directly, so a run with a failed locality has to give the same answers as one without. The model runs in [llama.cpp with an HPX engine](https://github.com/TheHPXProject/llama.cpp), developed in [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), which lets many agents share one model, and a scripted replacement for the model tests the rest without it, with the same result each time.
 
-- **Skill for coding agents:** [`skills/accretix`](skills/accretix/SKILL.md) tells them how to build, run and extend AccretiX, with a short file for each experiment.
+**Skill for coding agents:** [`skills/accretix`](skills/accretix/SKILL.md) tells them how to build, run and extend AccretiX, with a short file for each experiment.
 
 ## Stages
 
